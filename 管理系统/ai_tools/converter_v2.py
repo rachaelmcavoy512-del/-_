@@ -149,15 +149,17 @@ def convert(src_path, dst_path, double_kws=None, special_kws=None):
             other_rows.append(x)
 
     def sort_group(grp):
-        # 房间(原第3列)升序 → 备注非空优先 → 备注(原第18列)升序
+        # 房间(原第3列)升序 → 板号(原第2列)数值升序 → 条码(原第15列)兜底（保证确定性输出）
         # 中文按拼音排序（GBK编码字节序与拼音序一致，同Excel中文排序规则）
         def key(x):
             room = str(ws.cell(x[0], 3).value or '')
-            rk = ws.cell(x[0], 18).value
-            has_rk = rk is not None and str(rk).strip() != ''
-            return (room.encode('gbk', errors='replace'),
-                    0 if has_rk else 1,
-                    str(rk).encode('gbk', errors='replace') if has_rk else b'')
+            no = ws.cell(x[0], 2).value
+            try:
+                no_k = (0, float(no))
+            except (TypeError, ValueError):
+                no_k = (1, str(no or '').encode('gbk', errors='replace'))
+            code = str(ws.cell(x[0], 15).value or '').strip()
+            return (room.encode('gbk', errors='replace'), no_k, code.encode('gbk', errors='replace'))
         return sorted(grp, key=key)
 
     def class_groups(rows):

@@ -533,6 +533,18 @@ def convert(src_path, out_dir=None):
     for r in range(first_data, last_data + 1):
         f = str(ws.cell(r, 6).value or "")
         (part[SHEET_MQ] if "免漆" in f else part[SHEET_YQ]).append(r)
+    # 行序（2026-12-16 用户定）：房间升序 → 板号数值升序 → 条码兜底，输出顺序确定性
+    def _row_key(r):
+        room = str(ws.cell(r, 3).value or "")
+        no = ws.cell(r, 2).value
+        try:
+            no_k = (0, float(no))
+        except (TypeError, ValueError):
+            no_k = (1, str(no or "").encode("gbk", errors="replace"))
+        code = str(ws.cell(r, 15).value or "").strip()
+        return (room.encode("gbk", errors="replace"), no_k, code.encode("gbk", errors="replace"))
+    part[SHEET_YQ].sort(key=_row_key)
+    part[SHEET_MQ].sort(key=_row_key)
     totals = {}
     for name, rows in ((SHEET_YQ, part[SHEET_YQ]), (SHEET_MQ, part[SHEET_MQ])):
         new_last = build_sheet_from_template(
@@ -623,6 +635,19 @@ def verify(src_path, out_path):
     for sr, vals, unit in keep:
         ftype = str(vals[5]) if vals[5] is not None else ""
         (expect[SHEET_MQ] if "免漆" in ftype else expect[SHEET_YQ]).append((sr, vals, unit))
+    # 行序与 convert() 保持一致（2026-12-16 用户定：房间升序→板号数值升序→条码兜底）
+    def _verify_row_key(item):
+        vals = item[1]
+        room = str(vals[2] or "")
+        no = vals[1]
+        try:
+            no_k = (0, float(no))
+        except (TypeError, ValueError):
+            no_k = (1, str(no or "").encode("gbk", errors="replace"))
+        code = str(vals[14] or "").strip()
+        return (room.encode("gbk", errors="replace"), no_k, code.encode("gbk", errors="replace"))
+    for name in (SHEET_YQ, SHEET_MQ):
+        expect[name].sort(key=_verify_row_key)
 
     def norm(x):
         return None if x == "" else x
