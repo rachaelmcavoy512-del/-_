@@ -16,14 +16,16 @@ const { spawnSync } = require('child_process');
 
 const APP = process.env.FMS_APP_DIR ? path.resolve(process.env.FMS_APP_DIR) : path.join(__dirname, '..');
 const REL = process.env.FMS_RELEASE_DIR ? path.resolve(process.env.FMS_RELEASE_DIR) : path.join(APP, '..', 'release');
-const CODE_ITEMS = ['server.js', 'VERSION', 'src', 'public', 'deploy'];
+const CODE_ITEMS = ['server.js', 'VERSION', 'src', 'public', 'deploy', 'ai_tools'];   // M1-42 加 ai_tools（转换工具 py 源码）
 
 function die(msg) { console.error('[失败] ' + msg); process.exit(1); }
 
 /* 手写递归复制：本机 node 的 fs.cpSync 递归遇中文路径会崩（0xC0000409），不能用 */
+const SKIP_DIRS = new Set(['__pycache__', 'node_modules']);   // 编译缓存/依赖不入包
 function copyTree(src, dest) {
   const st = fs.statSync(src);
   if (st.isDirectory()) {
+    if (SKIP_DIRS.has(path.basename(src))) return;
     fs.mkdirSync(dest, { recursive: true });
     for (const f of fs.readdirSync(src)) copyTree(path.join(src, f), path.join(dest, f));
   } else {
