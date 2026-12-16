@@ -20,7 +20,7 @@ from openpyxl.utils import get_column_letter
 
 # ---------------- 可调常量 ----------------
 TITLE = "林涛&墨厘家居科技有限公司报价单"
-HIDE_COLS = ["A", "G", "H", "Q", "R", "S"]   # 隐藏列
+HIDE_COLS = ["A", "D", "H", "Q", "R", "S"]   # 隐藏列（2026-12-16 用户定：D柜体隐藏、G颜色显示）
 REPLACE_WORDS = ["单开门01", "未填写", "@", "_"]
 COL_WIDTHS = {"N": 7, "O": 9, "P": 14, "U": 35.9}
 SHEET_YQ = "油漆"
@@ -575,6 +575,58 @@ def convert(src_path, out_dir=None):
                 combos.append(combo)
     build_board_price_sheet(wb, combos)
     wb.remove(ws)
+
+    # ---------- 12.5 样式更新（2026-12-16 用户定）：全表框线 + C/E/F 自适应列宽 ----------
+    def _disp_units(v):
+        """文本显示宽度（CJK/全角=2，半角=1），取多行中最长行"""
+        s = "" if v is None else str(v)
+        best = 0
+        for seg in s.split("\n"):
+            u = sum(2 if ord(ch) > 127 else 1 for ch in seg)
+            if u > best:
+                best = u
+        return best
+
+    thin = Side(style="thin")
+    frame = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    def _edge(cell, **sides):
+        """在保留现有边框的基础上补指定边"""
+        b = cell.border
+        kw = dict(left=b.left, right=b.right, top=b.top, bottom=b.bottom)
+        kw.update(sides)
+        cell.border = Border(**kw)
+
+    for name in (SHEET_YQ, SHEET_MQ):
+        wsx = wb[name]
+        # 全表框线：r2 信息区起到底部固定区（标题行不加，参照用户样例）
+        for row in wsx.iter_rows(min_row=2, max_row=wsx.max_row, max_col=MAX_COL):
+            for cell in row:
+                cell.border = frame
+        # 合并区补外框（openpyxl 保存时只保留上下边，左右边需显式写在边缘格上）
+        for m in wsx.merged_cells.ranges:
+            if m.min_row < 2:
+                continue
+            for c in range(m.min_col, m.max_col + 1):
+                _edge(wsx.cell(m.min_row, c), top=thin)
+                _edge(wsx.cell(m.max_row, c), bottom=thin)
+            for r in range(m.min_row, m.max_row + 1):
+                _edge(wsx.cell(r, m.min_col), left=thin)
+                _edge(wsx.cell(r, m.max_col), right=thin)
+        # 隐藏列显式设置（不依赖模板拷贝）
+        for col in HIDE_COLS:
+            wsx.column_dimensions[col].hidden = True
+        wsx.column_dimensions["G"].hidden = False
+        # C房间/E名称/F板件类型 自适应宽度（只扫表头+数据区，避免底部固定区长文本撑爆；
+        # 数据区12号字：显示单位×12/11 + 2 边距）
+        data_last = totals[name] - 1
+        for col_idx, letter in ((3, "C"), (5, "E"), (6, "F")):
+            m = 0
+            for r in range(header_row, data_last + 1):
+                u = _disp_units(wsx.cell(r, col_idx).value)
+                if u > m:
+                    m = u
+            wsx.column_dimensions[letter].width = min(max(m * 12 / 11.0 + 2, 8), 60)
     wb.active = 0
 
     # ---------- 13. 输出 ----------
