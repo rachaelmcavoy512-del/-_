@@ -1,0 +1,156 @@
+/* ============================================================
+ * printview.js — 排版图打印 / 锯切清单 Excel 导出
+ * ============================================================ */
+(function (root) {
+  'use strict';
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  /**
+   * 单张板 SVG 排版图
+   * sheet: {label,L,W,parts,util,remnants}
+   * scale: px per mm
+   */
+  function sheetSvg(sheet, scale, showParts) {
+    scale = scale || 0.12;
+    const W = sheet.L * scale, H = sheet.W * scale;
+    const pad = 30;
+    let svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + (W + pad * 2) + '" height="' + (H + pad * 2) + '" style="background:#fff">';
+    // 大板外框
+    svg += '<rect x="' + pad + '" y="' + pad + '" width="' + W + '" height="' + H + '" fill="#fdfdfd" stroke="#333" stroke-width="1.5"/>';
+    // 尺寸标注
+    svg += '<text x="' + (pad + W / 2) + '" y="' + (pad - 8) + '" text-anchor="middle" font-size="11" fill="#333">' + sheet.L + ' mm</text>';
+    svg += '<text x="' + (pad - 8) + '" y="' + (pad + H / 2) + '" text-anchor="middle" font-size="11" fill="#333" transform="rotate(-90 ' + (pad - 8) + ' ' + (pad + H / 2) + ')">' + sheet.W + ' mm</text>';
+    // 板件
+    (sheet.parts || []).forEach(function (p) {
+      const x = pad + p.x * scale, y = pad + p.y * scale, w = p.w * scale, h = p.h * scale;
+      const fill = p.locked ? '#d8e6f3' : '#eef3f8';
+      // M1-38：手动移动过的板件橙色描边 + ⚠ 角标（车间据此在锯台手动调整切割顺序）
+      const movedStroke = p.moved ? '#e6820a' : '#4878a8';
+      svg += '<rect x="' + x + '" y="' + y + '" width="' + Math.max(w, 0.5) + '" height="' + Math.max(h, 0.5) + '" fill="' + fill + '" stroke="' + movedStroke + '" stroke-width="' + (p.moved ? 1.2 : 0.8) + '"/>';
+      if (p.moved) svg += '<text x="' + (x + w - 9) + '" y="' + (y + 9) + '" font-size="9" font-weight="bold" fill="#e65100">⚠</text>';
+      const fz = Math.min(h - 2, 9);
+      if (w > 46 && h > 12 && fz > 5) {
+        const shortName = String(p.name || '').length > 12 ? String(p.name).slice(0, 12) + '…' : p.name;
+        svg += '<text x="' + (x + 2) + '" y="' + (y + fz + 2) + '" font-size="' + fz + '" fill="#123">' + esc(shortName) + '</text>';
+        svg += '<text x="' + (x + 2) + '" y="' + (y + fz * 2 + 3) + '" font-size="' + fz + '" fill="#567">' + p.w + '×' + p.h + (p.rot ? '(转)' : '') + '</text>';
+      } else if (w > 18 && h > 9) {
+        svg += '<text x="' + (x + 1) + '" y="' + (y + h - 1.5) + '" font-size="6" fill="#567">' + p.w + '×' + p.h + '</text>';
+      }
+    });
+    // 对纹组标识：同组板件外围画虚线框 + 组名（无对纹组时完全不输出，不影响原版式）
+    const gcBoxes = {};
+    (sheet.parts || []).forEach(function (p) {
+      if (!p.grainGroup) return;
+      const o = gcBoxes[p.grainGroup] = gcBoxes[p.grainGroup] || { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity, n: 0 };
+      o.x1 = Math.min(o.x1, p.x); o.y1 = Math.min(o.y1, p.y);
+      o.x2 = Math.max(o.x2, p.x + p.w); o.y2 = Math.max(o.y2, p.y + p.h); o.n++;
+    });
+    Object.keys(gcBoxes).forEach(function (k) {
+      const o = gcBoxes[k];
+      if (o.n < 2) return;
+      svg += '<rect x="' + (pad + o.x1 * scale - 3) + '" y="' + (pad + o.y1 * scale - 3) + '" width="' + ((o.x2 - o.x1) * scale + 6) + '" height="' + ((o.y2 - o.y1) * scale + 6) + '" rx="4" fill="none" stroke="#c26a1c" stroke-width="1" stroke-dasharray="5,3"/>';
+      svg += '<text x="' + (pad + o.x1 * scale - 2) + '" y="' + (pad + o.y1 * scale - 5) + '" font-size="9" fill="#c26a1c">' + esc(k) + '</text>';
+    });
+    // 余料区
+    (sheet.remnants || []).forEach(function (r) {
+      const x = pad + r.x * scale, y = pad + r.y * scale, w = r.w * scale, h = r.h * scale;
+      svg += '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="#f6f6ee" stroke="#b8a848" stroke-width="0.6" stroke-dasharray="3,2"/>';
+      if (w > 60 && h > 14) svg += '<text x="' + (x + 3) + '" y="' + (y + 10) + '" font-size="8" fill="#887733">余料 ' + r.w + '×' + r.h + '</text>';
+    });
+    svg += '</svg>';
+    return svg;
+  }
+
+  /**
+   * 排版图打印文档（A4 横向，每张板一页）
+   * sheets: [{label, specText, util, parts, remnants, groupName}]
+   */
+  function buildLayoutDoc(sheets, orderName, groupName) {
+    let body = '';
+    sheets.forEach(function (sh) {
+      body += '<div class="pg">' +
+        '<div class="pg-head"><b>' + esc(orderName || '') + '</b>　' + esc(groupName || '') +
+        '　|　<b>' + esc(sh.label) + '</b>' + (sh.specText ? '（' + esc(sh.specText) + '）' : '') +
+        '　|　板件 ' + (sh.parts ? sh.parts.length : 0) + ' 块　|　利用率 <b>' + (sh.util * 100).toFixed(1) + '%</b></div>' +
+        '<div class="pg-svg">' + sheetSvg(sh, 0.28) + '</div>' +
+        '<table class="pg-tbl"><tr><th>#</th><th>板件名称</th><th>X起点</th><th>Y起点</th><th>切长</th><th>切宽</th><th>旋转</th></tr>';
+      (sh.parts || []).forEach(function (p, i) {
+        body += '<tr><td>' + (i + 1) + '</td><td class="nm">' + esc(p.name) + '</td><td>' + p.x + '</td><td>' + p.y + '</td><td>' + p.w + '</td><td>' + p.h + '</td><td>' + (p.rot ? '是' : '否') + '</td></tr>';
+      });
+      body += '</table></div>';
+    });
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>排版图</title><style>' +
+      '@page { size: A4 landscape; margin: 8mm; }' +
+      'body { font-family:"Microsoft YaHei","PingFang SC",sans-serif; margin:0; color:#222; }' +
+      '.pg { page-break-after:always; }' +
+      '.pg-head { font-size:12px; margin-bottom:4px; }' +
+      '.pg-svg svg { max-width:100%; max-height:150mm; }' +
+      '.pg-tbl { width:100%; border-collapse:collapse; font-size:9px; margin-top:4px; }' +
+      '.pg-tbl th,.pg-tbl td { border:0.5px solid #999; padding:1px 3px; text-align:left; }' +
+      '.pg-tbl th { background:#eee; } .pg-tbl td.nm { max-width:320px; overflow:hidden; white-space:nowrap; }' +
+      '</style></head><body>' + body + '</body></html>';
+  }
+
+  /** 锯切清单 + 采购清单 Excel 导出（浏览器下载） */
+  /** 构建锯切清单工作簿（汇总/锯切清单/采购用板清单/余料登记），供导出与打包复用 */
+  function buildWorkbook(groups, orderName) {
+    const wb = XLSX.utils.book_new();
+
+    // Sheet1 汇总
+    const sum = [['分组', '板件数', '用板数', '平均利用率', '余料数']];
+    groups.forEach(function (g) {
+      const sheets = g.sheets || [];
+      const util = sheets.length ? sheets.reduce(function (s, sh) { return s + sh.util; }, 0) / sheets.length : 0;
+      const remn = sheets.reduce(function (s, sh) { return s + (sh.remnants ? sh.remnants.length : 0); }, 0);
+      sum.push([g.key, g.parts.length - (g.movedOut || []).length, sheets.length, (util * 100).toFixed(1) + '%', remn]);
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), '汇总');
+
+    // Sheet2 锯切清单（每张板的板件坐标）
+    const cut = [['分组', '大板号', '大板规格', '序号', '板件名称', 'X起点', 'Y起点', '切长', '切宽', '旋转', '条形码', '板件所在位置']];
+    groups.forEach(function (g) {
+      (g.sheets || []).forEach(function (sh, si) {
+        (sh.parts || []).forEach(function (p, i) {
+          cut.push([g.key, sh.label, sh.L + '×' + sh.W, i + 1, p.name, p.x, p.y, p.w, p.h, p.rot ? '是' : '否', p.qr || '', 'X:' + p.x + ' Y:' + p.y]);
+        });
+      });
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cut), '锯切清单');
+
+    // Sheet3 采购用板清单（按规格统计）
+    const buyMap = {};
+    groups.forEach(function (g) {
+      (g.sheets || []).forEach(function (sh) {
+        const k = g.key + ' | ' + sh.L + '×' + sh.W;
+        if (!buyMap[k]) buyMap[k] = { group: g.key, L: sh.L, W: sh.W, T: g.thickness, n: 0 };
+        buyMap[k].n++;
+      });
+    });
+    const buy = [['分组', '板长', '板宽', '厚度', '需购张数']];
+    Object.values(buyMap).forEach(function (b) { buy.push([b.group, b.L, b.W, b.T, b.n]); });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buy), '采购用板清单');
+
+    // Sheet4 余料登记
+    const rem = [['分组', '大板号', '余料长', '余料宽', '面积m²']];
+    groups.forEach(function (g) {
+      (g.sheets || []).forEach(function (sh) {
+        (sh.remnants || []).forEach(function (r) {
+          rem.push([g.key, sh.label, r.w, r.h, (r.w * r.h / 1e6).toFixed(2)]);
+        });
+      });
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rem), '余料登记');
+
+    return wb;
+  }
+
+  function exportExcel(groups, orderName) {
+    XLSX.writeFile(buildWorkbook(groups, orderName), (orderName || '开料') + '_锯切清单.xlsx');
+  }
+
+  root.PrintView = { sheetSvg, buildLayoutDoc, buildWorkbook, exportExcel };
+})(typeof self !== 'undefined' ? self : this);

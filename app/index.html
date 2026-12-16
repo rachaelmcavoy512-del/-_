@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>开料排版工具</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <h1>📐 开料排版工具 <span id="appVer" style="font-size:11px;font-weight:normal;color:var(--sub);vertical-align:middle"></span></h1>
+  <input type="file" id="fileInput" accept=".xls,.xlsx" style="display:none">
+  <button class="btn pri" id="btnImport">导入开料清单</button>
+  <button class="btn" id="btnNestAll">一键排版全部</button>
+  <button class="btn" id="btnSawOrder" title="M1-38 锯台序归一：把每张板行带内的顺序按锯台切割规则重排（深度最大垫底/长度降序/同长高度升序）。锯台导入后会自行重排行带内顺序，归一后系统排版图=锯台样图">⇄ 锯台序归一</button>
+  <button class="btn" id="btnFilter" title="只排部分板件：符合条件才参与排版（SAW/标签/统计联动），已排好的板不受影响">🎯 筛选板件</button>
+  <input id="npSearch" placeholder="🔍 件名/编号，回车定位" title="按板件名称或编号搜索，回车跳到所在大板并高亮；再按回车跳下一个命中" style="width:170px;padding:5px 8px;border:1px solid #d9dfe6;border-radius:5px;font-size:13px">
+  <button class="btn" id="btnGrain" title="板件备注含「对纹N」的板件组自动排到同一张板上相邻排列；点击随时开关">🏳️‍🗨️ 对纹排版：开</button>
+  <button class="btn" id="btnParams">参数设置</button>
+  <button class="btn" id="btnExportExcel">导出锯切清单Excel</button>
+  <button class="btn" id="btnPrintLayout">打印排版图</button>
+  <button class="btn" id="btnPrintLabels">打印标签</button>
+  <button class="btn" id="btnSaw">导出豪德SAW包</button>
+  <button class="btn pri" id="btnDownloadAll">一键下载全部</button>
+  <button class="btn" id="btnSave">保存项目</button>
+  <button class="btn" id="btnSnap" title="M1-40 第二批：每次「排版/一键排版全部/重排本板/锯台序归一/改规格」前会自动存一份布局快照（保留最近 3 帧，随项目保存）。手动调整被重排覆盖时，点这里一键找回">⟲ 恢复布局</button>
+  <button class="btn" id="btnOpen">打开项目</button>
+  <input type="file" id="projInput" accept=".json" style="display:none">
+  <div class="stats" id="statsBar"></div>
+</header>
+
+<div id="layout">
+  <div id="sidebar"></div>
+  <div id="main"><div class="empty-tip">导入开料清单后，这里会显示每张大板的排版图。<br>先点「导入开料清单」，选择软件导出的 .xls / .xlsx 文件。</div></div>
+</div>
+
+<!-- 板件操作面板 -->
+<div id="partPanel">
+  <h3 id="ppName"></h3>
+  <div class="row">尺寸：<b id="ppSize"></b></div>
+  <div class="row">位置：<b id="ppPos"></b></div>
+  <div class="row">条码：<b id="ppCode"></b></div>
+  <div class="row">材质/颜色：<b id="ppMat"></b></div>
+  <div class="row">备注：<b id="ppNote"></b></div>
+  <div class="row">去向：<b id="ppRouteNow"></b> <button class="btn sm" id="ppRoute" title="把这件板件改到另一类设备（电子锯⇄雕刻机）——它会进目标组的待排版清单，点该组排版即排入新板">去向⇄</button></div>
+  <div class="acts">
+    <button class="btn sm" id="ppRotNow">↻旋转90°</button>
+    <button class="btn sm" id="ppCut">✂剪切</button>
+    <button class="btn sm" id="ppRot">切换允许旋转</button>
+    <button class="btn sm" id="ppLock">锁定/解锁</button>
+    <select class="btn sm" id="ppMoveSel" style="padding:2px 4px"></select>
+    <button class="btn sm" id="ppMove">移动到此板</button>
+    <button class="btn sm danger" id="ppRemove">移出到未排</button>
+    <button class="btn sm" id="ppClose">关闭</button>
+  </div>
+</div>
+
+<!-- 参数设置 -->
+<div class="modal" id="paramModal">
+  <div class="box">
+    <h2>开料参数</h2>
+    <label>锯缝宽度 (mm)<input type="number" id="pKerf" step="0.5" min="0">每刀占用的锯片宽度</label>
+    <label>余料最小保留 (mm)<input type="number" id="pRem" step="10" min="0">长宽都不小于此值的剩余区记为余料</label>
+    <label>大板修边 (mm)<input type="number" id="pTrim" step="1" min="0">大板四边各修掉此宽度（默认 5），板件不会排进修边区</label>
+    <label><input type="checkbox" id="pRot"> 无纹理板件允许旋转（按清单「纹理」字段：竖纹永不转；横纹仅可长宽对调；空白或"无纹理"受此开关控制；单件可手动例外）</label>
+    <label><input type="checkbox" id="pGrainCluster"> 启用对纹排版（备注含「对纹N」的组自动同板相邻；也可用工具栏「对纹排版」按钮随时开关）</label>
+    <label><input type="checkbox" id="pLockFill"> 锁定板补排（重排时把未排件和小板件回填进「锁定件所在板」的剩余空隙，提高利用率；关闭=锁定件所在板只保留锁定件）</label>
+    <label>大板纹理方向
+      <select id="pGrainDir">
+        <option value="long">沿长边 2440 方向（木皮大板常规）</option>
+        <option value="short">沿短边 1220 方向</option>
+      </select>
+      对纹组的排列方向与竖纹板件的摆放跟随此设置
+    </label>
+    <label>分组方式
+      <select id="pGroup">
+        <option value="material">厚度 + 材质（推荐）</option>
+        <option value="thickness">仅按厚度</option>
+      </select>
+    </label>
+    <div class="foot">
+      <button class="btn" id="pCancel">取消</button>
+      <button class="btn pri" id="pOk">保存并重新排版</button>
+    </div>
+  </div>
+</div>
+
+<!-- 标签打印 -->
+<div class="modal" id="labelModal">
+  <div class="box">
+    <h2>打印标签（佳博 GP-3120TU · 74×45mm）</h2>
+    <label>打印范围
+      <select id="lbScope">
+        <option value="all">全部板件</option>
+        <option value="placed">仅已排版件</option>
+        <option value="group">仅当前选中分组</option>
+      </select>
+    </label>
+    <div style="color:#6b7a8d;font-size:12px">打印对话框中：选择 GP-3120TU 驱动，纸张 74×45mm，缩放 100%，边距无。</div>
+    <div class="foot">
+      <button class="btn" id="lbCancel">取消</button>
+      <button class="btn pri" id="lbOk">打印</button>
+    </div>
+  </div>
+</div>
+
+<!-- 排版图打印 -->
+<div class="modal" id="layoutModal">
+  <div class="box">
+    <h2>打印排版图（A4 横向，每板一页）</h2>
+    <label>打印范围
+      <select id="lyScope">
+        <option value="all">全部分组</option>
+        <option value="group">仅当前选中分组</option>
+      </select>
+    </label>
+    <div class="foot">
+      <button class="btn" id="lyCancel">取消</button>
+      <button class="btn pri" id="lyOk">打印</button>
+    </div>
+  </div>
+</div>
+
+<!-- 下载进度 -->
+<div class="modal" id="dlModal">
+  <div class="box" style="width:440px">
+    <h2>正在生成下载文件</h2>
+    <div id="dlStage" style="font-size:13px;color:var(--txt);min-height:20px">准备中…</div>
+    <div class="dl-bar"><div class="dl-fill" id="dlFill"></div></div>
+    <div class="dl-meta"><span id="dlPct">0%</span><span id="dlEta"></span></div>
+    <div id="dlErr" style="display:none;color:var(--danger);font-size:13px;margin-top:10px;word-break:break-all"></div>
+    <div class="foot" id="dlFoot" style="display:none">
+      <button class="btn pri" id="dlClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/qrcode.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/gbk.js"></script>
+<script src="js/nesting.js"></script>
+<script src="js/importer.js"></script>
+<script src="js/labels.js"></script>
+<script src="js/printview.js"></script>
+<script src="js/sawexport.js"></script>
+<script src="js/labeljpg.js"></script>
+<script src="js/pdfgen.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

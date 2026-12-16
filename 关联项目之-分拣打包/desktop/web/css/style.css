@@ -1,0 +1,111 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body, #app { height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+.app-container { height: 100vh; }
+.sidebar { background: #304156; }
+.logo {
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #fff;
+  font-size: 18px;
+  font-weight: bold;
+  border-bottom: 1px solid #1f2d3d;
+}
+.logo-icon { font-size: 24px; }
+.header {
+  background: #fff;
+  border-bottom: 1px solid #e6e6e6;
+  display: flex;
+  align-items: center;
+}
+.page-title { font-size: 18px; font-weight: 600; color: #303133; }
+.main-content { background: #f0f2f5; padding: 20px; overflow-y: auto; }
+.toolbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.order-info { font-size: 16px; font-weight: 600; }
+
+.bundle-item { margin-bottom: 16px; padding: 12px; background: #f5f7fa; border-radius: 6px; }
+.bundle-header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.bundle-header span { font-size: 13px; color: #606266; }
+
+.label-card { margin-bottom: 16px; }
+.label-title { font-size: 18px; font-weight: bold; text-align: center; margin-bottom: 10px; color: #409EFF; }
+.label-row { margin: 4px 0; font-size: 13px; }
+.label-row span { color: #909399; margin-right: 6px; }
+.label-actions { display: flex; gap: 8px; justify-content: center; }
+
+.el-menu { border-right: none; }
+
+/* 自定义模态框（避免 teleport/focus-trap 兼容问题） */
+.my-mask {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, .5);
+  z-index: 2000; display: flex; align-items: center; justify-content: center;
+}
+.my-dialog {
+  background: #fff; border-radius: 8px; box-shadow: 0 4px 24px rgba(0, 0, 0, .2);
+  max-height: 90vh; display: flex; flex-direction: column; overflow: hidden;
+}
+.my-dialog-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 16px 20px; border-bottom: 1px solid #ebeef5; flex-shrink: 0;
+}
+.my-dialog-title { font-size: 16px; font-weight: 600; color: #303133; }
+.my-dialog-close { cursor: pointer; color: #909399; font-size: 18px; line-height: 1; padding: 0 4px; }
+.my-dialog-close:hover { color: #409eff; }
+.my-dialog-body { padding: 20px; overflow-y: auto; }
+.my-dialog-footer { padding: 12px 20px; border-top: 1px solid #ebeef5; text-align: right; flex-shrink: 0; }
+
+/* 自定义消息提示 */
+.my-toast-wrap {
+  position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+  z-index: 3000; display: flex; flex-direction: column; align-items: center; gap: 8px;
+  pointer-events: none;
+}
+.my-toast {
+  padding: 10px 22px; border-radius: 6px; font-size: 14px; color: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .18); min-width: 140px; text-align: center;
+}
+.my-toast-success { background: #67c23a; }
+.my-toast-warning { background: #e6a23c; }
+.my-toast-error { background: #f56c6c; }
+
+/* 扫码框反馈：扫到绿色、异常红色、警告黄色 */
+.scan-card { transition: box-shadow .15s, border-color .15s; }
+.scan-flash-ok { box-shadow: 0 0 0 3px rgba(103, 194, 58, .55) !important; border-color: #67c23a !important; }
+.scan-flash-ok .el-card__body { background: #f0f9eb; }
+.scan-flash-err { box-shadow: 0 0 0 3px rgba(245, 108, 108, .55) !important; border-color: #f56c6c !important; }
+.scan-flash-err .el-card__body { background: #fef0f0; }
+.scan-flash-warn { box-shadow: 0 0 0 3px rgba(230, 162, 60, .55) !important; border-color: #e6a23c !important; }
+.scan-flash-warn .el-card__body { background: #fdf6ec; }
+/* 待扫列表中已加入本捆的行：淡绿色高亮 */
+.scan-row-inbundle td.el-table__cell { background-color: #f0f9eb !important; }
+
+/* 自动备份顶部提示条：黄色可点（未设置位置）/ 绿色（已启用） */
+.auto-bk-bar {
+  margin: 0 0 14px 0;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: #fdf6ec;
+  border: 1px solid #e6a23c;
+  color: #8a5a12;
+  font-size: 13px;
+  line-height: 1.6;
+  cursor: pointer;
+  user-select: none;
+}
+.auto-bk-bar:hover { background: #faecd8; }
+.auto-bk-bar-ok {
+  background: #f0f9eb;
+  border-color: #67c23a;
+  color: #3e7e1e;
+  cursor: default;
+}
+.auto-bk-bar-ok:hover { background: #f0f9eb; }
+
+
+/* E: 订单管理 hover 行高亮加粗 */
+.el-table__body tr.order-row-hover:hover > td { background-color: #ecf5ff !important; font-weight: 600; }
+.el-table__body tr.order-row-hover td { transition: background-color .15s; }
+/* 订单管理表格紧凑化：减少默认 cell padding */
+.el-table .cell { padding-left: 8px !important; padding-right: 8px !important; }

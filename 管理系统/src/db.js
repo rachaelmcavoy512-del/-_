@@ -1,0 +1,335 @@
+/* 数据库层：node:sqlite 零依赖，全部建表 + 备份 */
+'use strict';
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+let db = null;
+let dataDir = '';
+let backupDirReal = '';   // 实时备份目录（backup\realtime）
+
+/* ---------------- 目录与连接 ---------------- */
+function resolveDirs() {
+  // 部署约定：DATA_DIR/FILES_DIR/BACKUP_DIR 由启动脚本设环境变量；开发时用项目内 ./data
+  // M1-16 兜底修正：默认路径从 <程序>/data 改为 <程序上级>/data——生产布局 app/src → D:\工厂管理系统\data，
+  // 开发布局 管理系统/src → 管理系统/data。防止任何启动入口漏设环境变量时连到 app\data 空库（数据目录分裂事故的根因之一）
+  dataDir = process.env.DATA_DIR || path.join(__dirname, '..', '..', 'data');
+  const filesDir = process.env.FILES_DIR || path.join(dataDir, '..', 'files');
+  const backupDir = process.env.BACKUP_DIR || path.join(dataDir, '..', 'backup');
+  for (const d of [dataDir, filesDir, backupDir]) fs.mkdirSync(d, { recursive: true });
+  return { dataDir, filesDir, backupDir };
+}
+
+function dirs() { return resolveDirs(); }
+
+function open() {
+  const d = resolveDirs();
+  backupDirReal = d.backupDir;
+  const dbPath = path.join(d.dataDir, 'factory.db');
+  const fresh = !fs.existsSync(dbPath);
+  db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  migrate();
+  startRealtimeBackup();
+  return { db, fresh, dbPath, ...d };
+}
+
+function get() { return db; }
+
+/* ---------------- 实时备份（M1-16）：导入/打包等写操作后 30 秒 + 每 10 分钟自动快照 ----------------
+ * 用 VACUUM INTO 生成在线快照（不影响正在使用的库），存 backup\realtime\factory-时间.db，
+ * 保留最近 50 份。恢复 = 停服务 → 把备份文件改名覆盖 data\factory.db → 重启。 */
+let backupDebounce = null;
+function touchRealtimeBackup() {
+  if (!db) return;
+  clearTimeout(backupDebounce);
+  backupDebounce = setTimeout(realtimeBackupNow, 30 * 1000);
+}
+function realtimeBackupNow() {
+  if (!db) return null;
+  try {
+    const dir = path.join(backupDirReal, 'realtime');
+    fs.mkdirSync(dir, { recursive: true });
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+    const dest = path.join(dir, 'factory-' + stamp + '.db');
+    db.exec("VACUUM INTO '" + dest.replace(/'/g, "''") + "'");
+    pruneBackups(dir, 50);
+    return dest;
+  } catch (e) { return null; }   // 备份失败不影响服务（每日备份仍在）
+}
+function pruneBackups(dir, keep) {
+  try {
+    const files = fs.readdirSync(dir).filter(f => /^factory-\d{8}-\d{6}\.db$/.test(f)).sort().reverse();
+    files.slice(keep).forEach(f => { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { } });
+  } catch (e) { }
+}
+function startRealtimeBackup() {
+  realtimeBackupNow();                           // 启动即快照一份
+  setInterval(realtimeBackupNow, 10 * 60 * 1000); // 每 10 分钟一份
+}
+
+/* ---------------- 表结构 ---------------- */
+function migrate() {
+  db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    pass_hash TEXT NOT NULL,          -- scrypt: salt:hex
+    display_name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL,               -- admin|designer|workshop|packing|sales
+    active INTEGER NOT NULL DEFAULT 1,
+    must_change INTEGER NOT NULL DEFAULT 0,  -- 首次登录强制改密
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    last_seen TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    expires_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT '',
+    at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_no TEXT NOT NULL UNIQUE,        -- 导入=拆单单号；补单=BD-YYYYMMDD-NN
+    source TEXT NOT NULL DEFAULT 'import',-- import|manual
+    customer TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    designer TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '已导入',-- 已导入|排版中|已出料单|车间生产|打包|已发货|已取消
+    remark TEXT NOT NULL DEFAULT '',
+    status_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    status_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    created_by TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS order_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'checklist', -- checklist|saw|label|pdf|quote|other
+    orig_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 1,
+    uploaded_by TEXT NOT NULL DEFAULT '',
+    uploaded_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS order_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    pid TEXT NOT NULL DEFAULT '',         -- 全局板号（补单建单时系统分配）
+    name TEXT NOT NULL,
+    L INTEGER NOT NULL, W INTEGER NOT NULL, T TEXT NOT NULL DEFAULT '18',
+    qty INTEGER NOT NULL DEFAULT 1,
+    material TEXT NOT NULL DEFAULT '', grain TEXT NOT NULL DEFAULT '',
+    edge TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', grain_group TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    json TEXT NOT NULL,                    -- 排版项目全量 state
+    version INTEGER NOT NULL DEFAULT 1,
+    saved_by TEXT NOT NULL DEFAULT '',
+    saved_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS exports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,                    -- saw|labels|pdf|zip|quote
+    file_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS sheet_specs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    L INTEGER NOT NULL, W INTEGER NOT NULL,
+    material TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS remnants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,             -- 余料编号 YL-YYYYMMDD-NN
+    L INTEGER NOT NULL, W INTEGER NOT NULL,
+    material TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '',
+    from_order TEXT NOT NULL DEFAULT '',   -- 来源订单号
+    location TEXT NOT NULL DEFAULT '',     -- 存放位置（料架A3 等）
+    status TEXT NOT NULL DEFAULT '在库',   -- 在库|排版中|已用|用完
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS pack_panels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    pid TEXT NOT NULL DEFAULT '',          -- 清单行标识（与排版导入一致）
+    panel_no TEXT NOT NULL DEFAULT '',     -- 产品板号（展示/找板用）
+    name TEXT NOT NULL,
+    cabinet TEXT NOT NULL DEFAULT '',      -- 单元柜名称
+    module TEXT NOT NULL DEFAULT '',       -- 模块名称（标签"区域"行）
+    area TEXT NOT NULL DEFAULT '',         -- 区域（捆包标签表格列，取 module||cabinet）
+    L INTEGER NOT NULL, W INTEGER NOT NULL, T TEXT NOT NULL DEFAULT '18',
+    qty INTEGER NOT NULL DEFAULT 1,
+    material TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '',
+    barcode TEXT NOT NULL DEFAULT '', qrcode TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',         -- 板件备注（对纹N 圆圈来源）
+    finish_l INTEGER NOT NULL DEFAULT 0, finish_w INTEGER NOT NULL DEFAULT 0,  -- 完工尺寸
+    edge TEXT NOT NULL DEFAULT '[]',       -- 封边工艺 [前,后,左,右]
+    grain TEXT NOT NULL DEFAULT '',        -- 纹理（横纹/竖纹）
+    grain_group TEXT NOT NULL DEFAULT '',  -- 对纹组（对纹N）
+    special INTEGER NOT NULL DEFAULT 0,    -- 异形件
+    src_json TEXT NOT NULL DEFAULT '',     -- 清单行完整 JSON（板件标签与排版逐像素一致的数据源）
+    packed_qty INTEGER NOT NULL DEFAULT 0, -- 已打包件数
+    status TEXT NOT NULL DEFAULT '待打包', -- 待打包|已打包（packed_qty>=qty 自动转）
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS pack_meta (
+    order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+    order_name_src TEXT NOT NULL DEFAULT '',   -- 清单头部的订单名（标签/标题用，如 26-11409宁海至臻府）
+    designer TEXT NOT NULL DEFAULT '',         -- 设计师（清单 D8）
+    hardware_status TEXT NOT NULL DEFAULT '五金未完成',  -- 五金未完成|五金打包完成
+    packing_remark TEXT NOT NULL DEFAULT '',   -- 打包备注
+    locked INTEGER NOT NULL DEFAULT 0,         -- 1=板件打包完成自动锁定（防修改）
+    manual_unlock INTEGER NOT NULL DEFAULT 0   -- 曾手动解锁（防止重复自动锁）
+  );
+  CREATE TABLE IF NOT EXISTS pack_bundles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    bundle_no INTEGER NOT NULL,            -- 捆号（订单内 1 递增）
+    panels_json TEXT NOT NULL DEFAULT '[]',-- [{panelId,name,L,W,T,qtyIn,cabinet,barcode,pid}]
+    L REAL NOT NULL DEFAULT 0, W REAL NOT NULL DEFAULT 0, H REAL NOT NULL DEFAULT 0,
+    cb_L REAL NOT NULL DEFAULT 0, cb_W REAL NOT NULL DEFAULT 0,  -- 纸皮尺寸
+    packer TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS tools (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    version TEXT NOT NULL DEFAULT '0',
+    entry TEXT NOT NULL DEFAULT '',        -- 入口（py/命令/目录）
+    remark TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+  );
+  `);
+
+  // 老库升级：pack_panels 补列（Phase2 v2 标签全字段），已存在则跳过
+  const packCols = [
+    ['module', "TEXT NOT NULL DEFAULT ''"],
+    ['area', "TEXT NOT NULL DEFAULT ''"],
+    ['finish_l', 'INTEGER NOT NULL DEFAULT 0'],
+    ['finish_w', 'INTEGER NOT NULL DEFAULT 0'],
+    ['edge', "TEXT NOT NULL DEFAULT '[]'"],
+    ['grain', "TEXT NOT NULL DEFAULT ''"],
+    ['grain_group', "TEXT NOT NULL DEFAULT ''"],
+    ['special', 'INTEGER NOT NULL DEFAULT 0'],
+    ['src_json', "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [col, def] of packCols) {
+    try { db.exec('ALTER TABLE pack_panels ADD COLUMN ' + col + ' ' + def + ';'); } catch (e) { /* 列已存在 */ }
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS pack_meta (
+    order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+    order_name_src TEXT NOT NULL DEFAULT '',
+    designer TEXT NOT NULL DEFAULT '',
+    hardware_status TEXT NOT NULL DEFAULT '五金未完成',
+    packing_remark TEXT NOT NULL DEFAULT '',
+    locked INTEGER NOT NULL DEFAULT 0,
+    manual_unlock INTEGER NOT NULL DEFAULT 0
+  );`);
+
+  // 老库升级：orders 补 cut_stats（M1-13 开料进度统计：保存排版项目时服务端算好存进来，订单列表直接显示不用逐单解析项目JSON）
+  try { db.exec("ALTER TABLE orders ADD COLUMN cut_stats TEXT NOT NULL DEFAULT '';"); } catch (e) { /* 列已存在 */ }
+  // 老库升级：users 补 modules（M1-14 账号模块权限：逗号分隔模块key，空=按角色默认）
+  try { db.exec("ALTER TABLE users ADD COLUMN modules TEXT NOT NULL DEFAULT '';"); } catch (e) { /* 列已存在 */ }
+  // 老库升级：orders 补 area_stats（M1-24 材质×去向面积统计，方案A：导入时前端算好存库，订单列表直显总面积、详情页可一键重算）
+  try { db.exec("ALTER TABLE orders ADD COLUMN area_stats TEXT NOT NULL DEFAULT '';"); } catch (e) { /* 列已存在 */ }
+
+  // 首次初始化：默认管理员 + 默认大板规格库
+  const u = db.prepare('SELECT COUNT(*) AS n FROM users').get();
+  if (u.n === 0) {
+    const { hashPassword } = require('./auth-util');
+    const h = hashPassword('admin888');
+    db.prepare('INSERT INTO users (username, pass_hash, display_name, role, must_change) VALUES (?,?,?,?,1)')
+      .run('admin', h, '管理员', 'admin');
+    addAudit(null, 'system', 'init', '初始化默认管理员 admin');
+  }
+  const s = db.prepare('SELECT COUNT(*) AS n FROM sheet_specs').get();
+  if (s.n === 0) {
+    const ins = db.prepare('INSERT INTO sheet_specs (name, L, W) VALUES (?,?,?)');
+    ins.run('2440×1220', 2440, 1220);
+    ins.run('2440×1830', 2440, 1830);
+    ins.run('2440×1520', 2440, 1520);
+    ins.run('2800×2070', 2800, 2070);
+    ins.run('4650×1220', 4650, 1220);
+  }
+}
+
+/* ---------------- 审计 ---------------- */
+function addAudit(userId, username, action, detail, ip) {
+  db.prepare('INSERT INTO audit_log (user_id, username, action, detail, ip) VALUES (?,?,?,?,?)')
+    .run(userId || null, username || '', action, detail || '', ip || '');
+}
+
+/* ---------------- 备份（每日一次，保留30天） ---------------- */
+let lastBackupDate = '';
+function backupNow(reason) {
+  const d = resolveDirs();
+  const date = new Date();
+  const stamp = date.toISOString().slice(0, 10);
+  const dir = path.join(d.backupDir, stamp);
+  fs.mkdirSync(dir, { recursive: true });
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  const src = path.join(d.dataDir, 'factory.db');
+  const dst = path.join(dir, 'factory-' + stamp + '-' + Date.now() + '.db');
+  fs.copyFileSync(src, dst);
+  lastBackupDate = stamp;
+  // 保留 30 天
+  const cutoff = Date.now() - 30 * 86400 * 1000;
+  for (const name of fs.readdirSync(d.backupDir)) {
+    const p = path.join(d.backupDir, name);
+    try {
+      const st = fs.statSync(p);
+      if (st.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(name)) {
+        const dirDate = new Date(name + 'T00:00:00').getTime();
+        if (dirDate < cutoff) fs.rmSync(p, { recursive: true, force: true });
+      }
+    } catch (e) { /* 忽略单个失败 */ }
+  }
+  return dst;
+}
+function ensureDailyBackup() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== lastBackupDate) {
+    try { backupNow('daily'); } catch (e) { console.error('[备份失败]', e.message); }
+  }
+}
+function startBackupTimer() {
+  ensureDailyBackup();
+  setInterval(ensureDailyBackup, 30 * 60 * 1000); // 每30分钟检查一次日期
+}
+
+module.exports = { open, get, dirs, addAudit, backupNow, ensureDailyBackup, startBackupTimer, touchRealtimeBackup, realtimeBackupNow };

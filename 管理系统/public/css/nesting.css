@@ -1,0 +1,111 @@
+/* 开料排版模块样式（M1-4）— 由单机版 style.css 改造，np- 前缀避免与系统样式冲突 */
+.np { font-size: 13px; color: #1f2d3d; }
+.np-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #fff; border: 1px solid #d9dfe6; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; position: sticky; top: 8px; z-index: 25; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+.np-toolbar .np-order { font-size: 14px; font-weight: bold; color: #2f6fed; }
+.np-toolbar .np-cloud { color: #6b7a8d; font-size: 12px; margin-left: auto; }
+.np-toolbar .np-cloud.saved { color: #1a9e5c; }
+.np-btn { padding: 5px 12px; border: 1px solid #d9dfe6; background: #fff; border-radius: 4px; cursor: pointer; font-size: 13px; }
+.np-btn:hover { border-color: #2f6fed; color: #2f6fed; }
+.np-btn.pri { background: #2f6fed; color: #fff; border-color: #2f6fed; }
+.np-btn.pri:hover { opacity: .9; color: #fff; }
+.np-btn.danger { color: #d4380d; }
+.np-btn.sm { padding: 2px 8px; font-size: 12px; }
+
+.np-layout { display: flex; gap: 14px; align-items: flex-start; }
+.np-sidebar { width: 300px; background: #fff; border: 1px solid #d9dfe6; border-radius: 8px; overflow-y: auto; padding: 10px; flex-shrink: 0; position: sticky; top: 96px; max-height: calc(100vh - 108px); z-index: 10; }
+.np-cards { flex: 1; min-width: 0; overflow: visible; padding: 0; }
+
+/* 分组 */
+.np .grpfilter, .np .np-grpfilter { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #d9dfe6; border-radius: 5px; font-size: 12px; margin-bottom: 6px; }
+.np .np-grpfilter:focus { border-color: #2f6fed; outline: none; }
+.np .np-grpcount { font-size: 11px; color: #2f6fed; margin: -2px 0 6px; }
+.np .grp { border: 1px solid #d9dfe6; border-radius: 6px; margin-bottom: 10px; background: #fff; }
+.np .grp-h { padding: 8px 10px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+.np .grp-h:hover { background: #f0f4fa; }
+.np .grp-h.active { border-left: 3px solid #2f6fed; }
+.np .grp-h .t { font-weight: bold; flex: 1; }
+.np .grp-h .n { color: #6b7a8d; font-size: 12px; }
+.np .grp-b { padding: 8px 10px; border-top: 1px dashed #d9dfe6; display: none; }
+.np .grp.open .grp-b { display: block; }
+.np .spec-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 12px; }
+.np .spec-row input[type=checkbox] { margin: 0; }
+.np .spec-act { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+.np .spec-add { display: flex; gap: 4px; margin-top: 6px; }
+.np .spec-add input { width: 70px; padding: 3px 6px; border: 1px solid #d9dfe6; border-radius: 3px; }
+.np textarea.batch { width: 100%; height: 54px; font-size: 12px; border: 1px solid #d9dfe6; border-radius: 4px; padding: 4px; }
+.np .grp-util { font-size: 12px; color: #1a9e5c; margin-top: 6px; }
+.np .grain-notes { font-size: 12px; color: #c26a1c; background: #fff8f0; border: 1px solid #f0d0a0; border-radius: 4px; padding: 4px 8px; margin-top: 6px; }
+.np .grain-notes div { margin: 2px 0; }
+.np .sheet-list { margin-top: 6px; max-height: 220px; overflow-y: auto; }
+.np .sheet-link { font-size: 12px; padding: 3px 6px; margin: 2px 0; border-radius: 4px; cursor: pointer; color: #123; background: #f2f5f9; }
+.np .sheet-link:hover { background: #dbe7f3; }
+.np .sheet-link.low b { color: #c0392b; }
+.np .sheet-link b { font-weight: bold; }
+.np .over-chk { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: #556; white-space: nowrap; }
+.np .over-chk input { margin: 0; }
+.np .sh-card.flash { outline: 3px solid #f5a623; outline-offset: 2px; transition: outline-color .3s; }
+.np .np-stats { color: #6b7a8d; font-size: 12px; padding: 4px 2px; }
+.np .np-stats b { color: #1f2d3d; }
+
+/* 板件卡片（M1-33 布局优化：卡片撑满可用宽度、卡头吸顶——滚动时也能看到材质/张号） */
+.np #sheets { display: flex; flex-wrap: wrap; gap: 14px; }
+.np .sh-card { background: #fff; border: 1px solid #d9dfe6; border-radius: 8px; padding: 10px; width: 100%; }
+@media (min-width: 1600px) { .np .sh-card { width: calc(50% - 7px); } }
+.np .sh-card.locked { border-color: #4a90d9; box-shadow: 0 0 0 1px #4a90d9 inset; }
+/* M1-40 补充6：拖拽悬停跨板目标高亮（指针深入排版图 ≥40px 才触发） */
+.np .sh-card.np-drop-target { outline: 3px dashed #2e7d32; outline-offset: 2px; }
+.np .sh-head { display: flex; align-items: center; gap: 8px; margin: -10px -10px 8px; padding: 10px 12px 8px; position: sticky; top: 56px; z-index: 20; background: #fff; border-bottom: 1px solid #eef2f6; border-radius: 8px 8px 0 0; box-shadow: 0 2px 6px rgba(0,0,0,.06); }
+.np .sh-head .ttl { font-weight: bold; flex: 1; }
+.np .sh-head .util { font-weight: bold; }
+.np .util.good { color: #1a9e5c; } .np .util.mid { color: #d48806; } .np .util.bad { color: #d4380d; }
+.np .sh-svg svg { max-width: 100%; display: block; }
+.np .sh-foot { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.np .sh-part-rect { cursor: move; }
+.np .sh-part-rect.sel { filter: brightness(0.85); }
+body.dragging { user-select: none; -webkit-user-select: none; }
+body.dragging * { cursor: grabbing !important; }
+
+/* 拖动辅助 */
+.np .drag-gline { stroke: #ff9800; stroke-width: 1.2; stroke-dasharray: 5, 3; pointer-events: none; }
+#dragTip { position: fixed; display: none; z-index: 999; background: rgba(40,44,52,.92); color: #fff; font-size: 12px; padding: 4px 10px; border-radius: 5px; pointer-events: none; white-space: nowrap; }
+
+/* 空状态 / 未排 */
+.np .empty-tip { color: #6b7a8d; padding: 60px; text-align: center; font-size: 15px; }
+.np .unplaced-box { background: #fff8f0; border: 1px solid #f0d0a0; border-radius: 6px; padding: 10px; margin-bottom: 14px; }
+.np .unplaced-box h3 { margin: 0 0 6px; font-size: 13px; color: #d48806; }
+.np .unplaced-box li { margin: 3px 0; }
+.np .unplaced-box .unmat { color: #d46b08; font-size: 12px; }
+
+/* 选中板件面板 */
+#npPartPanel { position: fixed; right: 16px; bottom: 16px; width: 300px; background: #fff; border: 1px solid #d9dfe6; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.15); padding: 12px; display: none; z-index: 30; }
+#npPartPanel.show { display: block; }
+#npPartPanel h3 { margin: 0 0 8px; font-size: 14px; word-break: break-all; }
+#npPartPanel .row { margin: 5px 0; color: #6b7a8d; font-size: 12px; word-break: break-all; }
+#npPartPanel .row b { color: #1f2d3d; }
+#npPartPanel .acts { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+
+/* 弹窗（np-modal 避免与系统 .modal 冲突） */
+.np-modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: center; justify-content: center; z-index: 300; }
+.np-modal.show { display: flex; }
+.np-modal .box { background: #fff; border-radius: 10px; padding: 20px; width: 560px; max-height: 85vh; overflow: auto; }
+.np-modal h2 { margin: 0 0 14px; font-size: 16px; }
+.np-modal label { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
+.np-modal input[type=number], .np-modal input[type=text], .np-modal select { padding: 5px 8px; border: 1px solid #d9dfe6; border-radius: 4px; }
+.np-modal .foot { text-align: right; margin-top: 16px; display: flex; gap: 8px; justify-content: flex-end; }
+
+/* 下载进度 */
+.np .dl-bar { height: 14px; background: #d9dfe6; border-radius: 7px; overflow: hidden; margin: 14px 0 8px; }
+.np .dl-fill { height: 100%; width: 0%; background: #2f6fed; border-radius: 7px; transition: width .2s; }
+.np .dl-meta { display: flex; justify-content: space-between; font-size: 12px; color: #6b7a8d; }
+
+/* M1-40 设备/去向标识与剪切暂存区 */
+.np .dev-chip { display: inline-flex; align-items: center; padding: 2px 8px; font-size: 12px; border-radius: 4px; background: #eef4fb; color: #2b6cb0; border: 1px solid #c3d9f0; white-space: nowrap; }
+.np .dev-chip.cnc { background: #fff4ec; color: #c26a1c; border-color: #f0d0a0; }
+.np .rt-chip { display: inline-block; margin-left: 6px; padding: 1px 6px; font-size: 11px; border-radius: 3px; background: #eef4fb; color: #2b6cb0; border: 1px solid #c3d9f0; vertical-align: 1px; }
+.np .rt-chip.cnc { background: #fff4ec; color: #c26a1c; border-color: #f0d0a0; }
+.np .clip-back { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.np .clip-back:hover { color: #a11; }
+
+/* M1-40 搜索命中板件高亮：黄色 + 闪烁 */
+.np .sh-part-rect.np-hit { fill: #ffd666 !important; stroke: #d4380d !important; stroke-width: 1.8; animation: npHitBlink .45s ease-in-out 6; }
+@keyframes npHitBlink { 0%, 100% { fill: #ffd666; } 50% { fill: #fffbe6; } }

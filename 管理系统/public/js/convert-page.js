@@ -1,0 +1,773 @@
+/* ============================================================
+ * convert-page.js — 📄 清单转换模块（M1-17）
+ * 新版拆单 CSV 样表 → 系统标准清单（可导入）+ 雕刻机清单（原格式子集）
+ * 规则引擎移植自 V5 分类转换工具；规则存服务端 settings（cv_rules），admin 可编辑
+ * 依赖：ConvertEngine(convert-engine.js) / XLSX / __gbkEncode(gbk.js) / 全局 me
+ * ============================================================ */
+(function () {
+  'use strict';
+
+  /* 规则编辑器可选列：CSV 标准 32 列 + 计算列（开料长度/开料宽度） */
+  const EDIT_COLS = ['板号', '项目地址', '房间', '柜体', '板件名称', '材质', '颜色', '成品长度', '成品宽度', '厚度', '数量', '成品面积(㎡)', '纹理', '开门方向', '板件备注', '对纹组', '前封边', '后封边', '左封边', '右封边', '异形', '板件条码', '客户', '房间备注', '板件名称(不含房间柜体)', '订单备注', '孔槽数量', '门板', '铰链数据', '高光板', '特殊工艺', '订单号', '开料长度', '开料宽度'];
+  const OPS = [['>=', '≥ 大于等于'], ['>', '＞ 大于'], ['<=', '≤ 小于等于'], ['<', '＜ 小于'], ['==', '＝ 等于'], ['contains', '包含'], ['notcontains', '不包含'], ['empty', '为空'], ['notempty', '不为空']];
+
+  const state = { csvName: '', csvText: '', result: null, rules: null, root: null, me: null,
+    overrides: new Map(),          // 手动改判：ri(板件行号) → catId（与 V5 manual 同款；改规则重排后保留，换文件清空）
+    filter: { route: '全部', kw: '' },
+    cols: null, colFilters: {}, _dragCol: null };
+
+  function $(id) { return state.root ? state.root.querySelector('#' + id) : null; }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function toast(msg, bad) {
+    let t = document.getElementById('fms-toast');
+    if (!t) { t = document.createElement('div'); t.id = 'fms-toast'; document.body.appendChild(t); }
+    t.textContent = msg; t.className = bad ? 'bad' : '';
+    t.style.display = 'block';
+    clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 3600);
+  }
+  async function api(path, init) {
+    const r = await fetch(path, init);
+    let data = {};
+    try { data = await r.json(); } catch (e) { }
+    if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+    return data;
+  }
+  const isAdmin = () => state.me && state.me.role === 'admin';
+
+  async function loadRules() {
+    const d = await api('/api/convert/settings');
+    if (d.rules) {
+      try { return window.ConvertEngine.normalizeRules(JSON.parse(d.rules)); } catch (e) { toast('已存的规则解析失败，改用默认规则（' + e.message + '）', 1); }
+    }
+    return window.ConvertEngine.defaultRules();
+  }
+
+  async function open(main, me) {
+    state.root = main;
+    state.me = me || null;
+    main.innerHTML = '<h2>📄 清单转换</h2>' +
+      '<div class="card"><p class="hint">把拆单系统新导出的<b>样表 CSV</b> 转换成系统可导入的标准清单（开料长度/开料宽度自动算好），并按规则把板件分流：<b>电子锯</b>（随订单导入、开料排版出 SAW）与<b>雕刻机</b>（导出原格式 CSV 拿到雕刻机系统）。打包不受分流影响——订单导入的是全量清单。规则由管理员在此页编辑保存。</p></div>' +
+      '<div class="card"><div class="toolbar">' +
+      '<input type="file" id="cv-file" accept=".csv" style="display:none">' +
+      '<button class="btn primary" id="cv-pick">⬆ 选择样表 CSV</button>' +
+      '<span class="hint">自动识别 GBK/UTF-8 编码</span><span style="flex:1"></span>' +
+      '<button class="btn" id="cv-editrules">⚙ 编辑分流规则</button>' +
+      '</div>' +
+      '<div id="cv-drop" style="border:2px dashed #b8c4d0;border-radius:10px;padding:26px;text-align:center;cursor:pointer;background:#f8fafc"><b>⬆ 把样表 CSV 拖到这里</b><br><span class="hint">或点上方按钮选择文件（如 261204-195-…_样表下载.csv）</span></div>' +
+      '</div>' +
+      '<div id="cv-result"></div>' +
+      '<div id="cv-rulepanel"></div>';
+
+    state.rules = await loadRules();
+    if (!isAdmin()) document.getElementById('cv-editrules').style.display = 'none';
+
+    const drop = document.getElementById('cv-drop'), fi = document.getElementById('cv-file');
+    document.getElementById('cv-pick').onclick = () => fi.click();
+    drop.onclick = () => fi.click();
+    main.addEventListener('dragover', e => { e.preventDefault(); drop.style.borderColor = '#2f6fed'; });
+    main.addEventListener('dragleave', () => { drop.style.borderColor = '#b8c4d0'; });
+    main.addEventListener('drop', e => { e.preventDefault(); drop.style.borderColor = '#b8c4d0'; if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]); });
+    fi.onchange = () => { if (fi.files.length) handleFile(fi.files[0]); };
+    document.getElementById('cv-editrules').onclick = () => renderRuleEditor();
+  }
+
+  /* CSV 文本读取：UTF-8 优先，出现替换符 U+FFFD 则按 GBK 重解 */
+  async function readCsvText(file) {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let t = new TextDecoder('utf-8').decode(buf);
+    if (t.includes('\uFFFD')) {
+      try { t = new TextDecoder('gbk').decode(buf); } catch (e) { /* 保底 utf8 */ }
+    }
+    return t;
+  }
+
+  async function handleFile(f) {
+    if (!/\.csv$/i.test(f.name)) { toast('请选择 .csv 文件（拆单系统导出的样表）', 1); return; }
+    try {
+      const text = await readCsvText(f);
+      state.csvName = f.name; state.csvText = text;
+      state.overrides = new Map();   // 换新文件，清空上一份的手动改判
+      state.filter = { route: '全部', kw: '' };
+      state.result = window.ConvertEngine.run({ text: text, rules: state.rules });
+      renderResult();
+      toast('转换完成：' + state.result.recs.length + ' 块板件，' + Object.entries(state.result.stats).map(([k, v]) => k + ' ' + v).join('、'));
+    } catch (e) { toast('转换失败：' + e.message, 1); }
+  }
+
+  function download(name, blob) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  function baseName() { return state.csvName.replace(/\.csv$/i, ''); }
+
+  /* ================= 结果表格（全字段 + 列宽/列序/显隐 + 首行逐列筛选） ================= */
+
+  const ROUTE_KEY = '开料去向';
+  const COL_LABELS = { '长度': '开料长度', '宽度': '开料宽度' };   // 显示名（导出列名不变）
+  const NUM_COLS = ['长度', '宽度', '厚度', '数量', '成品长度', '成品宽度', '产品板号'];
+  const COLS_KEY = 'fms_cv_cols_v1';
+  const isNumCol = k => NUM_COLS.includes(k);
+
+  /* 列配置：顺序/隐藏/宽度（localStorage，跨电脑各存各的；新字段自动追加到尾部） */
+  function loadColCfg(allKeys) {
+    let cfg = null;
+    try { cfg = JSON.parse(localStorage.getItem(COLS_KEY) || 'null'); } catch (e) { }
+    if (!cfg || !Array.isArray(cfg.order)) cfg = { order: allKeys.slice(), hidden: [], widths: {} };
+    allKeys.forEach(k => { if (!cfg.order.includes(k)) cfg.order.push(k); });
+    cfg.order = cfg.order.filter(k => allKeys.includes(k));
+    if (!Array.isArray(cfg.hidden)) cfg.hidden = [];
+    if (!cfg.widths || typeof cfg.widths !== 'object') cfg.widths = {};
+    return cfg;
+  }
+  function saveColCfg() { try { localStorage.setItem(COLS_KEY, JSON.stringify(state.cols)); } catch (e) { } }
+  function colVal(rec, key) {
+    if (key === ROUTE_KEY) return catNameById(state.result, rec.catId);
+    return rec.std[key];
+  }
+
+  /* 单列筛选：下拉选条件 + 填值（与规则编辑器同款算子）。数值列比较算子按数字比；
+     '=' 数字按数值比、文本按去空格精确相等；包含/不包含支持逗号分隔=任一；为空/不为空不看值 */
+  function matchOp(raw, op, value, numeric) {
+    value = String(value == null ? '' : value).trim();
+    if (op === 'empty' || op === 'notempty') {
+      const isEmpty = raw == null || String(raw).trim() === '';
+      return op === 'empty' ? isEmpty : !isEmpty;
+    }
+    if (!value) return true;   // 未填值 = 该列不筛选
+    const s = String(raw == null ? '' : raw).trim();
+    if (op === 'contains' || op === 'notcontains') {
+      const kws = value.split(/[,，]/).map(k => k.trim().toLowerCase()).filter(Boolean);
+      if (!kws.length) return true;
+      const hay = s.toLowerCase();
+      return op === 'contains' ? kws.some(k => hay.includes(k)) : kws.every(k => !hay.includes(k));
+    }
+    const num = parseFloat(s), target = parseFloat(value);
+    if (!isNaN(num) && !isNaN(target)) {
+      switch (op) {
+        case '>=': return num >= target;
+        case '>': return num > target;
+        case '<=': return num <= target;
+        case '<': return num < target;
+        default: return Math.abs(num - target) < 1e-9;
+      }
+    }
+    if (op === '==') return s === value;   // 非数值的精确相等（文本列）
+    return false;   // 文本列配比较算子且不是数字 → 不命中
+  }
+  function recMatchAll(rec, r) {
+    const routeName = catNameById(r, rec.catId);
+    if (state.filter.route !== '全部' && routeName !== state.filter.route) return false;
+    const kw = state.filter.kw.trim().toLowerCase();
+    if (kw) {
+      const hay = (rec.std['模块名称'] + ' ' + rec.std['板件名称'] + ' ' + rec.std['材质'] + ' ' + rec.std['条形码'] + ' ' + rec.std['单元柜名称']).toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    for (const key of Object.keys(state.colFilters)) {
+      const f = state.colFilters[key] || {};
+      if ((f.op === 'empty' || f.op === 'notempty' || String(f.value || '').trim() !== '') &&
+        !matchOp(colVal(rec, key), f.op || (isNumCol(key) ? '>' : 'contains'), f.value, isNumCol(key))) return false;
+    }
+    return true;
+  }
+
+  /* 下载/导入按钮区（renderResult 与手动改判后 refreshStatLine 共用） */
+  function buildDlBar(r) {
+    return '<button class="btn primary" id="cv-dl-full">⬇ 下载标准清单（导入系统用）</button>' +
+      '<button class="btn primary" id="cv-import-order">📥 一键导入订单管理</button>' +
+      Object.keys(r.cncText).map(name => '<button class="btn" data-cnc="' + esc(name) + '">⬇ 下载' + esc(name) + '清单（原格式）</button>').join('');
+  }
+  function bindDlBar(bar, r) {
+    bar.querySelector('#cv-dl-full').onclick = () => {
+      const wb = window.ConvertEngine.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
+      const out = window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+      download(baseName() + '_标准清单.xlsx', new Blob([out], { type: 'application/octet-stream' }));
+    };
+    bar.querySelectorAll('[data-cnc]').forEach(btn => {
+      btn.onclick = () => {
+        const name = btn.getAttribute('data-cnc');
+        const bytes = window.__gbkEncode ? window.__gbkEncode(r.cncText[name]) : new TextEncoder().encode(r.cncText[name]);
+        download(baseName() + '_' + name + '.csv', new Blob([new Uint8Array(bytes)], { type: 'text/csv' }));
+      };
+    });
+    bar.querySelector('#cv-import-order').onclick = () => importToOrders(r);
+  }
+
+  /* 一键导入订单管理：调整好开料去向 → 创建/覆盖订单 + 自动挂三件套附件 */
+  async function importToOrders(r) {
+    const first = r.recs[0];
+    if (!first) { toast('没有可导入的板件', 1); return; }
+    const orderNo = String(first.std['订单号'] || '').trim() || baseName();
+    const customer = String(first.std['客户名称'] || '').trim();
+    const address = String(first.std['订单名'] || '').trim();
+    const btn = document.getElementById('cv-import-order');
+    try {
+      btn.disabled = true; btn.textContent = '⏳ 导入中…';
+      const d0 = await api('/api/orders');
+      const exist = (d0.orders || []).find(o => o.order_no === orderNo);
+      let oid;
+      if (exist) {
+        if (!confirm('订单「' + orderNo + '」已存在。\n把当前转换结果（含手动调整的开料去向）作为新版本覆盖到该订单？\n\n覆盖后开料排版重新导入即按新去向生效。')) { btn.disabled = false; btn.textContent = '📥 一键导入订单管理'; return; }
+        oid = exist.id;
+      } else {
+        const d = await api('/api/orders/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_no: orderNo, customer: customer, address: address, designer: '', remark: '清单转换一键导入' }) });
+        oid = d.order.id;
+      }
+      /* 附件三件套：标准清单（排版自动读取）/ 原 CSV（留档可重转换）/ 各去向原格式 CSV */
+      const wb = window.ConvertEngine.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
+      const xlsxOut = window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+      await rawUpload(oid, baseName() + '_标准清单.xlsx', 'checklist', xlsxOut);
+      await rawUpload(oid, state.csvName, 'csv-src', window.__gbkEncode ? window.__gbkEncode(state.csvText) : new TextEncoder().encode(state.csvText));
+      for (const name of Object.keys(r.cncText)) {
+        const bytes = window.__gbkEncode ? window.__gbkEncode(r.cncText[name]) : new TextEncoder().encode(r.cncText[name]);
+        await rawUpload(oid, baseName() + '_' + name + '.csv', 'cnc-csv', bytes);
+      }
+      /* M1-24 材质×去向面积统计（方案A）：按最终转换结果（含手动调整）算好存到订单 */
+      const st = window.ConvertEngine.computeAreaStats(r.fullAoa);
+      if (st && st.total.n) {
+        try { await api('/api/orders/' + oid + '/area-stats', { method: 'POST', json: { stats: st } }); } catch (e2) { toast('面积统计保存失败（不影响订单导入）：' + e2.message, 1); }
+      }
+      toast('✅ 已导入订单管理：「' + orderNo + '」' + (exist ? '（覆盖为新版本）' : '（新建订单）') + '，开料去向以你调整后的为准。到「开料排版」进入该订单即可排版');
+    } catch (e) {
+      toast('导入失败：' + e.message, 1);
+    } finally {
+      btn.disabled = false; btn.textContent = '📥 一键导入订单管理';
+    }
+  }
+  function rawUpload(oid, name, kind, bytes) {
+    /* ★ body 必须 Uint8Array：__gbkEncode 返回普通数字数组，fetch 会把它 String() 成
+       "176,229,…" 文本存进附件（M1-23 修复的事故：下载的 cnc-csv 打开报"数据长度超出工作表外"） */
+    const body = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    return fetch('/api/orders/' + oid + '/files?name=' + encodeURIComponent(name) + '&kind=' + kind, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: body,
+    }).then(rr => { if (!rr.ok) throw new Error('附件上传失败 HTTP ' + rr.status); });
+  }
+
+  function renderResult() {
+    const r = state.result;
+    if (!r) return;
+    const el = $('cv-result');
+    const cats = r.rules.categories;
+    if (!state.cols) state.cols = loadColCfg(window.ConvertEngine.STD_HEADERS.concat([ROUTE_KEY]));
+    if (!state.colFilters) state.colFilters = {};
+    const statHtml = Object.entries(r.stats).map(([k, v]) => '<span class="tag blue" style="font-size:13px;padding:4px 10px">' + esc(k) + ' ' + v + ' 块</span>').join(' ');
+    el.innerHTML = '<div class="card"><h3>「' + esc(state.csvName) + '」转换结果</h3>' +
+      '<p style="margin:6px 0" id="cv-statline">' + statHtml + '　共 ' + r.recs.length + ' 块<span class="hint" id="cv-ovcount"></span></p>' +
+      '<div id="cv-matstat">' + matStatHtml(r) + '</div>' +
+      '<div class="toolbar" id="cv-dlbar">' + buildDlBar(r) + '</div>' +
+      '<p class="hint" style="margin:4px 0 8px">调整好开料去向直接点<b>「📥 一键导入订单管理」</b>：自动创建/覆盖订单并挂好三份附件，然后到「开料排版」进入该订单排版即可——不用下载再手动导入。也可点「⬇ 下载标准清单」拿文件到别处用。手动改过的板件改规则重排后仍然保留。表头可<b>拖动换位置</b>、拖<b>表头右缘</b>调宽度；首行每列下拉选条件（≥/&gt;/≤/&lt;/＝/包含/不含/为空/非空）再填值，列与列之间自动是「且」；值可填多个用逗号隔开=任一命中。</p>' +
+      '<div class="toolbar" style="gap:8px;flex-wrap:wrap">' +
+      '开料去向 <select id="cv-f-route"><option>全部</option>' + cats.map(c => '<option' + (state.filter.route === c.name ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select>' +
+      '<input id="cv-f-kw" placeholder="搜：模块/板件名称/材质/条码" style="width:200px" value="' + esc(state.filter.kw) + '">' +
+      '<button class="btn sm" id="cv-colbtn">⚙ 显示列 / 顺序</button>' +
+      '<button class="btn sm" id="cv-colreset">恢复默认列</button>' +
+      '<button class="btn sm" id="cv-clrovr">🧹 清除手动调整</button>' +
+      '<span style="flex:1"></span>' +
+      '<span id="cv-batch" style="display:none">已选 <b id="cv-selcount">0</b> 块 → 改为 <select id="cv-batch-cat">' + cats.map(c => '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>').join('') + '</select>' +
+      ' <button class="btn sm primary" id="cv-batch-go">应用</button> <button class="btn sm" id="cv-batch-clear">取消勾选</button></span>' +
+      '</div>' +
+      '<div id="cv-colpanel" style="display:none;border:1px solid #e3e8ef;border-radius:8px;padding:10px;margin:8px 0;background:#fbfcfe"></div>' +
+      '<div style="max-height:520px;overflow:auto;border:1px solid #e3e8ef;border-radius:8px">' +
+      '<table class="tbl" id="cv-tbl" style="font-size:12px;border-collapse:collapse;table-layout:fixed"><thead id="cv-thead"></thead><tbody id="cv-tbody"></tbody></table></div>' +
+      '<p class="hint" id="cv-filtercount"></p></div>';
+    renderHead();
+    renderRows();
+    renderColPanel(false);
+    document.getElementById('cv-f-route').onchange = e => { state.filter.route = e.target.value; renderRows(); };
+    document.getElementById('cv-f-kw').oninput = e => { state.filter.kw = e.target.value; renderRows(); };
+    bindDlBar(el.querySelector('#cv-dlbar'), r);
+    document.getElementById('cv-batch-go').onclick = () => {
+      const catId = document.getElementById('cv-batch-cat').value;
+      const sel = [];
+      el.querySelectorAll('#cv-tbody tr[data-ri]').forEach(tr => {
+        if (tr.querySelector('input[type=checkbox]').checked) sel.push(+tr.getAttribute('data-ri'));
+      });
+      if (!sel.length) { toast('先勾选要调整的板件', 1); return; }
+      sel.forEach(ri => setOverride(ri, catId));
+      toast('已把 ' + sel.length + ' 块板改为「' + catNameById(r, catId) + '」');
+    };
+    document.getElementById('cv-batch-clear').onclick = () => {
+      el.querySelectorAll('#cv-tbody input[type=checkbox]').forEach(cb => { cb.checked = false; });
+      updateBatchBar();
+    };
+    document.getElementById('cv-colbtn').onclick = () => {
+      const p = document.getElementById('cv-colpanel');
+      p.style.display = p.style.display === 'none' ? 'block' : 'none';
+    };
+    document.getElementById('cv-clrovr').onclick = clearOverrides;
+    document.getElementById('cv-colreset').onclick = () => {
+      state.cols = loadColCfg(window.ConvertEngine.STD_HEADERS.concat([ROUTE_KEY]));
+      state.cols = { order: window.ConvertEngine.STD_HEADERS.concat([ROUTE_KEY]), hidden: [], widths: {} };
+      saveColCfg();
+      renderHead(); renderRows(); renderColPanel(false);
+      toast('已恢复默认列');
+    };
+  }
+
+  const OPS_FILTER = [['>=', '≥'], ['>', '＞'], ['<=', '≤'], ['<', '＜'], ['==', '＝'], ['contains', '包含'], ['notcontains', '不含'], ['empty', '为空'], ['notempty', '非空'], ['distinct', '去重统计']];
+
+  /* 表头：列序 + 宽度拖拽 + 拖动换位 + 首行筛选（下拉条件 + 值） */
+  function visibleCols() { return state.cols.order.filter(k => !state.cols.hidden.includes(k)); }
+
+  function renderHead() {
+    const r = state.result;
+    const thead = $('cv-result').querySelector('#cv-thead');
+    const vis = visibleCols();
+    let hr1 = '<tr><th style="width:30px"><input type="checkbox" id="cv-selall" title="全选/全不选（当前筛选结果）"></th>';
+    let hr2 = '<tr><th></th>';
+    vis.forEach(key => {
+      const w = state.cols.widths[key] || (isNumCol(key) ? 70 : (key === ROUTE_KEY ? 130 : 110));
+      const label = COL_LABELS[key] || key;
+      hr1 += '<th data-col="' + esc(key) + '" draggable="true" style="width:' + w + 'px;position:relative;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(label) + '（拖动换位置）">' + esc(label) +
+        '<span class="col-grip" data-grip="' + esc(key) + '" draggable="false" title="拖动调宽度"></span></th>';
+      const f = state.colFilters[key] || {};
+      const defOp = isNumCol(key) ? '>' : 'contains';
+      const op = f.op || defOp;
+      hr2 += '<th style="padding:2px"><div style="display:flex;flex-direction:column;gap:2px;min-width:60px">' +
+        '<select data-cfop="' + esc(key) + '" style="width:100%;min-width:56px;font-size:11px;padding:0 1px">' +
+        OPS_FILTER.map(o => '<option value="' + o[0] + '"' + (op === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' +
+        '<input data-cfval="' + esc(key) + '" value="' + esc(f.value || '') + '" placeholder="值" style="width:100%;min-width:56px;font-size:11px;padding:1px 3px">' +
+        '</div></th>';
+    });
+    thead.innerHTML = hr1 + '</tr>' + hr2 + '</tr>';
+    bindHeadEvents();
+  }
+
+  function bindHeadEvents() {
+    const thead = $('cv-result').querySelector('#cv-thead');
+    /* ★ 全选框绑定在这里（每次重建表头都重绑）——之前只在 renderResult 绑一次，
+       拖列位/改列显隐重建表头后全选就失效了 */
+    const selall = thead.querySelector('#cv-selall');
+    if (selall) {
+      selall.onchange = e => {
+        const el = $('cv-result');
+        el.querySelectorAll('#cv-tbody input[type=checkbox]').forEach(cb => { cb.checked = e.target.checked; });
+        updateBatchBar();
+      };
+    }
+    /* 逐列筛选：条件下拉 + 值输入 */
+    thead.querySelectorAll('select[data-cfop]').forEach(sel => {
+      sel.onchange = () => {
+        const key = sel.getAttribute('data-cfop');
+        if (sel.value === 'distinct') { showDistinct(key, sel); return; }   // 去重统计=即时弹窗，不当条件存
+        state.colFilters[key] = state.colFilters[key] || {};
+        state.colFilters[key].op = sel.value;
+        renderRows();
+      };
+    });
+    thead.querySelectorAll('input[data-cfval]').forEach(inp => {
+      inp.oninput = () => {
+        const key = inp.getAttribute('data-cfval');
+        state.colFilters[key] = state.colFilters[key] || {};
+        state.colFilters[key].value = inp.value;
+        renderRows();
+      };
+    });
+    /* 列宽拖拽（复用打包页 col-grip 交互） */
+    thead.querySelectorAll('[data-grip]').forEach(grip => {
+      grip.onmousedown = e => {
+        e.preventDefault(); e.stopPropagation();
+        const key = grip.getAttribute('data-grip');
+        const th = grip.closest('th');
+        const startX = e.clientX, startW = th.offsetWidth;
+        const move = ev => {
+          const w = Math.max(48, startW + ev.clientX - startX);
+          th.style.width = w + 'px';
+          state.cols.widths[key] = w;
+        };
+        const up = () => {
+          document.removeEventListener('mousemove', move);
+          document.removeEventListener('mouseup', up);
+          saveColCfg();
+        };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+      };
+    });
+    /* 表头拖动换位置 */
+    thead.querySelectorAll('th[data-col]').forEach(th => {
+      th.ondragstart = e => {
+        state._dragCol = th.getAttribute('data-col');
+        try { e.dataTransfer.setData('text/plain', state._dragCol); } catch (er) { }
+        e.dataTransfer.effectAllowed = 'move';
+      };
+      th.ondragover = e => {
+        if (!state._dragCol || state._dragCol === th.getAttribute('data-col')) return;
+        e.preventDefault();
+        const rect = th.getBoundingClientRect();
+        th.style.borderLeft = (e.clientX < rect.left + rect.width / 2) ? '3px solid #2f6fed' : '';
+        th.style.borderRight = (e.clientX >= rect.left + rect.width / 2) ? '3px solid #2f6fed' : '';
+      };
+      th.ondragleave = () => { th.style.borderLeft = ''; th.style.borderRight = ''; };
+      th.ondrop = e => {
+        e.preventDefault();
+        const from = state._dragCol, to = th.getAttribute('data-col');
+        th.style.borderLeft = ''; th.style.borderRight = '';
+        if (!from || from === to) return;
+        const rect = th.getBoundingClientRect();
+        const before = e.clientX < rect.left + rect.width / 2;
+        const order = state.cols.order.filter(k => k !== from);
+        let idx = order.indexOf(to);
+        if (!before) idx += 1;
+        order.splice(idx, 0, from);
+        state.cols.order = order;
+        saveColCfg();
+        renderHead(); renderRows();
+      };
+      th.ondragend = () => {
+        state._dragCol = null;
+        thead.querySelectorAll('th').forEach(x => { x.style.borderLeft = ''; x.style.borderRight = ''; });
+      };
+    });
+  }
+
+  /* 列设置面板：勾选=显示（顺序在表头拖动调整） */
+  function renderColPanel(open) {
+    const panel = document.getElementById('cv-colpanel');
+    if (!panel) return;
+    panel.style.display = open === false ? panel.style.display : 'block';
+    panel.innerHTML = '<div class="hint" style="margin-bottom:6px">勾选=显示该列；列的先后顺序直接在表头上拖动调整，宽度拖表头右缘。设置自动保存在本电脑。</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:4px 14px">' +
+      state.cols.order.map(key =>
+        '<label style="font-size:12px;white-space:nowrap"><input type="checkbox" data-vis="' + esc(key) + '"' + (state.cols.hidden.includes(key) ? '' : ' checked') + '> ' + esc(COL_LABELS[key] || key) + '</label>').join('') +
+      '</div>';
+    panel.querySelectorAll('input[data-vis]').forEach(cb => {
+      cb.onchange = () => {
+        const key = cb.getAttribute('data-vis');
+        if (cb.checked) state.cols.hidden = state.cols.hidden.filter(k => k !== key);
+        else if (state.cols.hidden.includes(key) === false) state.cols.hidden.push(key);
+        if (!visibleCols().length) { toast('至少显示一列', 1); cb.checked = true; state.cols.hidden = state.cols.hidden.filter(k => k !== key); return; }
+        saveColCfg();
+        renderHead(); renderRows();
+      };
+    });
+  }
+
+  function catNameById(r, id) { const c = r.rules.categories.find(x => x.id === id); return c ? c.name : id; }
+
+  function setOverride(ri, catId) {
+    const rec = state.result.recs.find(x => x.ri === ri);
+    if (!rec) return;
+    if (rec.catId === catId) state.overrides.delete(String(ri));   // 改回自动结果 = 取消手动标记
+    else state.overrides.set(String(ri), catId);
+    window.ConvertEngine.reclassify(state.result, state.overrides);
+    refreshStatLine(); renderRows();
+  }
+
+  function refreshStatLine() {
+    const r = state.result, el = $('cv-result');
+    if (!r || !el) return;
+    const statHtml = Object.entries(r.stats).map(([k, v]) => '<span class="tag blue" style="font-size:13px;padding:4px 10px">' + esc(k) + ' ' + v + ' 块</span>').join(' ');
+    const n = state.overrides.size;
+    el.querySelector('#cv-statline').innerHTML = statHtml + '　共 ' + r.recs.length + ' 块' + (n ? '<span class="hint" id="cv-ovcount">　✋ 手动调整 ' + n + ' 块</span>' : '');
+    const ms = el.querySelector('#cv-matstat');
+    if (ms) ms.innerHTML = matStatHtml(r);
+    const clrBtn = document.getElementById('cv-clrovr');
+    if (clrBtn) clrBtn.textContent = n ? '🧹 清除手动调整(' + n + ')' : '🧹 清除手动调整';
+    // 下载/导入按钮跟着重建（雕刻机清单与去向变了）
+    bindDlBar(el.querySelector('#cv-dlbar'), r);
+  }
+
+  function renderRows() {
+    const r = state.result, el = $('cv-result');
+    if (!r) return;
+    const cats = r.rules.categories;
+    const vis = visibleCols();
+    const tb = el.querySelector('#cv-tbody');
+    const shown = r.recs.filter(rec => recMatchAll(rec, r));
+    tb.innerHTML = shown.map(rec => {
+      const cutL = Math.round((rec.cutL + rec.offL) * 1000) / 1000, cutW = Math.round((rec.cutW + rec.offW) * 1000) / 1000;
+      return '<tr data-ri="' + rec.ri + '">' +
+        '<td><input type="checkbox" data-sel onchange="void 0"></td>' +
+        vis.map(key => {
+          if (key === ROUTE_KEY) {
+            return '<td><select data-one="' + rec.ri + '"' + (rec.manual ? ' style="outline:2px solid #f59e0b;border-radius:4px"' : '') + ' title="' + (rec.manual ? '手动调整过' : '') + '">' +
+              cats.map(c => '<option value="' + esc(c.id) + '"' + (c.id === rec.catId ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select>' +
+              (rec.manual ? ' <span class="tag orange" style="font-size:11px">手动</span>' : '') + '</td>';
+          }
+          let v = colVal(rec, key);
+          if (key === '长度') v = cutL;
+          else if (key === '宽度') v = cutW;
+          return '<td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(v) + '">' + esc(v) + '</td>';
+        }).join('') + '</tr>';
+    }).join('') || '<tr><td colspan="' + (vis.length + 1) + '" class="empty">没有符合筛选条件的板件（清掉首行筛选框里的内容即可恢复）</td></tr>';
+    el.querySelector('#cv-filtercount').textContent = '显示 ' + shown.length + ' / ' + r.recs.length + ' 块';
+    tb.querySelectorAll('select[data-one]').forEach(sel => {
+      sel.onchange = () => { setOverride(+sel.getAttribute('data-one'), sel.value); };
+    });
+    tb.querySelectorAll('input[data-sel]').forEach(cb => {
+      cb.onchange = () => updateBatchBar();
+    });
+    updateBatchBar();
+  }
+
+  function updateBatchBar() {
+    const el = $('cv-result');
+    if (!el) return;
+    const n = el.querySelectorAll('#cv-tbody input[data-sel]:checked').length;
+    el.querySelector('#cv-batch').style.display = n ? 'inline-flex' : 'none';
+    el.querySelector('#cv-selcount').textContent = n;
+  }
+
+  /* 去重统计：本列在当前筛选结果里的不同取值 + 数量，点值=按它精确筛选（如颜色列→一眼看出共几种颜色） */
+  function showDistinct(key, selEl) {
+    const r = state.result;
+    if (!r) return;
+    const shown = r.recs.filter(rec => recMatchAll(rec, r));
+    const dist = {};
+    shown.forEach(rec => {
+      let v = colVal(rec, key);
+      if (key === '长度') v = Math.round((rec.cutL + rec.offL) * 1000) / 1000;
+      else if (key === '宽度') v = Math.round((rec.cutW + rec.offW) * 1000) / 1000;
+      v = String(v == null ? '' : v).trim() || '(空)';
+      dist[v] = (dist[v] || 0) + 1;
+    });
+    const items = Object.entries(dist).sort((a, b) => b[1] - a[1]);
+    const label = COL_LABELS[key] || key;
+    const ov = document.createElement('div');
+    ov.id = 'cv-distov';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(20,30,40,0.45);z-index:10000;display:flex;align-items:center;justify-content:center';
+    ov.innerHTML = '<div style="background:#fff;border-radius:10px;min-width:360px;max-width:520px;max-height:80vh;overflow:auto;padding:16px 18px">' +
+      '<h3 style="margin:0 0 4px;font-size:15px">「' + esc(label) + '」去重统计</h3>' +
+      '<p class="hint" style="margin:0 0 8px">当前筛选范围内共 <b>' + items.length + ' 种</b>不同取值（' + shown.length + ' 块板）。点任一值 = 按「等于该值」筛选。</p>' +
+      items.map(([v, n2]) => '<div style="display:flex;justify-content:space-between;padding:4px 8px;border-bottom:1px dashed #eee;cursor:pointer" data-dv="' + esc(v) + '"><span>' + esc(v) + '</span><b>' + n2 + ' 块</b></div>').join('') +
+      '<div style="text-align:right;margin-top:10px"><button class="btn sm" id="cv-dist-close">关闭</button></div></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+    ov.querySelector('#cv-dist-close').onclick = () => ov.remove();
+    ov.querySelectorAll('[data-dv]').forEach(row => {
+      row.onclick = () => {
+        const v = row.getAttribute('data-dv');
+        if (v === '(空)') { state.colFilters[key] = { op: 'empty', value: '' }; }
+        else { state.colFilters[key] = { op: '==', value: v }; }
+        ov.remove();
+        renderHead(); renderRows();   // 重渲染让下拉显示新算子
+        toast('已按「' + label + ' = ' + v + '」筛选（' + r.recs.filter(x => recMatchAll(x, r)).length + ' 块）');
+      };
+    });
+    selEl.value = (state.colFilters[key] && state.colFilters[key].op) || (isNumCol(key) ? '>' : 'contains');
+  }
+
+  /* 材质大类：包含免漆→免漆、混油→混油、木皮→木皮，其余→其它 */
+  function matGroup(m) {
+    m = String(m || '');
+    if (m.includes('免漆')) return '免漆';
+    if (m.includes('混油')) return '混油';
+    if (m.includes('木皮')) return '木皮';
+    return '其它';
+  }
+  function matStatHtml(r) {
+    const cats = r.rules.categories.map(c => ({ id: c.id, name: c.name }));
+    const mats = ['免漆', '混油', '木皮', '其它'];
+    const stat = {};   // catId → mat → {n, area}
+    r.recs.forEach(rec => {
+      const g = matGroup(rec.std['材质']);
+      const area = (rec.cutL + rec.offL) * (rec.cutW + rec.offW) * (rec.std['数量'] || 1) / 1e6;   // ㎡
+      const k = rec.catId;
+      stat[k] = stat[k] || {}; stat[k][g] = stat[k][g] || { n: 0, area: 0 };
+      stat[k][g].n++; stat[k][g].area += area;
+    });
+    const cell = (o) => o ? (o.n + ' 块 · ' + o.area.toFixed(2) + ' ㎡') : '<span class="hint">—</span>';
+    let html = '<table class="tbl" style="font-size:12px;margin:8px 0 2px"><thead><tr><th style="text-align:left">开料去向</th>' +
+      mats.map(m => '<th>' + m + '</th>').join('') + '<th>合计</th></tr></thead><tbody>';
+    let tot = { n: 0, area: 0 }, byMat = {};
+    cats.forEach(c => {
+      const s2 = stat[c.id] || {};
+      let cn = 0, ca = 0;
+      html += '<tr><td><b>' + esc(c.name) + '</b></td>' + mats.map(m => {
+        const o = s2[m]; if (o) { cn += o.n; ca += o.area; }
+        return '<td>' + cell(o) + '</td>';
+      }).join('') + '<td><b>' + cn + ' 块 · ' + ca.toFixed(2) + ' ㎡</b></td></tr>';
+      tot.n += cn; tot.area += ca;
+      mats.forEach(m => { const o = s2[m]; if (o) { byMat[m] = byMat[m] || { n: 0, area: 0 }; byMat[m].n += o.n; byMat[m].area += o.area; } });
+    });
+    html += '<tr style="background:#f5f8ff"><td><b>合计</b></td>' + mats.map(m => '<td><b>' + (byMat[m] ? byMat[m].n + ' 块 · ' + byMat[m].area.toFixed(2) + ' ㎡' : '<span class="hint">—</span>') + '</b></td>').join('') +
+      '<td><b>' + tot.n + ' 块 · ' + tot.area.toFixed(2) + ' ㎡</b></td></tr></tbody></table>';
+    return html;
+  }
+  function clearOverrides() {
+    const n = state.overrides.size;
+    if (!n) { toast('没有手动调整过的板件'); return; }
+    if (!confirm('清除全部 ' + n + ' 块板的手动调整，恢复按规则的自动分流？')) return;
+    state.overrides.clear();
+    window.ConvertEngine.reclassify(state.result, state.overrides);
+    refreshStatLine(); renderRows();
+    toast('已清除 ' + n + ' 块手动调整，恢复自动分流');
+  }
+
+  /* ================= 可视化规则编辑器 ================= */
+  function ruleRowHtml(ci, gi, ri, rule) {
+    /* 双条件：整条规则就是一个括号组（V5 同款）——勾选后外层的单条件输入隐藏，避免看起来像三条 */
+    const pairOn = !!rule.pair;
+    const needVal = rule.op !== 'empty' && rule.op !== 'notempty';
+    const emptyWarn = !pairOn && (rule.op === 'contains' || rule.op === '==') && !String(rule.value || '').trim();
+    const notcontainsWarn = !pairOn && rule.op === 'notcontains' && !String(rule.value || '').trim();
+    const outerHtml = pairOn ? '' :
+      '<select data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="col">' + colOpts(rule.col) + '</select>' +
+      '<select data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="op">' + opOpts(rule.op) + '</select>' +
+      (needVal ? '<input data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="value" value="' + esc(rule.value == null ? '' : rule.value) + '" placeholder="值" style="width:90px' + (emptyWarn ? ';border-color:#e74c3c;background:#fff5f5' : '') + '">' : '<span class="hint">无需值</span>');
+    const warnHtml = emptyWarn ? '<span class="hint" style="color:#e74c3d">⚠ 关键词为空，这条条件不会命中任何板件</span>'
+      : notcontainsWarn ? '<span class="hint" style="color:#e74c3d">⚠ 关键词为空，「不包含空」等于全部命中</span>' : '';
+    const linkHtml = ri === 0 ? '<span class="hint" style="width:56px;text-align:center;display:inline-block">首条</span>'
+      : '<select data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="link"><option value="or"' + (rule.link === 'or' ? ' selected' : '') + '>或者</option><option value="and"' + (rule.link === 'and' ? ' selected' : '') + '>并且</option></select>';
+    const pairHtml = pairOn
+      ? '<div style="flex-basis:100%;margin:4px 0;padding-left:24px;border-left:3px solid #d0d7e2"><span class="hint">（双条件组——整条规则就是括号里的内容）</span><br>' +
+        '( ' + subSel(ci, gi, ri, 0, rule) + ' <select data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="inner"><option value="and"' + (rule.inner !== 'or' ? ' selected' : '') + '>并且</option><option value="or"' + (rule.inner === 'or' ? ' selected' : '') + '>或者</option></select> ' + subSel(ci, gi, ri, 1, rule) + ' )</div>'
+      : '';
+    return '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:5px 0;border-bottom:1px dashed #eee">' +
+      linkHtml +
+      outerHtml +
+      warnHtml +
+      '<label style="font-size:12px"><input type="checkbox" data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="orEmpty"' + (rule.orEmpty ? ' checked' : '') + '> 或空值</label>' +
+      '<label style="font-size:12px"><input type="checkbox" data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="offsetOnly"' + (rule.offsetOnly ? ' checked' : '') + '> 仅加分</label>' +
+      '<span class="hint">长+<input data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="lenAdd" value="' + (rule.lenAdd || 0) + '" style="width:46px"> 宽+<input data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="widAdd" value="' + (rule.widAdd || 0) + '" style="width:46px"></span>' +
+      '<label style="font-size:12px"><input type="checkbox" data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-k="pair"' + (pairOn ? ' checked' : '') + '> 双条件</label>' +
+      pairHtml +
+      '<button class="btn sm danger" data-delrule="' + ci + '.' + gi + '.' + ri + '">删</button></div>';
+  }
+  function colOpts(sel) { return EDIT_COLS.map(c => '<option value="' + esc(c) + '"' + (sel === c ? ' selected' : '') + '>' + esc(c) + '</option>').join(''); }
+  function opOpts(sel) { return OPS.map(o => '<option value="' + o[0] + '"' + (sel === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join(''); }
+  function subSel(ci, gi, ri, si, rule) {
+    const s = (rule.sub || [])[si] || {};
+    return '<select data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-sub="' + si + '" data-k="col">' + colOpts(s.col) + '</select>' +
+      '<select data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-sub="' + si + '" data-k="op">' + opOpts(s.op) + '</select>' +
+      '<input data-ci="' + ci + '" data-g="' + gi + '" data-r="' + ri + '" data-sub="' + si + '" data-k="value" value="' + esc(s.value == null ? '' : s.value) + '" placeholder="值" style="width:80px">';
+  }
+  function catHtml(cat, ci) {
+    const hit = state.result ? (state.result.recs.filter(x => x.catId === cat.id).length) : 0;
+    const groups = (cat.groups || []).map((g, gi) =>
+      '<div style="border:1px solid #e3e8ef;border-radius:8px;padding:8px;margin:6px 0;background:#fbfcfe">' +
+      '<div class="hint" style="margin:0 0 4px">条件组 ' + (gi + 1) + '（组间是「且」——所有组都成立才归类）' +
+      '<button class="btn sm danger" style="float:right" data-delgroup="' + ci + '.' + gi + '">删组</button></div>' +
+      (g.rules || []).map((rule, ri) => ruleRowHtml(ci, gi, ri, rule)).join('') +
+      '<div style="margin-top:6px"><button class="btn sm" data-addrule="' + ci + '.' + gi + '">＋加条件</button></div></div>').join('');
+    return '<div style="border:2px solid ' + esc(cat.color || '#ccc') + ';border-radius:10px;padding:10px;margin:10px 0">' +
+      '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">' +
+      '<input data-catname="' + ci + '" value="' + esc(cat.name) + '" title="分类名（=导出文件名后缀）" style="width:130px;font-weight:bold">' +
+      '<input data-catcolor="' + ci + '" value="' + esc(cat.color || '#cccccc') + '" type="color" style="width:40px;height:26px;padding:0" title="高亮色">' +
+      '<span class="hint">命中 ' + hit + ' 块</span>' +
+      '<span style="flex:1"></span>' +
+      '<button class="btn sm danger" data-delcat="' + ci + '">删除分类</button></div>' +
+      groups +
+      '<button class="btn sm" data-addgroup="' + ci + '">＋加条件组</button>' +
+      '</div>';
+  }
+
+  function renderRuleEditor() {
+    const panel = $('cv-rulepanel');
+    if (!panel) return;
+    const r = state.rules;
+    panel.innerHTML = '<div class="card"><h3>⚙ 分流规则编辑器</h3>' +
+      '<p class="hint" style="margin:0 0 8px">分类按<b>从上到下顺序判定，先命中先用</b>；<b>兜底分类 = 没命中任何条件的板件的去向，务必设置对</b>（例如：特殊板→电子锯、其余全部→雕刻机，就把兜底设为雕刻机）。条件组之间是「且」；组内从第 2 条起选「或者/并且」从左到右依次结合。「双条件」勾选后，整条规则就是括号里那两条（外层单条件输入会隐藏，已填的值自动带入括号第一条）。「仅加分」条件不参与分类，只在命中时给<b>开料长度/开料宽度</b>加上 长+/宽+（多个命中取最大）。改完点「重新分流」预览效果，确认后「保存规则」（全部电脑生效）。</p>' +
+      '<div id="cv-cats">' + r.categories.map((c, i) => catHtml(c, i)).join('') + '</div>' +
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+      '<button class="btn sm" id="cv-addcat">＋加分类</button>' +
+      '<label>兜底分类：<select id="cv-fallback">' + r.categories.map(c => '<option value="' + esc(c.id) + '"' + (c.id === r.fallback ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select></label>' +
+      '<label style="font-size:13px"><input type="checkbox" id="cv-nameclean"' + (r.opts && r.opts.nameClean !== false ? ' checked' : '') + '> 板件名称清洗（去房间前缀/重复段）</label>' +
+      '<label style="font-size:13px"><input type="checkbox" id="cv-matcolor"' + (r.opts && r.opts.matColor ? ' checked' : '') + '> 材质附加颜色</label>' +
+      '<span style="flex:1"></span>' +
+      '<button class="btn sm" id="cv-expRules" title="把当前规则导出为 json 文件备份">⬇ 导出规则</button>' +
+      '<button class="btn sm" id="cv-impRules" title="从 json 文件导入规则（覆盖当前）">⬆ 导入规则</button>' +
+      '<input type="file" id="cv-impfile" accept=".json" style="display:none">' +
+      '<button class="btn" id="cv-reclv">🔄 重新分流</button>' +
+      (isAdmin() ? '<button class="btn primary" id="cv-saverules">💾 保存规则</button>' : '<span class="hint">规则修改需管理员保存</span>') +
+      '</div></div>';
+
+    /* 事件绑定：数据直接改 state.rules 对象 */
+    panel.querySelectorAll('[data-ci][data-k]').forEach(el => {
+      const ci = +el.getAttribute('data-ci'), gi = +el.getAttribute('data-g'), ri = +el.getAttribute('data-r'), k = el.getAttribute('data-k');
+      const sub = el.getAttribute('data-sub');
+      const rule = state.rules.categories[ci].groups[gi].rules[ri];
+      if (!rule) return;
+      const target = (sub !== null && sub !== undefined && sub !== '') ? (rule.sub = rule.sub || [])[+sub] : rule;
+      const apply = v => {
+        if (k === 'orEmpty' || k === 'offsetOnly' || k === 'pair') {
+          target[k] = el.checked;
+          if (k === 'pair') {
+            if (target.pair && !target.sub) target.sub = [{ col: target.col, op: target.op, value: target.value, orEmpty: false, lenAdd: 0, widAdd: 0 }, { col: '纹理', op: 'contains', value: '', orEmpty: false, lenAdd: 0, widAdd: 0 }];
+            renderRuleEditor();   // 勾选后外层单条件输入隐藏（整条规则=括号组）
+          }
+        } else if (k === 'lenAdd' || k === 'widAdd') {
+          target[k] = parseFloat(v) || 0;
+        } else {
+          target[k] = v;
+        }
+      };
+      if (el.type === 'checkbox') el.onchange = () => apply(el.checked);
+      else el.onchange = el.oninput = () => apply(el.value);
+    });
+    panel.querySelectorAll('[data-catname]').forEach(el => { el.oninput = () => { state.rules.categories[+el.getAttribute('data-catname')].name = el.value; }; });
+    panel.querySelectorAll('[data-catcolor]').forEach(el => { el.oninput = () => { state.rules.categories[+el.getAttribute('data-catcolor')].color = el.value; }; });
+    panel.querySelectorAll('[data-delrule]').forEach(btn => {
+      btn.onclick = () => { const [ci, gi, ri] = btn.getAttribute('data-delrule').split('.').map(Number); state.rules.categories[ci].groups[gi].rules.splice(ri, 1); renderRuleEditor(); };
+    });
+    panel.querySelectorAll('[data-addrule]').forEach(btn => {
+      btn.onclick = () => { const [ci, gi] = btn.getAttribute('data-addrule').split('.').map(Number); state.rules.categories[ci].groups[gi].rules.push({ col: '材质', op: 'contains', value: '', link: 'or', orEmpty: false, offsetOnly: false, lenAdd: 0, widAdd: 0 }); renderRuleEditor(); };
+    });
+    panel.querySelectorAll('[data-delgroup]').forEach(btn => {
+      btn.onclick = () => { const [ci, gi] = btn.getAttribute('data-delgroup').split('.').map(Number); state.rules.categories[ci].groups.splice(gi, 1); renderRuleEditor(); };
+    });
+    panel.querySelectorAll('[data-addgroup]').forEach(btn => {
+      btn.onclick = () => { state.rules.categories[+btn.getAttribute('data-addgroup')].groups.push({ match: 'any', rules: [{ col: '门板', op: '==', value: '', link: 'or', orEmpty: false, offsetOnly: false, lenAdd: 0, widAdd: 0 }] }); renderRuleEditor(); };
+    });
+    panel.querySelectorAll('[data-delcat]').forEach(btn => {
+      btn.onclick = () => {
+        const ci = +btn.getAttribute('data-delcat');
+        if (state.rules.categories.length <= 1) { toast('至少保留一个分类', 1); return; }
+        if (!confirm('删除分类「' + state.rules.categories[ci].name + '」？')) return;
+        const delId = state.rules.categories[ci].id;
+        state.rules.categories.splice(ci, 1);
+        if (state.rules.fallback === delId) state.rules.fallback = state.rules.categories[0].id;
+        renderRuleEditor();
+      };
+    });
+    document.getElementById('cv-addcat').onclick = () => {
+      state.rules.categories.push({ id: 'cat' + Date.now().toString(36), name: '新分类', color: '#2f6fed', groups: [{ match: 'any', rules: [{ col: '材质', op: 'contains', value: '', link: 'or', orEmpty: false, offsetOnly: false, lenAdd: 0, widAdd: 0 }] }] });
+      renderRuleEditor();
+    };
+    document.getElementById('cv-fallback').onchange = e => { state.rules.fallback = e.target.value; };
+    document.getElementById('cv-nameclean').onchange = e => { state.rules.opts = state.rules.opts || {}; state.rules.opts.nameClean = e.target.checked; };
+    document.getElementById('cv-matcolor').onchange = e => { state.rules.opts = state.rules.opts || {}; state.rules.opts.matColor = e.target.checked; };
+    document.getElementById('cv-expRules').onclick = () => {
+      const blob = new Blob([JSON.stringify(state.rules, null, 1)], { type: 'application/json' });
+      download('分流规则备份_' + new Date().toISOString().slice(0, 10) + '.json', blob);
+    };
+    document.getElementById('cv-impRules').onclick = () => document.getElementById('cv-impfile').click();
+    document.getElementById('cv-impfile').onchange = e => {
+      const f = e.target.files[0];
+      if (!f) return;
+      f.text().then(t => {
+        try {
+          state.rules = window.ConvertEngine.normalizeRules(JSON.parse(t));
+          renderRuleEditor();
+          toast('规则已导入（未保存——点「保存规则」才会对全部电脑生效）');
+        } catch (er) { toast('导入失败：' + er.message, 1); }
+      });
+    };
+    document.getElementById('cv-reclv').onclick = () => {
+      if (!state.csvText) { toast('先拖入一个样表 CSV 再重新分流', 1); return; }
+      try {
+        /* 从 CSV 重跑（名称清洗/材质颜色开关也重新生效），再按规则自动分流；
+           手动改判(overrides 按行号 ri 记录，同一文件行号不变)保留——与 V5 manual 语义一致 */
+        state.result = window.ConvertEngine.run({ text: state.csvText, rules: state.rules });
+        window.ConvertEngine.reclassify(state.result, state.overrides);
+        renderResult(); renderRuleEditor();
+        toast('重新分流完成：' + Object.entries(state.result.stats).map(([k, v]) => k + ' ' + v).join('、') + (state.overrides.size ? '（手动调整 ' + state.overrides.size + ' 块已保留）' : ''));
+      } catch (e) { toast('分流失败：' + e.message, 1); }
+    };
+    const saveBtn = document.getElementById('cv-saverules');
+    if (saveBtn) saveBtn.onclick = async () => {
+      try {
+        await api('/api/convert/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: JSON.stringify(state.rules) }) });
+        toast('规则已保存到服务器（全部电脑生效）');
+      } catch (e) { toast('保存失败：' + e.message, 1); }
+    };
+  }
+
+  const apiObj = { open, _matchOp: matchOp, _matGroup: matGroup };
+  if (typeof window !== 'undefined') window.ConvertPage = apiObj;
+  /* Node 下供测试引用（浏览器无影响） */
+  if (typeof module !== 'undefined' && module.exports) module.exports = apiObj;
+})();

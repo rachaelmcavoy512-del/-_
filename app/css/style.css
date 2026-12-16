@@ -1,0 +1,130 @@
+:root {
+  --bg: #f4f6f8; --panel: #ffffff; --line: #d9dfe6; --txt: #1f2d3d;
+  --sub: #6b7a8d; --pri: #2f6fed; --ok: #1a9e5c; --warn: #d48806; --danger: #d4380d;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; }
+body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; background: var(--bg); color: var(--txt); font-size: 13px; display: flex; flex-direction: column; }
+
+/* 顶栏 */
+header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 8px 16px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+header h1 { font-size: 16px; margin: 0 12px 0 0; color: var(--pri); }
+.btn { padding: 5px 12px; border: 1px solid var(--line); background: #fff; border-radius: 4px; cursor: pointer; font-size: 13px; }
+.btn:hover { border-color: var(--pri); color: var(--pri); }
+.btn.pri { background: var(--pri); color: #fff; border-color: var(--pri); }
+.btn.pri:hover { opacity: .9; color: #fff; }
+.btn.danger { color: var(--danger); }
+.btn.sm { padding: 2px 8px; font-size: 12px; }
+.stats { margin-left: auto; color: var(--sub); font-size: 12px; }
+.stats b { color: var(--txt); }
+
+/* 布局 */
+#layout { flex: 1; display: flex; min-height: 0; }
+#sidebar { width: 300px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 10px; flex-shrink: 0; }
+#main { flex: 1; overflow: auto; padding: 14px; }
+
+/* 分组 */
+.grp { border: 1px solid var(--line); border-radius: 6px; margin-bottom: 10px; background: #fff; }
+/* M1-33 分组筛选框 */
+.grpfilter { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; font-size: 12px; margin-bottom: 6px; }
+.grpfilter:focus { border-color: var(--pri); outline: none; }
+.np-grpcount { font-size: 11px; color: var(--pri); margin: -2px 0 6px; }
+.grp-h { padding: 8px 10px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+.grp-h:hover { background: #f0f4fa; }
+.grp-h.active { border-left: 3px solid var(--pri); }
+.grp-h .t { font-weight: bold; flex: 1; }
+.grp-h .n { color: var(--sub); font-size: 12px; }
+.grp-b { padding: 8px 10px; border-top: 1px dashed var(--line); display: none; }
+.grp.open .grp-b { display: block; }
+.spec-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 12px; }
+.spec-row input[type=checkbox] { margin: 0; }
+.spec-act { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+.spec-add { display: flex; gap: 4px; margin-top: 6px; }
+.spec-add input { width: 70px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; }
+textarea.batch { width: 100%; height: 54px; font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 4px; }
+.grp-util { font-size: 12px; color: var(--ok); margin-top: 6px; }
+.grain-notes { font-size: 12px; color: #c26a1c; background: #fff8f0; border: 1px solid #f0d0a0; border-radius: 4px; padding: 4px 8px; margin-top: 6px; }
+.grain-notes div { margin: 2px 0; }
+.sheet-list { margin-top: 6px; max-height: 220px; overflow-y: auto; }
+.sheet-link { font-size: 12px; padding: 3px 6px; margin: 2px 0; border-radius: 4px; cursor: pointer; color: var(--ink, #123); background: #f2f5f9; }
+.sheet-link:hover { background: #dbe7f3; }
+.sheet-link.low b { color: #c0392b; }
+.sheet-link b { font-weight: bold; }
+.over-chk { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: #556; white-space: nowrap; }
+.over-chk input { margin: 0; }
+.sh-card.flash { outline: 3px solid #f5a623; outline-offset: 2px; transition: outline-color .3s; }
+
+/* 板件卡片 */
+#sheets { display: flex; flex-wrap: wrap; gap: 14px; }
+.sh-card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; width: 100%; }
+@media (min-width: 1600px) { .sh-card { width: calc(50% - 7px); } }
+.sh-card.locked { border-color: #4a90d9; box-shadow: 0 0 0 1px #4a90d9 inset; }
+/* M1-40 补充6：拖拽悬停跨板目标高亮（指针深入排版图 ≥40px 才触发） */
+.sh-card.np-drop-target { outline: 3px dashed #2e7d32; outline-offset: 2px; }
+.sh-card.cut { border-color: #389e0d; box-shadow: 0 0 0 1px #389e0d inset; }
+.sh-card.cut .sh-head { background: #f6ffed; margin: -10px -10px 8px; padding: 6px 10px 0; border-radius: 8px 8px 0 0; }
+.cut-btn { margin-left: auto; }
+.cut-btn.done { background: #389e0d; border-color: #389e0d; color: #fff; }
+.sh-card.sel { border-color: var(--pri); }
+/* M1-33 卡头吸顶：滚动时也能看到材质/张号/利用率 */
+.sh-head { display: flex; align-items: center; gap: 8px; margin: -10px -10px 8px; padding: 10px 12px 8px; position: sticky; top: 8px; z-index: 20; background: var(--panel); border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; box-shadow: 0 2px 6px rgba(0,0,0,.06); }
+.sh-head .ttl { font-weight: bold; flex: 1; }
+.sh-head .util { font-weight: bold; }
+.util.good { color: var(--ok); } .util.mid { color: var(--warn); } .util.bad { color: var(--danger); }
+.sh-svg svg { max-width: 100%; display: block; }
+.sh-foot { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.sh-part-rect { cursor: move; }
+.sh-part-rect.sel { filter: brightness(0.85); }
+body.dragging { user-select: none; -webkit-user-select: none; }
+body.dragging * { cursor: grabbing !important; }
+
+/* 拖动辅助：对齐参考线 + 坐标提示 */
+.drag-gline { stroke: #ff9800; stroke-width: 1.2; stroke-dasharray: 5, 3; pointer-events: none; }
+#dragTip { position: fixed; display: none; z-index: 999; background: rgba(40, 44, 52, 0.92); color: #fff;
+  font-size: 12px; padding: 4px 10px; border-radius: 5px; pointer-events: none; white-space: nowrap; }
+
+/* 空状态 / 未排 */
+.empty-tip { color: var(--sub); padding: 60px; text-align: center; font-size: 15px; }
+.unplaced-box { background: #fff8f0; border: 1px solid #f0d0a0; border-radius: 6px; padding: 10px; margin-bottom: 14px; }
+.unplaced-box h3 { margin: 0 0 6px; font-size: 13px; color: var(--warn); }
+.unplaced-box li { margin: 3px 0; }
+.unplaced-box .unmat { color: #d46b08; font-size: 12px; }
+
+/* 选中板件面板 */
+#partPanel { position: fixed; right: 16px; bottom: 16px; width: 300px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.15); padding: 12px; display: none; z-index: 30; }
+#partPanel.show { display: block; }
+#partPanel h3 { margin: 0 0 8px; font-size: 14px; word-break: break-all; }
+#partPanel .row { margin: 5px 0; color: var(--sub); font-size: 12px; word-break: break-all; }
+#partPanel .row b { color: var(--txt); }
+#partPanel .acts { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+
+/* 弹窗 */
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: center; justify-content: center; z-index: 50; }
+.modal.show { display: flex; }
+.modal .box { background: var(--panel); border-radius: 10px; padding: 20px; width: 560px; max-height: 85vh; overflow: auto; }
+.modal h2 { margin: 0 0 14px; font-size: 16px; }
+.modal label { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
+.modal input[type=number], .modal input[type=text], .modal select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; }
+.modal .foot { text-align: right; margin-top: 16px; display: flex; gap: 8px; justify-content: flex-end; }
+
+/* toast */
+#toast { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(30,35,45,0.92); color: #fff; padding: 12px 26px; border-radius: 8px; display: none; z-index: 999; font-size: 14px; max-width: 70vw; line-height: 1.6; box-shadow: 0 6px 24px rgba(0,0,0,0.25); }
+#toast.show { display: block; }
+#toast.bad { background: rgba(168,45,32,0.94); }
+
+/* 下载进度 */
+.dl-bar { height: 14px; background: var(--line); border-radius: 7px; overflow: hidden; margin: 14px 0 8px; }
+.dl-fill { height: 100%; width: 0%; background: var(--pri); border-radius: 7px; transition: width .2s; }
+.dl-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--sub); }
+
+/* M1-40 设备/去向标识与剪切暂存区 */
+.dev-chip { display: inline-flex; align-items: center; padding: 2px 8px; font-size: 12px; border-radius: 4px; background: #eef4fb; color: #2b6cb0; border: 1px solid #c3d9f0; white-space: nowrap; }
+.dev-chip.cnc { background: #fff4ec; color: #c26a1c; border-color: #f0d0a0; }
+.rt-chip { display: inline-block; margin-left: 6px; padding: 1px 6px; font-size: 11px; border-radius: 3px; background: #eef4fb; color: #2b6cb0; border: 1px solid #c3d9f0; vertical-align: 1px; }
+.rt-chip.cnc { background: #fff4ec; color: #c26a1c; border-color: #f0d0a0; }
+.clip-back { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.clip-back:hover { color: #a11; }
+
+/* M1-40 搜索命中板件高亮：黄色 + 闪烁 */
+.sh-part-rect.np-hit { fill: #ffd666 !important; stroke: #d4380d !important; stroke-width: 1.8; animation: npHitBlink .45s ease-in-out 6; }
+@keyframes npHitBlink { 0%, 100% { fill: #ffd666; } 50% { fill: #fffbe6; } }

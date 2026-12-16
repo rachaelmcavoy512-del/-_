@@ -1,0 +1,1128 @@
+/* API 路由：认证/用户/审计/订单/补单/文件/排版项目
+ * 约定：全部 JSON（文件上传除外）；错误返回 {error:"..."}；登录用 HttpOnly cookie
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const DB = require('./db');
+const AU = require('./auth-util');
+
+/* ---------------- 基础工具 ---------------- */
+function json(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(obj));
+}
+function readBody(req, limit) {
+  limit = limit || 2 * 1024 * 1024; // 默认 2MB（JSON）
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(new Error('内容超过大小限制')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function readJson(req, limit) {
+  const buf = await readBody(req, limit);
+  if (!buf.length) return {};
+  try { return JSON.parse(buf.toString('utf8')); }
+  catch (e) { throw new Error('JSON 格式错误'); }
+}
+function parseCookies(req) {
+  const out = {};
+  const h = req.headers.cookie || '';
+  h.split(';').forEach(kv => {
+    const i = kv.indexOf('=');
+    if (i > 0) out[kv.slice(0, i).trim()] = kv.slice(i + 1).trim();
+  });
+  return out;
+}
+function clientIp(req) {
+  return (req.socket.remoteAddress || '').replace('::ffff:', '') || '';
+}
+function esc(s) { return String(s == null ? '' : s); }
+
+/* ---------------- 会话 ---------------- */
+const SESSION_DAYS = 7;
+function getSession(req) {
+  const token = parseCookies(req).fms_token;
+  if (!token) return null;
+  const db = DB.get();
+  const row = db.prepare('SELECT s.*, u.username, u.display_name, u.role, u.active, u.must_change, u.modules FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?').get(token);
+  if (!row) return null;
+  if (row.expires_at < new Date().toISOString().slice(0, 19).replace('T', ' ')) {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    return null;
+  }
+  if (!row.active) return null;
+  db.prepare("UPDATE sessions SET last_seen = datetime('now','localtime') WHERE token = ?").run(token);
+  return row;
+}
+function setSession(res, userId) {
+  const db = DB.get();
+  const token = AU.newToken();
+  const expires = new Date(Date.now() + SESSION_DAYS * 86400 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?,?,?)').run(token, userId, expires);
+  res.setHeader('Set-Cookie', 'fms_token=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + SESSION_DAYS * 86400);
+  return token;
+}
+function clearSession(req, res) {
+  const token = parseCookies(req).fms_token;
+  if (token) DB.get().prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  res.setHeader('Set-Cookie', 'fms_token=; Path=/; HttpOnly; Max-Age=0');
+}
+function userInfo(u) {
+  return {
+    id: u.user_id || u.id, username: u.username, display_name: u.display_name, role: u.role,
+    roleName: AU.roleName(u.role), modules: AU.userModules(u), must_change: !!u.must_change,
+    catalog: AU.MODULE_CATALOG, role_defaults: AU.ROLE_MODULES,   // 模块目录+角色默认：菜单与账号对话框动态渲染用（新模块自动出现）
+  };
+}
+
+/* ---------------- 路由表 ---------------- */
+const routes = [];
+function route(method, pattern, opts, handler) {
+  // pattern: /api/users/:id  → 正则
+  const names = [];
+  const rx = new RegExp('^' + pattern.replace(/:[a-zA-Z_]+/g, m => { names.push(m.slice(1)); return '([^/]+)'; }) + '$');
+  routes.push({ method, rx, names, opts, handler });
+}
+
+/* ===== 认证 ===== */
+function appVersion() {
+  try { return fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim() || '未知'; }
+  catch (e) { return '未知'; }
+}
+route('GET', '/api/health', { auth: false }, async (req, res) => {
+  json(res, 200, { ok: true, time: new Date().toLocaleString('zh-CN'), version: appVersion(), dataDir: DB.dirs().dataDir });
+});
+route('POST', '/api/login', { auth: false }, async (req, res, p, body) => {
+  const db = DB.get();
+  const username = esc(body.username).trim();
+  const password = String(body.password || '');
+  if (!username || !password) return json(res, 400, { error: '请输入账号和密码' });
+  const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+  if (!u || !AU.verifyPassword(password, u.pass_hash)) {
+    DB.addAudit(u ? u.id : null, username, 'login-fail', '密码错误', clientIp(req));
+    return json(res, 401, { error: '账号或密码不对' });
+  }
+  if (!u.active) return json(res, 403, { error: '账号已停用，请联系管理员' });
+  setSession(res, u.id);
+  DB.addAudit(u.id, u.username, 'login', '登录', clientIp(req));
+  json(res, 200, { user: userInfo(u) });
+});
+route('POST', '/api/logout', { auth: false }, async (req, res) => {
+  const s = getSession(req);
+  if (s) DB.addAudit(s.user_id, s.username, 'logout', '退出');
+  clearSession(req, res);
+  json(res, 200, { ok: true });
+});
+route('GET', '/api/me', {}, async (req, res, p, body, sess) => json(res, 200, { user: userInfo(sess) }));
+route('POST', '/api/me/password', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const oldP = String(body.old || ''), newP = String(body.new || '');
+  if (newP.length < 6) return json(res, 400, { error: '新密码至少 6 位' });
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(sess.user_id);
+  if (!AU.verifyPassword(oldP, u.pass_hash)) return json(res, 400, { error: '原密码不对' });
+  db.prepare('UPDATE users SET pass_hash = ?, must_change = 0 WHERE id = ?').run(AU.hashPassword(newP), u.id);
+  DB.addAudit(u.id, u.username, 'change-password', '修改自己的密码');
+  json(res, 200, { ok: true });
+});
+
+/* ===== 用户管理（admin） ===== */
+route('GET', '/api/users', { roles: ['admin'] }, async (req, res) => {
+  const rows = DB.get().prepare('SELECT id, username, display_name, role, active, must_change, modules, created_at FROM users ORDER BY id').all();
+  /* eff = 实际生效的可见模块（自定义勾选或角色默认），列表直接展示 */
+  json(res, 200, { users: rows.map(r => Object.assign(r, { eff: AU.userModules(r) })) });
+});
+route('POST', '/api/users', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const username = esc(body.username).trim();
+  const role = esc(body.role);
+  if (!/^[a-zA-Z0-9_]{2,20}$/.test(username)) return json(res, 400, { error: '账号只能用 2-20 位字母/数字/下划线' });
+  if (!AU.ROLES[role]) return json(res, 400, { error: '角色不合法' });
+  if (String(body.password || '').length < 6) return json(res, 400, { error: '初始密码至少 6 位' });
+  const modules = AU.normalizeModules(body.modules, role);
+  try {
+    db.prepare('INSERT INTO users (username, pass_hash, display_name, role, modules, must_change) VALUES (?,?,?,?,?,1)')
+      .run(username, AU.hashPassword(String(body.password)), esc(body.display_name).trim() || username, role, modules);
+  } catch (e) {
+    return json(res, 400, { error: e.message.includes('UNIQUE') ? '账号已存在' : '创建失败' });
+  }
+  DB.addAudit(sess.user_id, sess.username, 'user-create', '创建账号 ' + username + '（' + AU.roleName(role) + (modules ? '；可见模块 ' + modules : '；按角色默认模块') + '）');
+  json(res, 200, { ok: true });
+});
+route('PUT', '/api/users/:id', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const id = parseInt(p.id, 10);
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (!u) return json(res, 404, { error: '账号不存在' });
+  const sets = [];
+  const args = [];
+  if (body.display_name != null) { sets.push('display_name = ?'); args.push(esc(body.display_name).trim() || u.username); }
+  if (body.role != null) {
+    if (!AU.ROLES[body.role]) return json(res, 400, { error: '角色不合法' });
+    if (u.id === sess.user_id && body.role !== 'admin') return json(res, 400, { error: '不能把自己从管理员降级' });
+    sets.push('role = ?'); args.push(body.role);
+    /* 改角色且未显式给模块勾选 → 清空旧勾选（回到按新角色默认；admin 恒全部），避免旧勾选在新角色下意外生效 */
+    if (body.modules == null) { sets.push('modules = ?'); args.push(''); }
+  }
+  if (body.active != null) {
+    if (u.id === sess.user_id && !body.active) return json(res, 400, { error: '不能停用自己' });
+    sets.push('active = ?'); args.push(body.active ? 1 : 0);
+    if (!body.active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id); // 停用即踢下线
+  }
+  if (body.modules != null) {
+    /* 模块勾选（数组或逗号串）→ 白名单过滤后存库；admin 角色存空串（恒全部可见）。会话每次请求实时读库，改完刷新页面即生效 */
+    const mods = AU.normalizeModules(body.modules, body.role != null ? body.role : u.role);
+    sets.push('modules = ?'); args.push(mods);
+  }
+  if (body.password) {
+    if (String(body.password).length < 6) return json(res, 400, { error: '新密码至少 6 位' });
+    sets.push('pass_hash = ?', 'must_change = 1'); args.push(AU.hashPassword(String(body.password)));
+  }
+  if (!sets.length) return json(res, 400, { error: '没有要改的内容' });
+  args.push(id);
+  db.prepare('UPDATE users SET ' + sets.join(', ') + ' WHERE id = ?').run(...args);
+  DB.addAudit(sess.user_id, sess.username, 'user-update', '修改账号 ' + u.username + '：' + sets.join('/'));
+  json(res, 200, { ok: true });
+});
+route('DELETE', '/api/users/:id', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const id = parseInt(p.id, 10);
+  if (id === sess.user_id) return json(res, 400, { error: '不能删除自己' });
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (!u) return json(res, 404, { error: '账号不存在' });
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  DB.addAudit(sess.user_id, sess.username, 'user-delete', '删除账号 ' + u.username);
+  json(res, 200, { ok: true });
+});
+
+/* ===== 审计（admin） ===== */
+route('GET', '/api/audit', { roles: ['admin'] }, async (req, res, p, body, sess, url) => {
+  const limit = Math.min(parseInt(url.searchParams.get('limit') || '200', 10), 1000);
+  const rows = DB.get().prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit);
+  json(res, 200, { logs: rows });
+});
+
+/* ===== 大板规格库（M4 Phase1.5）：读=登录即可，写=admin/designer ===== */
+const SPEC_COLS = ['name', 'L', 'W', 'material', 'color', 'enabled'];
+route('GET', '/api/specs', {}, async (req, res) => {
+  const rows = DB.get().prepare('SELECT * FROM sheet_specs ORDER BY L DESC, W DESC, id').all();
+  json(res, 200, { specs: rows });
+});
+route('POST', '/api/specs', { roles: ['admin', 'designer'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const L = parseInt(body.L, 10), W = parseInt(body.W, 10);
+  if (!(L > 0 && W > 0)) return json(res, 400, { error: '长宽必须是正整数（mm）' });
+  const name = esc(body.name).trim() || (L + '×' + W);
+  const info = db.prepare('INSERT INTO sheet_specs (name, L, W, material, color) VALUES (?,?,?,?,?)')
+    .run(name, L, W, esc(body.material).trim(), esc(body.color).trim());
+  DB.addAudit(sess.user_id, sess.username, 'spec-create', '新增大板规格 ' + name);
+  json(res, 200, { spec: db.prepare('SELECT * FROM sheet_specs WHERE id = ?').get(info.lastInsertRowid) });
+});
+route('PUT', '/api/specs/:id', { roles: ['admin', 'designer'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const u = db.prepare('SELECT * FROM sheet_specs WHERE id = ?').get(p.id);
+  if (!u) return json(res, 404, { error: '规格不存在' });
+  const sets = [], args = [];
+  if (body.name != null) { sets.push('name = ?'); args.push(esc(body.name).trim()); }
+  if (body.L != null) { const v = parseInt(body.L, 10); if (!(v > 0)) return json(res, 400, { error: '长必须是正整数' }); sets.push('L = ?'); args.push(v); }
+  if (body.W != null) { const v = parseInt(body.W, 10); if (!(v > 0)) return json(res, 400, { error: '宽必须是正整数' }); sets.push('W = ?'); args.push(v); }
+  if (body.material != null) { sets.push('material = ?'); args.push(esc(body.material).trim()); }
+  if (body.color != null) { sets.push('color = ?'); args.push(esc(body.color).trim()); }
+  if (body.enabled != null) { sets.push('enabled = ?'); args.push(body.enabled ? 1 : 0); }
+  if (!sets.length) return json(res, 400, { error: '没有要修改的内容' });
+  db.prepare('UPDATE sheet_specs SET ' + sets.join(', ') + ' WHERE id = ?').run(...args, p.id);
+  DB.addAudit(sess.user_id, sess.username, 'spec-update', '修改大板规格 #' + p.id);
+  json(res, 200, { spec: db.prepare('SELECT * FROM sheet_specs WHERE id = ?').get(p.id) });
+});
+route('DELETE', '/api/specs/:id', { roles: ['admin', 'designer'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const u = db.prepare('SELECT * FROM sheet_specs WHERE id = ?').get(p.id);
+  if (!u) return json(res, 404, { error: '规格不存在' });
+  db.prepare('DELETE FROM sheet_specs WHERE id = ?').run(p.id);
+  DB.addAudit(sess.user_id, sess.username, 'spec-delete', '删除大板规格 ' + u.name);
+  json(res, 200, { ok: true });
+});
+
+/* ===== 大板余料库（M4 Phase1.5）：读=登录即可，写=admin/designer/workshop ===== */
+const REMNANT_STATUSES = ['在库', '排版中', '已用', '用完'];
+function remnantNoAuto(db) {
+  const d = new Date();
+  const ymd = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  const prefix = 'YL-' + ymd + '-';
+  const rows = db.prepare("SELECT code FROM remnants WHERE code LIKE ?").all(prefix + '%');
+  let max = 0;
+  rows.forEach(r => { const m = r.code.slice(prefix.length).match(/^(\d+)/); if (m) max = Math.max(max, parseInt(m[1], 10)); });
+  return prefix + String(max + 1).padStart(3, '0');
+}
+route('GET', '/api/remnants', {}, async (req, res, p, body, sess, url) => {
+  const q = url.searchParams;
+  const where = []; const args = [];
+  const status = q.get('status'); if (status) { where.push('status = ?'); args.push(status); }
+  const kw = q.get('kw');
+  if (kw) { where.push('(code LIKE ? OR material LIKE ? OR color LIKE ? OR from_order LIKE ? OR location LIKE ? OR note LIKE ?)'); args.push('%' + kw + '%', '%' + kw + '%', '%' + kw + '%', '%' + kw + '%', '%' + kw + '%', '%' + kw + '%'); }
+  const sql = 'SELECT * FROM remnants ' + (where.length ? 'WHERE ' + where.join(' AND ') : '') + ' ORDER BY id DESC LIMIT 500';
+  json(res, 200, { remnants: DB.get().prepare(sql).all(...args), statuses: REMNANT_STATUSES });
+});
+route('POST', '/api/remnants', { roles: ['admin', 'designer', 'workshop'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const items = Array.isArray(body.items) ? body.items : [body];   // 支持批量入库
+  const made = [];
+  for (const it of items) {
+    const L = parseInt(it.L, 10), W = parseInt(it.W, 10);
+    if (!(L > 0 && W > 0)) return json(res, 400, { error: '余料长宽必须是正整数（mm）' });
+    const code = remnantNoAuto(db);
+    const info = db.prepare('INSERT INTO remnants (code, L, W, material, color, from_order, location, note) VALUES (?,?,?,?,?,?,?,?)')
+      .run(code, L, W, esc(it.material).trim(), esc(it.color).trim(), esc(it.from_order).trim(), esc(it.location).trim(), esc(it.note).trim());
+    made.push(db.prepare('SELECT * FROM remnants WHERE id = ?').get(info.lastInsertRowid));
+    DB.addAudit(sess.user_id, sess.username, 'remnant-in', '余料入库 ' + code + '（' + L + '×' + W + (it.from_order ? '，来源 ' + esc(it.from_order).trim() : '') + '）');
+  }
+  json(res, 200, { remnants: made });
+});
+route('PUT', '/api/remnants/:id', { roles: ['admin', 'designer', 'workshop'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const u = db.prepare('SELECT * FROM remnants WHERE id = ?').get(p.id);
+  if (!u) return json(res, 404, { error: '余料不存在' });
+  const sets = [], args = [];
+  if (body.L != null) { const v = parseInt(body.L, 10); if (!(v > 0)) return json(res, 400, { error: '长必须是正整数' }); sets.push('L = ?'); args.push(v); }
+  if (body.W != null) { const v = parseInt(body.W, 10); if (!(v > 0)) return json(res, 400, { error: '宽必须是正整数' }); sets.push('W = ?'); args.push(v); }
+  if (body.material != null) { sets.push('material = ?'); args.push(esc(body.material).trim()); }
+  if (body.color != null) { sets.push('color = ?'); args.push(esc(body.color).trim()); }
+  if (body.location != null) { sets.push('location = ?'); args.push(esc(body.location).trim()); }
+  if (body.note != null) { sets.push('note = ?'); args.push(esc(body.note).trim()); }
+  if (body.status != null) {
+    if (!REMNANT_STATUSES.includes(body.status)) return json(res, 400, { error: '状态不合法' });
+    sets.push('status = ?'); args.push(body.status);
+  }
+  if (!sets.length) return json(res, 400, { error: '没有要修改的内容' });
+  sets.push("updated_at = datetime('now','localtime')");
+  db.prepare('UPDATE remnants SET ' + sets.join(', ') + ' WHERE id = ?').run(...args, p.id);
+  DB.addAudit(sess.user_id, sess.username, 'remnant-update', '修改余料 ' + u.code + (body.status ? ' → ' + body.status : ''));
+  json(res, 200, { remnant: db.prepare('SELECT * FROM remnants WHERE id = ?').get(p.id) });
+});
+
+/* ===== 分拣打包（M5 Phase2）：数据进服务端，多电脑共享，不再按油漆/免漆拆分 ===== */
+/* node:sqlite 没有 .transaction()（那是 better-sqlite3 的 API），手动 BEGIN/COMMIT */
+function withTx(db, fn) {
+  db.exec('BEGIN');
+  try { fn(); db.exec('COMMIT'); }
+  catch (e) { try { db.exec('ROLLBACK'); } catch (e2) { } throw e; }
+}
+function bundleCalc(panelsJson) {
+  const arr = JSON.parse(panelsJson);
+  const L = arr.reduce((m, p) => Math.max(m, Number(p.L) || 0), 0);
+  const W = arr.reduce((m, p) => Math.max(m, Number(p.W) || 0), 0);
+  const H = arr.reduce((s, p) => s + (Number(p.T) || 0) * (Number(p.qtyIn) || 1), 0);
+  const r = v => Math.round(v * 10) / 10;
+  return { L: r(L), W: r(W), H: r(H), cb_L: r(L + 2 * H), cb_W: r(W + 2 * H) };
+}
+function refreshPanelStatus(db, panelId) {
+  const p = db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(panelId);
+  if (!p) return;
+  const st = p.packed_qty >= p.qty ? '已打包' : '待打包';
+  if (st !== p.status) db.prepare('UPDATE pack_panels SET status = ? WHERE id = ?').run(st, panelId);
+}
+/* 打包订单总览：按材质分类（免漆/混油/木皮/其它）分别给打包进度 */
+route('GET', '/api/pack/orders', {}, async (req, res) => {
+  const db = DB.get();
+  /* order_name_src = 清单订单名（打包导入清单时写入 pack_meta），列表显示用；address 兜底（导入建单时清单订单名存这里） */
+  const orders = db.prepare("SELECT o.*, (SELECT order_name_src FROM pack_meta WHERE order_id = o.id) AS order_name_src FROM orders o ORDER BY o.id DESC LIMIT 500").all();
+  const out = orders.map(o => {
+    const panels = db.prepare('SELECT material, qty, packed_qty, status FROM pack_panels WHERE order_id = ?').all(o.id);
+    const mats = new Set();
+    let total = 0, packed = 0;
+    const prog = { 混油: { total: 0, packed: 0 }, 木皮: { total: 0, packed: 0 }, 免漆: { total: 0, packed: 0 }, 其它: { total: 0, packed: 0 } };
+    panels.forEach(p => {
+      total += p.qty; packed += Math.min(p.packed_qty, p.qty);
+      const m = String(p.material || '');
+      const k = /免漆/.test(m) ? '免漆' : /混油/.test(m) ? '混油' : /木皮/.test(m) ? '木皮' : '其它';
+      prog[k].total += p.qty;
+      prog[k].packed += Math.min(p.packed_qty, p.qty);
+      if (/木皮|混油/.test(m)) mats.add('油漆');
+      else if (/免漆/.test(m)) mats.add('免漆');
+    });
+    const type = mats.size === 0 ? '' : (mats.size === 1 ? Array.from(mats)[0] : '混合');
+    const bundles = db.prepare('SELECT COUNT(*) AS n FROM pack_bundles WHERE order_id = ?').get(o.id).n;
+    const meta = db.prepare('SELECT hardware_status, locked, packing_remark FROM pack_meta WHERE order_id = ?').get(o.id) || {};
+    return { id: o.id, order_no: o.order_no, customer: o.customer, address: o.address, order_name_src: o.order_name_src || '', status: o.status, type: type, panels_total: total, panels_packed: packed, prog: prog, bundle_count: bundles, has_panels: panels.length > 0, hardware_status: meta.hardware_status || '五金未完成', locked: meta.locked === 1, packing_remark: meta.packing_remark || '' };
+  });
+  json(res, 200, { orders: out });
+});
+/* 板件导入：items 来自前端 importer.js 解析的清单（与排版同一份文件）或补单板件明细 */
+route('GET', '/api/orders/:id/panels', {}, async (req, res, p) => {
+  const db = DB.get();
+  const oid = parseInt(p.id, 10);
+  const panels = db.prepare('SELECT * FROM pack_panels WHERE order_id = ? ORDER BY id').all(oid);
+  const bundles = db.prepare('SELECT * FROM pack_bundles WHERE order_id = ? ORDER BY bundle_no').all(oid);
+  const meta = packMetaGet(db, oid);
+  json(res, 200, { panels: panels, bundles: bundles, meta: meta });
+});
+function packMetaGet(db, oid) {
+  let m = db.prepare('SELECT * FROM pack_meta WHERE order_id = ?').get(oid);
+  if (!m) {
+    db.prepare('INSERT INTO pack_meta (order_id) VALUES (?)').run(oid);
+    m = db.prepare('SELECT * FROM pack_meta WHERE order_id = ?').get(oid);
+  }
+  return m;
+}
+/* 锁定守卫：锁定后所有人都不能改打包数据（管理员也需先解锁，与老打包软件一致） */
+function assertNotLocked(res, db, oid, sess) {
+  const m = packMetaGet(db, oid);
+  if (m.locked === 1) {
+    json(res, 423, { error: '该订单板件已打包完成并锁定。管理员可在「打捆包装」页解锁后再修改' });
+    return false;
+  }
+  return true;
+}
+/* 打包完成自动锁定 / 未完成自动解锁（manual_unlock 保护） */
+function packAutoLock(db, oid) {
+  const m = packMetaGet(db, oid);
+  const pend = db.prepare("SELECT COUNT(*) AS n FROM pack_panels WHERE order_id = ? AND status != '已打包'").get(oid).n;
+  if (pend === 0 && m.locked !== 1) {
+    if (m.manual_unlock !== 1) db.prepare('UPDATE pack_meta SET locked = 1 WHERE order_id = ?').run(oid);
+  } else if (pend > 0 && m.locked === 1) {
+    db.prepare('UPDATE pack_meta SET locked = 0, manual_unlock = 0 WHERE order_id = ?').run(oid);
+  }
+}
+/* 手工加一块板（板件管理页） */
+route('POST', '/api/orders/:id/panels', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const oid = parseInt(p.id, 10);
+  if (!db.prepare('SELECT id FROM orders WHERE id = ?').get(oid)) return json(res, 404, { error: '订单不存在' });
+  if (!assertNotLocked(res, db, oid, sess)) return;
+  const name = esc(body.name || '').trim();
+  if (!name) return json(res, 400, { error: '板件名称必填' });
+  const L = Math.round(Number(body.L) || 0), W = Math.round(Number(body.W) || 0);
+  if (L <= 0 || W <= 0) return json(res, 400, { error: '长宽必须大于 0' });
+  // 手工板自动分配条码（保证扫码可用）：P+订单id+序号
+  let barcode = esc(body.barcode || '').trim();
+  if (!barcode) {
+    const n = db.prepare('SELECT COUNT(*) AS n FROM pack_panels WHERE order_id = ?').get(oid).n + 1;
+    barcode = 'M' + oid + '-' + String(n).padStart(3, '0');
+  }
+  const module = esc(body.module || body.cabinet || '');
+  const info = db.prepare(`INSERT INTO pack_panels (order_id, pid, panel_no, name, cabinet, module, area, L, W, T, qty, material, color, barcode, qrcode, note, finish_l, finish_w, edge, grain, grain_group, src_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(oid, esc(body.pid || ''), esc(body.panel_no || ''), name, esc(body.cabinet || ''), module, esc(body.area || module),
+      L, W, String(body.T || '18'), Math.max(1, Math.round(Number(body.qty) || 1)), esc(body.material || ''), esc(body.color || ''),
+      barcode, esc(body.qrcode || barcode), esc(body.note || ''), Math.round(Number(body.finishL) || 0), Math.round(Number(body.finishW) || 0),
+      JSON.stringify(Array.isArray(body.edge) ? body.edge : []), esc(body.grain || ''), esc(body.grainGroup || ''), '{}');
+  DB.addAudit(sess.user_id, sess.username, 'pack-panel-add', '手工加板：' + name + '（订单 ' + oid + '）');
+  json(res, 200, { panel: db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(info.lastInsertRowid) });
+});
+/* 改板 */
+route('PUT', '/api/pack-panels/:id', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const panel = db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(parseInt(p.id, 10));
+  if (!panel) return json(res, 404, { error: '板件不存在' });
+  if (!assertNotLocked(res, db, panel.order_id, sess)) return;
+  const F = ['pid', 'panel_no', 'name', 'cabinet', 'module', 'area', 'T', 'material', 'color', 'barcode', 'qrcode', 'note', 'grain', 'grain_group'];
+  const sets = [], args = [];
+  F.forEach(f => { if (body[f] != null) { sets.push(f + ' = ?'); args.push(esc(body[f])); } });
+  ['L', 'W', 'qty', 'finish_l', 'finish_w'].forEach(f => { if (body[f] != null) { sets.push(f + ' = ?'); args.push(Math.round(Number(body[f]) || 0)); } });
+  // 兼容驼峰：finishL/finishW
+  if (body.finishL != null) { sets.push('finish_l = ?'); args.push(Math.round(Number(body.finishL) || 0)); }
+  if (body.finishW != null) { sets.push('finish_w = ?'); args.push(Math.round(Number(body.finishW) || 0)); }
+  if (body.edge != null) { sets.push('edge = ?'); args.push(JSON.stringify(Array.isArray(body.edge) ? body.edge : [])); }
+  if (!sets.length) return json(res, 400, { error: '没有要修改的内容' });
+  db.prepare('UPDATE pack_panels SET ' + sets.join(', ') + ' WHERE id = ?').run(...args, panel.id);
+  DB.addAudit(sess.user_id, sess.username, 'pack-panel-edit', '改板：' + (body.name || panel.name) + '（id ' + panel.id + '）');
+  json(res, 200, { panel: db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(panel.id) });
+});
+/* 删板（有打包进度的板不允许删，避免账对不上） */
+route('DELETE', '/api/pack-panels/:id', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const panel = db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(parseInt(p.id, 10));
+  if (!panel) return json(res, 404, { error: '板件不存在' });
+  if (!assertNotLocked(res, db, panel.order_id, sess)) return;
+  if (panel.packed_qty > 0) return json(res, 400, { error: '「' + panel.name + '」已有打包记录（' + panel.packed_qty + ' 件），先删除相关捆包再删板' });
+  db.prepare('DELETE FROM pack_panels WHERE id = ?').run(panel.id);
+  DB.addAudit(sess.user_id, sess.username, 'pack-panel-del', '删板：' + panel.name + '（订单 ' + panel.order_id + '）');
+  json(res, 200, { ok: true });
+});
+/* 打包元信息：五金状态 / 打包备注 / 解锁（锁定自动，解锁要管理员） */
+route('PUT', '/api/pack/meta/:orderId', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const oid = parseInt(p.orderId, 10);
+  if (!db.prepare('SELECT id FROM orders WHERE id = ?').get(oid)) return json(res, 404, { error: '订单不存在' });
+  packMetaGet(db, oid);
+  const sets = [], args = [];
+  if (body.hardware_status != null) { sets.push('hardware_status = ?'); args.push(body.hardware_status === '五金打包完成' ? '五金打包完成' : '五金未完成'); }
+  if (body.packing_remark != null) { sets.push('packing_remark = ?'); args.push(esc(body.packing_remark)); }
+  if (body.unlock === 1) {
+    if (sess.role !== 'admin') return json(res, 403, { error: '解锁需要管理员账号' });
+    sets.push('locked = 0', 'manual_unlock = 1');
+  }
+  if (body.relock === 1) { sets.push('locked = 1', 'manual_unlock = 0'); }
+  if (!sets.length) return json(res, 400, { error: '没有要修改的内容' });
+  db.prepare('UPDATE pack_meta SET ' + sets.join(', ') + ' WHERE order_id = ?').run(...args, oid);
+  const m = packMetaGet(db, oid);
+  DB.addAudit(sess.user_id, sess.username, 'pack-meta', '打包信息更新（订单 ' + oid + '）：' + sets.join('/'));
+  json(res, 200, { meta: m });
+});
+/* M1-17 清单转换规则：存 settings 表 cv_ 前缀（整个规则 JSON 一条），admin 可改 */
+route('GET', '/api/convert/settings', {}, async (req, res) => {
+  const row = DB.get().prepare("SELECT value FROM settings WHERE key = 'cv_rules'").get();
+  json(res, 200, { rules: row ? row.value : '' });
+});
+route('PUT', '/api/convert/settings', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const rules = typeof body.rules === 'string' ? body.rules : JSON.stringify(body.rules || {});
+  if (rules.length > 200 * 1024) return json(res, 400, { error: '规则过大' });
+  try { JSON.parse(rules); } catch (e) { return json(res, 400, { error: '规则不是合法 JSON' }); }
+  db.prepare("INSERT INTO settings (key, value) VALUES ('cv_rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(rules);
+  DB.addAudit(sess.user_id, sess.username, 'convert-settings', '清单转换规则更新');
+  json(res, 200, { ok: true });
+});
+
+/* 打包设置：纸皮尺寸/每捆层数/捆包标签尺寸（全局，存 settings 表 pk_ 前缀） */const PACK_SETTING_DEFS = { cardboard_length: '2500', cardboard_width: '1200', max_layers: '3', bundle_label_w: '100', bundle_label_h: '100' };
+route('GET', '/api/pack/settings', {}, async (req, res) => {
+  const db = DB.get();
+  const out = {};
+  Object.keys(PACK_SETTING_DEFS).forEach(k => { out[k] = PACK_SETTING_DEFS[k]; });
+  db.prepare("SELECT key, value FROM settings WHERE key LIKE 'pk_%'").all().forEach(r => {
+    const k = r.key.slice(3);
+    if (k in PACK_SETTING_DEFS) out[k] = r.value;
+  });
+  json(res, 200, { settings: out });
+});
+route('PUT', '/api/pack/settings', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const ups = [];
+  Object.keys(PACK_SETTING_DEFS).forEach(k => {
+    if (body[k] != null) {
+      let v = String(Math.round(Number(body[k]) || 0));
+      if (Number(v) <= 0 || Number(v) > 5000) return;
+      db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run('pk_' + k, v);
+      ups.push(k);
+    }
+  });
+  if (!ups.length) return json(res, 400, { error: '没有有效的设置项' });
+  DB.addAudit(sess.user_id, sess.username, 'pack-settings', '打包设置更新：' + ups.join('/'));
+  const out = {};
+  Object.keys(PACK_SETTING_DEFS).forEach(k => { out[k] = PACK_SETTING_DEFS[k]; });
+  db.prepare("SELECT key, value FROM settings WHERE key LIKE 'pk_%'").all().forEach(r => { out[r.key.slice(3)] = r.value; });
+  json(res, 200, { settings: out });
+});
+/* 板件数据快照：捆包明细/标签渲染用的完整字段（板件标签=排版标签的数据源） */
+function packItemFromPanel(panel, qtyIn) {
+  let src = {};
+  try { src = JSON.parse(panel.src_json || '{}'); } catch (e) { }
+  return {
+    panelId: panel.id, pid: panel.pid, panelNo: panel.panel_no, name: panel.name,
+    cabinet: panel.cabinet, module: panel.module || src.module || '', area: panel.area || panel.module || panel.cabinet,
+    L: panel.L, W: panel.W, T: Number(panel.T) || 0, qty: panel.qty, qtyIn: qtyIn,
+    barcode: panel.barcode, qrcode: panel.qrcode, material: panel.material, color: panel.color,
+    note: panel.note, finishL: panel.finish_l || src.finishL || 0, finishW: panel.finish_w || src.finishW || 0,
+    edge: Array.isArray(panel.edge) ? panel.edge : (function () { try { return JSON.parse(panel.edge || '[]'); } catch (e) { return []; } })(),
+    grain: panel.grain || src.grain || '', grainGroup: panel.grain_group || src.grainGroup || '',
+    material_full: (String(panel.T || '').replace(/\.0$/, '') || '') + 'mm' + (panel.material || ''),
+    src: src,
+  };
+}
+route('POST', '/api/orders/:id/panels/import', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const oid = parseInt(p.id, 10);
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(oid);
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  if (!assertNotLocked(res, db, oid, sess)) return;
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!items.length) return json(res, 400, { error: '没有可导入的板件' });
+  const hadPacked = db.prepare("SELECT COUNT(*) AS n FROM pack_panels WHERE order_id = ? AND packed_qty > 0").get(oid).n > 0;
+  if (hadPacked && !body.force) return json(res, 409, { error: '该订单已有打包进度。确认重新导入请带 force=1（同条码板件刷新清单字段但保留打包进度）' });
+  const ins = db.prepare(`INSERT INTO pack_panels (order_id, pid, panel_no, name, cabinet, module, area, L, W, T, qty, material, color, barcode, qrcode, note,
+    finish_l, finish_w, edge, grain, grain_group, special, src_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  /* 同条码已存在的板件 → 原位更新清单字段（打包进度/状态/条码不动），解决老数据缺字段补不进去的问题 */
+  const existingRows = db.prepare('SELECT id, qrcode, barcode FROM pack_panels WHERE order_id = ?').all(oid);
+  const byKey = {};
+  existingRows.forEach(e => { if (e.qrcode) byKey[e.qrcode] = e.id; if (e.barcode) byKey[e.barcode] = e.id; });
+  const upd = db.prepare(`UPDATE pack_panels SET pid=?, panel_no=?, name=?, cabinet=?, module=?, area=?, L=?, W=?, T=?, qty=?, material=?, color=?, note=?,
+    finish_l=?, finish_w=?, edge=?, grain=?, grain_group=?, special=?, src_json=? WHERE id=?`);
+  const seen = {};
+  let added = 0, updated = 0;
+  withTx(db, () => {
+    items.forEach(it => {
+      const qc = String(it.qrcode || '').trim(), bc = String(it.barcode || '').trim();
+      const module = esc(it.module || '');
+      const existId = (qc && byKey[qc]) || (bc && byKey[bc]);
+      if (existId) {
+        upd.run(String(it.pid || it.id || ''), String(it.panelNo || it.productNo || ''), esc(it.name || ''), esc(it.cabinet || ''),
+          module, esc(it.area || module || it.cabinet || ''),
+          Math.round(Number(it.L) || 0), Math.round(Number(it.W) || 0), String(it.T || '18'), Math.max(1, Math.round(Number(it.qty) || 1)),
+          esc(it.material || ''), esc(it.color || ''), esc(it.note || ''),
+          Math.round(Number(it.finishL) || 0), Math.round(Number(it.finishW) || 0),
+          JSON.stringify(Array.isArray(it.edge) ? it.edge : []), esc(it.grain || ''), esc(it.grainGroup || ''),
+          it.special ? 1 : 0, JSON.stringify(it.src || it), existId);
+        refreshPanelStatus(db, existId);   // 数量可能被刷新，状态需重算（如 1/1 → 已打包）
+        updated++;
+        return;
+      }
+      if (qc) seen[qc] = 1; if (bc) seen[bc] = 1;
+      ins.run(oid, String(it.pid || it.id || ''), String(it.panelNo || it.productNo || ''), esc(it.name || ''), esc(it.cabinet || ''),
+        module, esc(it.area || module || it.cabinet || ''),
+        Math.round(Number(it.L) || 0), Math.round(Number(it.W) || 0), String(it.T || '18'), Math.max(1, Math.round(Number(it.qty) || 1)),
+        esc(it.material || ''), esc(it.color || ''), bc, qc, esc(it.note || ''),
+        Math.round(Number(it.finishL) || 0), Math.round(Number(it.finishW) || 0),
+        JSON.stringify(Array.isArray(it.edge) ? it.edge : []), esc(it.grain || ''), esc(it.grainGroup || ''),
+        it.special ? 1 : 0, JSON.stringify(it.src || it));
+      added++;
+    });
+  });
+  // 清单头部信息（订单名/设计师）→ pack_meta，标签与捆包标题用
+  const meta = body.meta || {};  db.prepare(`INSERT INTO pack_meta (order_id, order_name_src, designer) VALUES (?,?,?)
+    ON CONFLICT(order_id) DO UPDATE SET order_name_src = CASE WHEN excluded.order_name_src != '' THEN excluded.order_name_src ELSE pack_meta.order_name_src END,
+    designer = CASE WHEN excluded.designer != '' THEN excluded.designer ELSE pack_meta.designer END`)
+    .run(oid, esc(meta.orderName || ''), esc(meta.designer || ''));
+  DB.addAudit(sess.user_id, sess.username, 'pack-import', '订单 ' + o.order_no + ' 打包板件导入：新增 ' + added + '，刷新字段 ' + updated);
+  packAutoLock(db, oid);   // 重新导入可能使全部板件打包完成（或从完成变未完成），联动锁定状态
+  json(res, 200, { added: added, updated: updated, skipped: 0 });
+});
+/* 扫码/勾选板件 → 计入本捆（服务端暂存），成捆时才生成捆包。暂存放在 pack_bundles 的 bundle_no=0 草稿捆 */
+function draftGet(db, oid) {
+  return db.prepare('SELECT * FROM pack_bundles WHERE order_id = ? AND bundle_no = 0').get(oid);
+}
+route('POST', '/api/orders/:id/bundle/draft', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const oid = parseInt(p.id, 10);
+  if (!assertNotLocked(res, db, oid, sess)) return;
+  let draft = draftGet(db, oid);
+  if (!draft) {
+    db.prepare('INSERT INTO pack_bundles (order_id, bundle_no, panels_json) VALUES (?,0,?)').run(oid, '[]');
+    draft = draftGet(db, oid);
+  }
+  const arr = JSON.parse(draft.panels_json);
+  const panelId = parseInt(body.panelId, 10);
+  const qtyIn = Math.max(1, parseInt(body.qtyIn, 10) || 1);
+  const panel = db.prepare('SELECT * FROM pack_panels WHERE id = ? AND order_id = ?').get(panelId, oid);
+  if (!panel) return json(res, 404, { error: '板件不存在' });
+  const alreadyIn = arr.filter(x => x.panelId === panelId).reduce((s, x) => s + x.qtyIn, 0);
+  const remain = panel.qty - panel.packed_qty - alreadyIn;
+  if (remain <= 0) return json(res, 400, { error: '「' + panel.name + '」已全部计入（待打包余量 0）' });
+  const exist = arr.find(x => x.panelId === panelId);
+  if (exist) exist.qtyIn = Math.min(panel.qty, exist.qtyIn + Math.min(qtyIn, remain));
+  else arr.push(packItemFromPanel(panel, Math.min(qtyIn, remain)));
+  const calc = bundleCalc(JSON.stringify(arr));
+  db.prepare('UPDATE pack_bundles SET panels_json = ?, L=?, W=?, H=?, cb_L=?, cb_W=?, updated_at=datetime(\'now\',\'localtime\') WHERE id = ?')
+    .run(JSON.stringify(arr), calc.L, calc.W, calc.H, calc.cb_L, calc.cb_W, draft.id);
+  json(res, 200, { draft: { panels_json: JSON.stringify(arr) }, panel: { id: panel.id, name: panel.name, remain: Math.max(0, remain - Math.min(qtyIn, remain)) } });
+});
+route('DELETE', '/api/orders/:id/bundle/draft', {}, async (req, res, p, body) => {
+  const db = DB.get();
+  db.prepare('DELETE FROM pack_bundles WHERE order_id = ? AND bundle_no = 0').run(parseInt(p.id, 10));
+  json(res, 200, { ok: true });
+});
+/* 成捆：两种入口——a) 草稿捆转正式（body.items 缺省）；b) 直接成捆 body.items=[{panelId,qtyIn}]（自动打捆/手动打捆用）
+   可带 body.bundleNo（手动指定捆号），打包人 body.packer。锁定订单非管理员拒绝 */
+route('POST', '/api/orders/:id/bundles', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const oid = parseInt(p.id, 10);
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(oid);
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  if (!assertNotLocked(res, db, oid, sess)) return;
+  let arr = null;
+  if (Array.isArray(body.items) && body.items.length) {
+    // 直接成捆：按传入的板件+数量组装
+    arr = [];
+    for (const x of body.items) {
+      const panel = db.prepare('SELECT * FROM pack_panels WHERE id = ? AND order_id = ?').get(parseInt(x.panelId, 10), oid);
+      if (!panel) return json(res, 404, { error: '板件不存在：' + x.panelId });
+      const alreadyIn = arr.filter(y => y.panelId === panel.id).reduce((s, y) => s + y.qtyIn, 0);
+      const remain = panel.qty - panel.packed_qty - alreadyIn;
+      if (remain <= 0) return json(res, 400, { error: '「' + panel.name + '」待打包余量为 0' });
+      arr.push(packItemFromPanel(panel, Math.min(Math.max(1, parseInt(x.qtyIn, 10) || 1), remain)));
+    }
+  } else {
+    const draft = draftGet(db, oid);
+    if (!draft || JSON.parse(draft.panels_json).length === 0) return json(res, 400, { error: '本捆是空的，先扫码或勾选板件' });
+    arr = JSON.parse(draft.panels_json);
+  }
+  let no = parseInt(body.bundleNo, 10);
+  if (!no || no <= 0) no = (db.prepare('SELECT COALESCE(MAX(bundle_no),0) AS n FROM pack_bundles WHERE order_id = ? AND bundle_no > 0').get(oid).n) + 1;
+  else {
+    // 指定捆号已存在则顺延，避免覆盖
+    const dup = db.prepare('SELECT id FROM pack_bundles WHERE order_id = ? AND bundle_no = ?').get(oid, no);
+    if (dup) no = (db.prepare('SELECT COALESCE(MAX(bundle_no),0) AS n FROM pack_bundles WHERE order_id = ? AND bundle_no > 0').get(oid).n) + 1;
+  }
+  const calc = bundleCalc(JSON.stringify(arr));
+  const info = db.prepare('INSERT INTO pack_bundles (order_id, bundle_no, panels_json, L, W, H, cb_L, cb_W, packer) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(oid, no, JSON.stringify(arr), calc.L, calc.W, calc.H, calc.cb_L, calc.cb_W, esc(body.packer || '').trim());
+  withTx(db, () => {
+    arr.forEach(x => { db.prepare('UPDATE pack_panels SET packed_qty = packed_qty + ? WHERE id = ?').run(x.qtyIn, x.panelId); });
+    arr.forEach(x => refreshPanelStatus(db, x.panelId));
+  });
+  if (!Array.isArray(body.items)) db.prepare('DELETE FROM pack_bundles WHERE id = ?').run(draftGet(db, oid).id);
+  packAutoLock(db, oid);
+  /* 状态自动联动：成捆 → 打包中；全部板件打包完 → 已全部打包（只前进不后退） */
+  const panelsCount = db.prepare('SELECT COUNT(*) AS n FROM pack_panels WHERE order_id = ?').get(oid).n;
+  const pendCount = db.prepare("SELECT COUNT(*) AS n FROM pack_panels WHERE order_id = ? AND status != '已打包'").get(oid).n;
+  if (panelsCount > 0 && pendCount === 0) autoStatus(db, oid, '已全部打包');
+  else autoStatus(db, oid, '打包中');
+  const lockedNow = packMetaGet(db, oid).locked === 1;
+  DB.addAudit(sess.user_id, sess.username, 'pack-bundle', '订单 ' + o.order_no + ' 成捆 第' + no + '捆（' + arr.length + ' 种板件）' + (body.packer ? ' 打包人:' + esc(body.packer) : ''));
+  json(res, 200, { bundle: db.prepare('SELECT * FROM pack_bundles WHERE id = ?').get(info.lastInsertRowid), locked: lockedNow, order_name_src: packMetaGet(db, oid).order_name_src });
+});
+/* 编辑捆包：加板/移板，捆号不变，尺寸纸皮重算，板件状态联动 */
+route('PUT', '/api/bundles/:id', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const b = db.prepare('SELECT * FROM pack_bundles WHERE id = ?').get(parseInt(p.id, 10));
+  if (!b) return json(res, 404, { error: '捆包不存在' });
+  if (!assertNotLocked(res, db, b.order_id, sess)) return;
+  const arr = JSON.parse(b.panels_json);
+  (body.add || []).forEach(x => {
+    const panel = db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(parseInt(x.panelId, 10));
+    if (!panel) return;
+    const alreadyIn = arr.filter(y => y.panelId === panel.id).reduce((s, y) => s + y.qtyIn, 0);
+    // 本捆还能计入的数量 = 总数 - (全局已打包 - 本捆已计入)
+    const room = Math.max(0, panel.qty - (panel.packed_qty - alreadyIn));
+    if (room <= 0) return;
+    const qtyIn = Math.max(1, parseInt(x.qtyIn, 10) || 1);
+    const exist = arr.find(y => y.panelId === panel.id);
+    if (exist) exist.qtyIn = Math.min(room, exist.qtyIn + qtyIn);
+    else arr.push(packItemFromPanel(panel, Math.min(qtyIn, room)));
+  });
+  (body.remove || []).forEach(x => {
+    const idx = arr.findIndex(y => y.panelId === parseInt(x.panelId, 10));
+    if (idx < 0) return;
+    arr[idx].qtyIn -= Math.max(1, parseInt(x.qtyIn, 10) || 1);
+    if (arr[idx].qtyIn <= 0) arr.splice(idx, 1);
+  });
+  if (!arr.length) return json(res, 400, { error: '捆包不能为空（要清空请直接删除捆包）' });
+  const jsonStr = JSON.stringify(arr);
+  const calc = bundleCalc(jsonStr);
+  const sets = ['panels_json = ?', 'L = ?', 'W = ?', 'H = ?', 'cb_L = ?', 'cb_W = ?', "updated_at = datetime('now','localtime')"];
+  const args = [jsonStr, calc.L, calc.W, calc.H, calc.cb_L, calc.cb_W];
+  if (body.packer != null) { sets.push('packer = ?'); args.push(esc(body.packer).trim()); }
+  db.prepare('UPDATE pack_bundles SET ' + sets.join(', ') + ' WHERE id = ?').run(...args, b.id);
+  // 板件状态联动：全部捆包重算每块板的已打包数
+  recomputePacked(db, b.order_id);
+  packAutoLock(db, b.order_id);
+  DB.addAudit(sess.user_id, sess.username, 'pack-edit', '编辑捆包 #' + b.bundle_no + '（订单 ' + b.order_id + '）');
+  json(res, 200, { bundle: db.prepare('SELECT * FROM pack_bundles WHERE id = ?').get(b.id) });
+});
+route('DELETE', '/api/bundles/:id', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const b = db.prepare('SELECT * FROM pack_bundles WHERE id = ?').get(parseInt(p.id, 10));
+  if (!b) return json(res, 404, { error: '捆包不存在' });
+  if (!assertNotLocked(res, db, b.order_id, sess)) return;
+  db.prepare('DELETE FROM pack_bundles WHERE id = ?').run(b.id);
+  recomputePacked(db, b.order_id);
+  packAutoLock(db, b.order_id);
+  DB.addAudit(sess.user_id, sess.username, 'pack-unbundle', '删除捆包 第' + b.bundle_no + '捆（订单 ' + b.order_id + '），板件回到待打包');
+  json(res, 200, { ok: true });
+});
+/* 按全部正式捆包重算订单内每块板的 packed_qty 与状态 */
+function recomputePacked(db, oid) {
+  withTx(db, () => {
+    const all = db.prepare('SELECT panels_json FROM pack_bundles WHERE order_id = ? AND bundle_no > 0').all(oid);
+    const sums = {};
+    all.forEach(bb => JSON.parse(bb.panels_json).forEach(x => { sums[x.panelId] = (sums[x.panelId] || 0) + x.qtyIn; }));
+    db.prepare('SELECT id FROM pack_panels WHERE order_id = ?').all(oid).forEach(pp => {
+      db.prepare('UPDATE pack_panels SET packed_qty = ? WHERE id = ?').run(sums[pp.id] || 0, pp.id);
+      refreshPanelStatus(db, pp.id);
+    });
+  });
+}
+
+/* ===== 订单（M1-3） ===== */
+const ORDER_STATUSES = ['已导入', '排版中', '已出料单', '生产中', '开料完成', '车间生产', '打包中', '已全部打包', '已发货', '已取消'];
+/* 状态自动联动：只前进不后退；已取消永不自动改。手动调整（已出料单/车间生产/已发货）作为记录，自动状态在其之上继续前进 */
+/* 生产中(4)/开料完成(4.5) 由开料记录驱动：保存排版项目时按勾选「已开料」的大板数自动设置（见 PUT project 的 cutStatusTarget，可后退） */
+const STATUS_RANK = { '已导入': 1, '排版中': 2, '已出料单': 3, '车间生产': 4, '生产中': 4, '开料完成': 4.5, '打包': 5, '打包中': 5, '已全部打包': 6, '已发货': 7 };
+function autoStatus(db, oid, target) {
+  const o = db.prepare('SELECT status FROM orders WHERE id = ?').get(oid);
+  if (!o || o.status === '已取消') return;
+  if ((STATUS_RANK[target] || 0) > (STATUS_RANK[o.status] || 0)) {
+    db.prepare("UPDATE orders SET status = ?, status_at = datetime('now','localtime') WHERE id = ?").run(target, oid);
+  }
+}
+/* M1-13 开料进度统计：解析排版项目JSON，按组（厚度|材质）统计大板总数/已勾「已开料」数 */
+function computeCutStats(text) {
+  try {
+    const st = JSON.parse(text);
+    const groups = (st && st.groups) || [];
+    let total = 0, cut = 0;
+    const gs = [];
+    for (const g of groups) {
+      const sheets = g.sheets || [];
+      if (!sheets.length) continue;
+      const c = sheets.filter(sh => sh && sh.cut).length;
+      total += sheets.length; cut += c;
+      gs.push({ key: g.key || '', mat: g.material || '', thk: g.thickness || '', total: sheets.length, cut: c });
+    }
+    if (!total) return null;
+    return { total: total, cut: cut, groups: gs };
+  } catch (e) { return null; }  // 项目数据异常不阻塞保存
+}
+/* M1-13 开料状态联动：有勾选→生产中；全部勾选→开料完成；全部取消勾选→退回排版中。
+   只在「已导入/排版中/已出料单/生产中/开料完成」区间生效——打包中/已全部打包/已发货/已取消不自动改 */
+function cutStatusTarget(cur, stats) {
+  if (!stats) return null;
+  if (['打包中', '已全部打包', '已发货', '已取消', '打包'].includes(cur)) return null;
+  if (stats.cut >= stats.total) return '开料完成';
+  if (stats.cut > 0) return '生产中';
+  return (cur === '生产中' || cur === '开料完成') ? '排版中' : null;
+}
+function orderNoAuto(db) {
+  const d = new Date();
+  const ymd = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  const prefix = 'BD-' + ymd + '-';
+  const rows = db.prepare("SELECT order_no FROM orders WHERE order_no LIKE ?").all(prefix + '%');
+  let max = 0;
+  rows.forEach(r => { const m = r.order_no.slice(prefix.length).match(/^(\d+)/); if (m) max = Math.max(max, parseInt(m[1], 10)); });
+  return prefix + String(max + 1).padStart(2, '0');
+}
+route('GET', '/api/orders', {}, async (req, res, p, body, sess, url) => {
+  const q = url.searchParams;
+  const where = []; const args = [];
+  const status = q.get('status'); if (status) { where.push('o.status = ?'); args.push(status); }
+  const source = q.get('source'); if (source) { where.push('o.source = ?'); args.push(source); }
+  const kw = q.get('kw');
+  if (kw) { where.push('(o.order_no LIKE ? OR o.customer LIKE ? OR o.address LIKE ?)'); args.push('%' + kw + '%', '%' + kw + '%', '%' + kw + '%'); }
+  /* order_name_src = 清单订单名（打包导入清单时写入 pack_meta），订单列表/排版选单直接显示 */
+  const sql = 'SELECT o.*, (SELECT order_name_src FROM pack_meta WHERE order_id = o.id) AS order_name_src FROM orders o ' + (where.length ? 'WHERE ' + where.join(' AND ') : '') + ' ORDER BY o.id DESC LIMIT 500';
+  const rows = DB.get().prepare(sql).all(...args);
+  json(res, 200, { orders: rows, statuses: ORDER_STATUSES });
+});
+route('POST', '/api/orders/import', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const orderNo = esc(body.order_no).trim();
+  if (!orderNo) return json(res, 400, { error: '缺少订单号（拆单单号）' });
+  try {
+    db.prepare('INSERT INTO orders (order_no, source, customer, address, designer, remark, status, created_by) VALUES (?,?,?,?,?,?,?,?)')
+      .run(orderNo, 'import', esc(body.customer), esc(body.address), esc(body.designer), esc(body.remark), '已导入', sess.username);
+  } catch (e) {
+    return json(res, 400, { error: e.message.includes('UNIQUE') ? '订单号已存在：' + orderNo : '创建失败' });
+  }
+  const o = db.prepare('SELECT * FROM orders WHERE order_no = ?').get(orderNo);
+  DB.addAudit(sess.user_id, sess.username, 'order-import', '导入订单 ' + orderNo);
+  json(res, 200, { order: o });
+});
+route('POST', '/api/orders', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const no = orderNoAuto(db);
+  db.prepare('INSERT INTO orders (order_no, source, customer, address, designer, remark, status, created_by) VALUES (?,?,?,?,?,?,?,?)')
+    .run(no, 'manual', esc(body.customer).trim() || '补单', esc(body.address), esc(body.designer), esc(body.remark), '已导入', sess.username);
+  const o = db.prepare('SELECT * FROM orders WHERE order_no = ?').get(no);
+  DB.addAudit(sess.user_id, sess.username, 'order-create', '创建补单 ' + no);
+  json(res, 200, { order: o });
+});
+route('GET', '/api/orders/:id', {}, async (req, res, p) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const items = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(o.id);
+  const files = db.prepare('SELECT id, kind, orig_name, size, version, uploaded_by, uploaded_at FROM order_files WHERE order_id = ? ORDER BY id DESC').all(o.id);
+  const proj = db.prepare('SELECT version, saved_by, saved_at FROM projects WHERE order_id = ? ORDER BY version DESC LIMIT 1').get(o.id);
+  json(res, 200, { order: o, items, files, project: proj || null, statuses: ORDER_STATUSES });
+});
+route('PUT', '/api/orders/:id', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const sets = []; const args = [];
+  for (const f of ['customer', 'address', 'designer', 'remark']) {
+    if (body[f] != null) { sets.push(f + ' = ?'); args.push(esc(body[f])); }
+  }
+  if (!sets.length) return json(res, 400, { error: '没有要改的内容' });
+  args.push(o.id);
+  db.prepare('UPDATE orders SET ' + sets.join(', ') + ' WHERE id = ?').run(...args);
+  DB.addAudit(sess.user_id, sess.username, 'order-update', '编辑订单 ' + o.order_no);
+  json(res, 200, { ok: true });
+});
+/* M1-24 材质×去向面积统计（方案A）：导入/一键重算时前端按标准清单算好存 orders.area_stats，
+   订单列表 o.* 直读总面积；引擎同款纯函数 ConvertEngine.computeAreaStats 保证两端口径一致 */
+route('POST', '/api/orders/:id/area-stats', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const s = body && body.stats;
+  if (!s || !s.total || typeof s.total.area !== 'number' || !Array.isArray(s.routes)) {
+    return json(res, 400, { error: '统计格式不对' });
+  }
+  const text = JSON.stringify(s);
+  if (text.length > 200 * 1024) return json(res, 400, { error: '统计数据过大' });
+  db.prepare('UPDATE orders SET area_stats = ? WHERE id = ?').run(text, o.id);
+  DB.addAudit(sess.user_id, sess.username, 'area-stats', o.order_no + ' 更新材质面积统计（' + s.total.n + ' 块 · ' + Number(s.total.area).toFixed(2) + ' ㎡）');
+  json(res, 200, { ok: true });
+});
+route('POST', '/api/orders/:id/status', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const st = esc(body.status);
+  if (!ORDER_STATUSES.includes(st)) return json(res, 400, { error: '状态不合法' });
+  db.prepare("UPDATE orders SET status = ?, status_at = datetime('now','localtime'), status_by = ? WHERE id = ?").run(st, sess.username, o.id);
+  DB.addAudit(sess.user_id, sess.username, 'order-status', o.order_no + '：' + o.status + ' → ' + st);
+  json(res, 200, { ok: true });
+});
+route('DELETE', '/api/orders/:id', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  /* 密码确认：验证当前登录管理员自己的密码，防止误点/他人乱删 */
+  const u = db.prepare('SELECT pass_hash FROM users WHERE id = ?').get(sess.user_id);
+  if (!u || !AU.verifyPassword(String(body.password || ''), u.pass_hash)) {
+    DB.addAudit(sess.user_id, sess.username, 'order-delete-fail', '删除订单 ' + o.order_no + ' 被拒（密码不对）');
+    return json(res, 403, { error: '密码不正确，删除被拒绝' });
+  }
+  /* 影响面统计（入库级联删除：附件/排版项目/打包数据全部随订单删除） */
+  const stats = {
+    files: db.prepare('SELECT COUNT(*) AS n FROM order_files WHERE order_id = ?').get(o.id).n,
+    nesting: db.prepare('SELECT COUNT(*) AS n FROM projects WHERE order_id = ?').get(o.id).n,
+    panels: db.prepare('SELECT COUNT(*) AS n FROM pack_panels WHERE order_id = ?').get(o.id).n,
+    packed: db.prepare('SELECT COALESCE(SUM(packed_qty),0) AS n FROM pack_panels WHERE order_id = ?').get(o.id).n,
+    bundles: db.prepare('SELECT COUNT(*) AS n FROM pack_bundles WHERE order_id = ? AND bundle_no > 0').get(o.id).n,
+  };
+  db.prepare('DELETE FROM orders WHERE id = ?').run(o.id);
+  /* 磁盘附件目录一并清理（数据库级联删了记录，文件也要删） */
+  const dir = path.join(DB.dirs().filesDir, 'o' + o.id);
+  try { if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* 目录残留不影响订单删除 */ }
+  DB.addAudit(sess.user_id, sess.username, 'order-delete', '删除订单 ' + o.order_no + '（密码确认；附件' + stats.files + '个、排版' + stats.nesting + '个、捆包' + stats.bundles + '捆、板件' + stats.panels + '件/已打包' + stats.packed + '件一并删除）');
+  json(res, 200, { ok: true, stats: stats });
+});
+
+/* 补单板件明细 */
+route('POST', '/api/orders/:id/items', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const L = parseInt(body.L, 10), W = parseInt(body.W, 10);
+  if (!(L > 0 && W > 0)) return json(res, 400, { error: '尺寸不合法（长宽必须是正整数 mm）' });
+  const qty = Math.max(1, parseInt(body.qty || 1, 10));
+  const cnt = db.prepare('SELECT COUNT(*) AS n FROM order_items WHERE order_id = ?').get(o.id).n;
+  const items = [];
+  for (let i = 0; i < qty; i++) {
+    const pid = String(cnt + i + 1).padStart(3, '0');
+    db.prepare('INSERT INTO order_items (order_id, pid, name, L, W, T, material, grain, edge, note, grain_group) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(o.id, pid, esc(body.name).trim() || '板件' + pid, L, W, esc(body.T) || '18', esc(body.material), esc(body.grain), esc(body.edge), esc(body.note), esc(body.grain_group));
+    items.push(pid);
+  }
+  DB.addAudit(sess.user_id, sess.username, 'order-item-add', o.order_no + ' 添加板件 ×' + qty);
+  json(res, 200, { ok: true, pids: items });
+});
+route('DELETE', '/api/orders/:id/items/:itemId', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const it = db.prepare('SELECT * FROM order_items WHERE id = ? AND order_id = ?').get(parseInt(p.itemId, 10), parseInt(p.id, 10));
+  if (!it) return json(res, 404, { error: '板件不存在' });
+  db.prepare('DELETE FROM order_items WHERE id = ?').run(it.id);
+  DB.addAudit(sess.user_id, sess.username, 'order-item-del', '删除板件 ' + it.name);
+  json(res, 200, { ok: true });
+});
+
+/* 订单附件：raw 上传（POST body=文件字节，?name=原名&kind=），下载 GET */
+route('POST', '/api/orders/:id/files', {}, async (req, res, p, body, sess, url) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const buf = await readBody(req, 50 * 1024 * 1024);
+  if (!buf.length) return json(res, 400, { error: '文件内容为空' });
+  const orig = path.basename(url.searchParams.get('name') || '未命名.xlsx');
+  const kind = esc(url.searchParams.get('kind') || 'checklist');
+  const ext = path.extname(orig) || '.bin';
+  const stored = 'o' + o.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + ext;
+  const dir = path.join(DB.dirs().filesDir, 'o' + o.id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, stored), buf);
+  const ver = (db.prepare('SELECT COUNT(*) AS n FROM order_files WHERE order_id = ? AND kind = ?').get(o.id, kind).n) + 1;
+  db.prepare('INSERT INTO order_files (order_id, kind, orig_name, stored_name, size, version, uploaded_by) VALUES (?,?,?,?,?,?,?)')
+    .run(o.id, kind, orig, stored, buf.length, ver, sess.username);
+  // 排版产出（saw|label|pdf|zip|quote）同步记入 exports 表，供产出历史追溯
+  /* 产出归档（saw/pdf/zip）记录进 exports 表；checklist 清单附件与 M1-17 转换的 csv-src/cnc-csv 存档不进 */
+  if (kind === 'saw' || kind === 'pdf' || kind === 'zip') {
+    db.prepare('INSERT INTO exports (order_id, kind, file_name, stored_name, created_by) VALUES (?,?,?,?,?)')
+      .run(o.id, kind, orig, stored, sess.username);
+  }
+  DB.addAudit(sess.user_id, sess.username, 'file-upload', o.order_no + ' 上传 ' + orig + '（' + Math.round(buf.length / 1024) + 'KB）');
+  json(res, 200, { ok: true, size: buf.length, version: ver });
+});
+route('GET', '/api/files/:fileId', {}, async (req, res, p, body, sess) => {
+  const f = DB.get().prepare('SELECT * FROM order_files WHERE id = ?').get(parseInt(p.fileId, 10));
+  if (!f) return json(res, 404, { error: '文件不存在' });
+  const file = path.join(DB.dirs().filesDir, 'o' + f.order_id, f.stored_name);
+  if (!fs.existsSync(file)) return json(res, 404, { error: '文件丢失' });
+  res.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(f.orig_name),
+  });
+  fs.createReadStream(file).pipe(res);
+});
+
+/* 排版项目存储（M1-4 后端已就绪，前端接入在 M1-4） */
+route('GET', '/api/orders/:id/project', {}, async (req, res, p) => {
+  const row = DB.get().prepare('SELECT * FROM projects WHERE order_id = ? ORDER BY version DESC LIMIT 1').get(parseInt(p.id, 10));
+  json(res, 200, { project: row ? { json: JSON.parse(row.json), version: row.version, saved_by: row.saved_by, saved_at: row.saved_at } : null });
+});
+route('PUT', '/api/orders/:id/project', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const text = typeof body.json === 'string' ? body.json : JSON.stringify(body.json);
+  if (text.length > 30 * 1024 * 1024) return json(res, 400, { error: '项目数据过大' });
+  const ver = (db.prepare('SELECT COUNT(*) AS n FROM projects WHERE order_id = ?').get(o.id).n) + 1;
+  db.prepare('INSERT INTO projects (order_id, json, version, saved_by) VALUES (?,?,?,?)').run(o.id, text, ver, sess.username);
+  autoStatus(db, o.id, '排版中');   // 有排版记录 → 排板中（只前进，已打包/已发货不受影响）
+  /* M1-13 开料进度：每次保存重算（勾「已开料」就打勾保存，统计随项目走），并联动状态 */
+  const o2 = db.prepare('SELECT * FROM orders WHERE id = ?').get(o.id);
+  const cstats = computeCutStats(text);
+  db.prepare("UPDATE orders SET cut_stats = ? WHERE id = ?").run(cstats ? JSON.stringify(cstats) : '', o.id);
+  const stTarget = cutStatusTarget(o2 ? o2.status : '', cstats);
+  if (stTarget && stTarget !== (o2 && o2.status)) {
+    db.prepare("UPDATE orders SET status = ?, status_at = datetime('now','localtime'), status_by = ? WHERE id = ?").run(stTarget, 'system', o.id);
+    DB.addAudit(sess.user_id, sess.username, 'auto-status', o.order_no + ' 开料进度联动 → ' + stTarget + '（已开 ' + (cstats ? cstats.cut : 0) + '/' + (cstats ? cstats.total : 0) + ' 张大板）');
+  }
+  DB.addAudit(sess.user_id, sess.username, 'project-save', o.order_no + ' 保存排版项目 v' + ver);
+  json(res, 200, { ok: true, version: ver, status: stTarget || (o2 && o2.status) || '', cut_stats: cstats });
+});
+
+/* ===== M1-42 AI 工具（原报价模块改造）：料单转换（生产加工单/报价单） =====
+ * 数据源 = 订单的 csv-src 附件（清单转换导入的原始样表 CSV）
+ * 链路：runner(ai_tools/run_convert.py) 构造中间料单 -> 调用两个转换工具源码 -> verify 对账
+ * 产物归档 order_files kind='quote' + exports 表；verify 不过不交付 */
+const { spawnSync } = require('child_process');
+const AT_PY = process.env.FMS_PYTHON || 'python';          // 服务器 Python（需 openpyxl）
+const AT_TOOLS_DIR = path.join(__dirname, '..', 'ai_tools');
+const AT_DEFAULT_KWS = {
+  double: '六面油漆,柜门,房门,门板,抽面,横隔板,顶板,底板,中立板,左立板,右立板,移门,6面油漆,侧板,层板',
+  special: '格栅,圆弧,小边框,钉线条,造型,拉槽,花格',
+};
+function atKws(db, which) {
+  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get('at_' + which + '_kws');
+  return row && String(row.value).trim() !== '' ? String(row.value) : AT_DEFAULT_KWS[which];
+}
+route('GET', '/api/aitools/settings', {}, async (req, res) => {
+  const db = DB.get();
+  json(res, 200, { double_kws: atKws(db, 'double'), special_kws: atKws(db, 'special') });
+});
+route('PUT', '/api/aitools/settings', { roles: ['admin', 'designer'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const ups = [];
+  [['double_kws', 'double'], ['special_kws', 'special']].forEach(([k, w]) => {
+    if (typeof body[k] === 'string') {
+      if (body[k].length > 4000) return;
+      db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run('at_' + w + '_kws', body[k]);
+      ups.push(k);
+    }
+  });
+  if (!ups.length) return json(res, 400, { error: '没有要保存的内容' });
+  DB.addAudit(sess.user_id, sess.username, 'aitools-settings', 'AI 工具关键字更新：' + ups.join('/'));
+  json(res, 200, { ok: true });
+});
+/* 订单列表（带 csv-src 附件标记 + quote 产物数）：AI 工具页选单用 */
+route('GET', '/api/aitools/orders', {}, async (req, res, p, body, sess, url) => {
+  const db = DB.get();
+  const kw = esc(url.searchParams.get('kw') || '').trim();
+  let sql = "SELECT o.id, o.order_no, o.customer, o.address, o.designer, o.status," +
+    " (SELECT COUNT(*) FROM order_files f WHERE f.order_id = o.id AND f.kind = 'csv-src') AS csv_n," +
+    " (SELECT COUNT(*) FROM order_files f WHERE f.order_id = o.id AND f.kind = 'quote') AS prod_n" +
+    ' FROM orders o';
+  const args = [];
+  if (kw) { sql += ' WHERE (o.order_no LIKE ? OR o.address LIKE ? OR o.customer LIKE ? OR o.designer LIKE ?)'; const k = '%' + kw + '%'; args.push(k, k, k, k); }
+  sql += ' ORDER BY o.id DESC LIMIT 200';
+  const list = db.prepare(sql).all(...args);
+  json(res, 200, { orders: list });
+});
+/* 某订单的转换产物列表（kind=quote 附件） */
+route('GET', '/api/aitools/orders/:id/products', {}, async (req, res, p) => {
+  const db = DB.get();
+  const list = db.prepare("SELECT id, orig_name, size, version, uploaded_by, uploaded_at FROM order_files WHERE order_id = ? AND kind = 'quote' ORDER BY id DESC").all(parseInt(p.id, 10));
+  json(res, 200, { products: list });
+});
+/* 执行转换：tool = prod 生产加工单 | quote 报价单 */
+route('POST', '/api/aitools/convert', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const tool = body.tool === 'prod' ? 'prod' : (body.tool === 'quote' ? 'quote' : '');
+  if (!tool) return json(res, 400, { error: 'tool 必须是 prod 或 quote' });
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(body.order_id, 10) || 0);
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const src = db.prepare("SELECT * FROM order_files WHERE order_id = ? AND kind = 'csv-src' ORDER BY id DESC LIMIT 1").get(o.id);
+  if (!src) return json(res, 400, { error: '该订单没有原始清单（csv-src）附件，请先在「清单转换」导入' });
+  const srcPath = path.join(DB.dirs().filesDir, 'o' + o.id, src.stored_name);
+  if (!fs.existsSync(srcPath)) return json(res, 400, { error: '原始清单文件丢失，请重新导入' });
+  const dk = typeof body.double_kws === 'string' && body.double_kws.trim() !== '' ? body.double_kws : atKws(db, 'double');
+  const sk = typeof body.special_kws === 'string' && body.special_kws.trim() !== '' ? body.special_kws : atKws(db, 'special');
+  const outDir = path.join(DB.dirs().filesDir, 'o' + o.id, 'ai_out');
+  fs.mkdirSync(outDir, { recursive: true });
+  const args = ['-X', 'utf8', path.join(AT_TOOLS_DIR, 'run_convert.py'),
+    '--tool', tool, '--src', srcPath, '--outdir', outDir,
+    '--address', o.address, '--order-no', o.order_no,
+    '--designer', o.designer || '', '--customer', o.customer || '',
+    '--double-kws', dk, '--special-kws', sk];
+  let run;
+  try {
+    run = spawnSync(AT_PY, args, { cwd: AT_TOOLS_DIR, encoding: 'utf8', timeout: 5 * 60 * 1000, windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+  } catch (e) {
+    return json(res, 500, { error: '启动 Python 失败：' + e.message });
+  }
+  const stdout = String(run.stdout || '');
+  console.error('[aitools] tool=' + tool + ' status=' + run.status + ' signal=' + run.signal + ' err=' + (run.error && run.error.code) + ' stdout_len=' + stdout.length + ' stderr_tail=' + String(run.stderr || '').slice(-200));
+  const line = stdout.split('\n').map(s => s.trim()).find(s => s.startsWith('##RESULT##'));
+  if (!line) {
+    const tail = String(run.stderr || '').trim().split('\n').slice(-3).join('\n');
+    return json(res, 500, { error: '转换进程异常（退出码 ' + run.status + '，PY=' + AT_PY + '）。' + (run.error && run.error.code === 'ENOENT' ? '服务器未找到 python，请安装 Python 并 pip install openpyxl' : (String(run.stderr || '').trim().split('\n').slice(-3).join(' | ') || '无输出')) });
+  }
+  let r;
+  try { r = JSON.parse(line.slice('##RESULT##'.length)); } catch (e) { return json(res, 500, { error: '转换结果解析失败' }); }
+  if (!r.ok || !r.abs_path || !fs.existsSync(r.abs_path)) {
+    return json(res, 422, { error: r.error || '内置数据对账未通过，输出不交付，请检查原始清单数据', verify_lines: r.verify_lines || [] });
+  }
+  /* 产物归档：复制进 files 目录 + order_files(kind=quote) + exports */
+  const stored = 'o' + o.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.xlsx';
+  const fileDir = path.join(DB.dirs().filesDir, 'o' + o.id);
+  fs.mkdirSync(fileDir, { recursive: true });
+  fs.copyFileSync(r.abs_path, path.join(fileDir, stored));
+  const ver = (db.prepare('SELECT COUNT(*) AS n FROM order_files WHERE order_id = ? AND kind = ?').get(o.id, 'quote').n) + 1;
+  db.prepare('INSERT INTO order_files (order_id, kind, orig_name, stored_name, size, version, uploaded_by) VALUES (?,?,?,?,?,?,?)')
+    .run(o.id, 'quote', r.file_name, stored, fs.statSync(path.join(fileDir, stored)).size, ver, sess.username);
+  db.prepare('INSERT INTO exports (order_id, kind, file_name, stored_name, created_by) VALUES (?,?,?,?,?)')
+    .run(o.id, 'quote', r.file_name, stored, sess.username);
+  try { fs.rmSync(outDir, { recursive: true, force: true }); } catch (e) { }
+  DB.addAudit(sess.user_id, sess.username, 'aitools-convert', o.order_no + ' 生成 ' + r.file_name + '（' + (r.stats && r.stats.total_rows || r.rows) + ' 板件）');
+  json(res, 200, { ok: true, file_id: (db.prepare('SELECT id FROM order_files WHERE stored_name = ?').get(stored) || {}).id, file_name: r.file_name, rows: r.rows, stats: r.stats });
+});
+
+/* ===== 分发 ===== */
+async function handle(req, res, pathname, url) {
+  const m = req.method.toUpperCase();
+  if (m === 'OPTIONS') { res.writeHead(204); return res.end(); }
+  for (const r of routes) {
+    if (r.method !== m) continue;
+    const match = r.rx.exec(pathname);
+    if (!match) continue;
+    const params = {};
+    r.names.forEach((n, i) => params[n] = match[i + 1]);
+    // 认证
+    let sess = null;
+    if (r.opts.auth !== false) {
+      sess = getSession(req);
+      if (!sess) return json(res, 401, { error: '未登录或登录已过期' });
+      if (r.opts.roles && !r.opts.roles.includes(sess.role)) {
+        return json(res, 403, { error: '没有权限（需要 ' + r.opts.roles.map(AU.roleName).join('/') + '）' });
+      }
+      if (sess.must_change && !pathname.startsWith('/api/me')) {
+        return json(res, 403, { error: '请先修改初始密码' });
+      }
+    }
+    const isFileUpload = /^\/api\/orders\/\d+\/files$/.test(pathname);
+    const body = (m === 'POST' || m === 'PUT' || m === 'DELETE') && !isFileUpload ? await readJson(req) : {};
+    /* M1-16 实时备份：写操作成功返回（2xx）后 30 秒自动快照数据库（debounce 合并连续写） */
+    if (m === 'POST' || m === 'PUT' || m === 'DELETE') {
+      const origEnd = res.end.bind(res);
+      res.end = function () {
+        if (res.statusCode >= 200 && res.statusCode < 400) DB.touchRealtimeBackup();
+        return origEnd.apply(null, arguments);
+      };
+    }
+    return r.handler(req, res, params, body, sess, url);
+  }
+  json(res, 404, { error: '接口不存在：' + pathname });
+}
+
+module.exports = { handle };
