@@ -481,7 +481,8 @@ route('PUT', '/api/convert/settings', { roles: ['admin'] }, async (req, res, p, 
   json(res, 200, { ok: true });
 });
 
-/* 打包设置：纸皮尺寸/每捆层数/捆包标签尺寸（全局，存 settings 表 pk_ 前缀） */const PACK_SETTING_DEFS = { cardboard_length: '2500', cardboard_width: '1200', max_layers: '3', bundle_label_w: '100', bundle_label_h: '100' };
+/* 打包设置：纸皮尺寸/每捆层数/捆包标签尺寸/语音播报模板（全局，存 settings 表 pk_ 前缀；voice_template 为字符串，其余数字） */const PACK_SETTING_DEFS = { cardboard_length: '2500', cardboard_width: '1200', max_layers: '3', bundle_label_w: '100', bundle_label_h: '100', voice_template: '{柜体}，{名称}' };
+const PACK_SETTING_STR_KEYS = ['voice_template'];   // 字符串设置项（不走数字校验）
 route('GET', '/api/pack/settings', {}, async (req, res) => {
   const db = DB.get();
   const out = {};
@@ -497,8 +498,13 @@ route('PUT', '/api/pack/settings', {}, async (req, res, p, body, sess) => {
   const ups = [];
   Object.keys(PACK_SETTING_DEFS).forEach(k => {
     if (body[k] != null) {
-      let v = String(Math.round(Number(body[k]) || 0));
-      if (Number(v) <= 0 || Number(v) > 5000) return;
+      let v;
+      if (PACK_SETTING_STR_KEYS.indexOf(k) >= 0) {
+        v = String(body[k]).trim().slice(0, 200);
+      } else {
+        v = String(Math.round(Number(body[k]) || 0));
+        if (Number(v) <= 0 || Number(v) > 5000) return;
+      }
       db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
         .run('pk_' + k, v);
       ups.push(k);
@@ -986,7 +992,40 @@ route('PUT', '/api/orders/:id/project', {}, async (req, res, p, body, sess) => {
  * 链路：runner(ai_tools/run_convert.py) 构造中间料单 -> 调用两个转换工具源码 -> verify 对账
  * 产物归档 order_files kind='quote' + exports 表；verify 不过不交付 */
 const { spawnSync } = require('child_process');
-const AT_PY = process.env.FMS_PYTHON || 'python';          // 服务器 Python（需 openpyxl）
+/* Python 探测（M1-46 修复：服务进程 PATH 里往往没有 python——后台启动/开机自启的
+ * 环境与管理员 cmd 不同，不能依赖 'python' 命令名。懒探测一次并缓存：
+ * 1) FMS_PYTHON 环境变量 2) 常见安装位置 3) where 兜底（排除商店 stub），
+ * 每个候选跑 `import openpyxl` 验证，第一个通过的采用。员工电脑零安装。 */
+let AT_PY = null;
+let AT_PY_WHY = '';
+function findPython() {
+  if (AT_PY) return AT_PY;
+  const cands = [];
+  if (process.env.FMS_PYTHON) cands.push(process.env.FMS_PYTHON);
+  for (const v of ['313', '312', '311', '310']) {
+    cands.push('C:\\Program Files\\Python' + v + '\\python.exe');
+    cands.push('C:\\Python' + v + '\\python.exe');
+    cands.push(path.join(process.env.LOCALAPPDATA || '?', 'Programs', 'Python', 'Python' + v, 'python.exe'));
+  }
+  cands.push('C:\\Program Files\\Python\\python.exe');
+  try {
+    const w = spawnSync('where.exe', ['python'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+    if (w.status === 0) {
+      String(w.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).forEach(p => {
+        if (!/windowsapps/i.test(p) && !cands.includes(p)) cands.push(p);
+      });
+    }
+  } catch (e) { }
+  for (const c of cands) {
+    if (!c || !fs.existsSync(c)) continue;
+    const t = spawnSync(c, ['-c', 'import openpyxl'], { encoding: 'utf8', timeout: 30000, windowsHide: true });
+    AT_PY_WHY = c + '（openpyxl ' + (t.status === 0 ? 'OK）' : '缺失）');
+    if (t.status === 0) { AT_PY = c; return AT_PY; }
+  }
+  AT_PY = 'python';
+  AT_PY_WHY = '未探测到带 openpyxl 的 Python（候选：' + cands.filter(Boolean).length + ' 个）';
+  return AT_PY;
+}
 const AT_TOOLS_DIR = path.join(__dirname, '..', 'ai_tools');
 const AT_DEFAULT_KWS = {
   double: '六面油漆,柜门,房门,门板,抽面,横隔板,顶板,底板,中立板,左立板,右立板,移门,6面油漆,侧板,层板',
@@ -1036,6 +1075,120 @@ route('GET', '/api/aitools/orders/:id/products', {}, async (req, res, p) => {
   json(res, 200, { products: list });
 });
 /* 执行转换：tool = prod 生产加工单 | quote 报价单 */
+/* 常驻 Python 工作进程管理（M1-46）：只 spawn 一次，JSON 行协议，串行排队。
+ * 背景：服务进程反复 spawn 短命 python 在部分环境偶发退出码 5/ENOENT 且无输出；
+ * 常驻进程同时把转换从"每次冷启动 2~3 秒"降到毫秒级。 */
+let AT_WORKER = null;          // { proc, buf, stderrTail, ready }
+let AT_QUEUE = Promise.resolve();   // 串行队列
+
+function atWorkerKill(reason) {
+  if (!AT_WORKER) return;
+  console.error('[aitools] worker 终止：' + reason);
+  try { AT_WORKER.proc.kill(); } catch (e) { }
+  AT_WORKER = null;
+}
+
+function atWorkerStart() {
+  const py = findPython();
+  const proc = require('child_process').spawn(py, ['-X', 'utf8', path.join(AT_TOOLS_DIR, 'worker.py')], {
+    cwd: AT_TOOLS_DIR, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  AT_WORKER = { proc, buf: '', stderrTail: '', ready: false, py };
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', chunk => {
+    const w = AT_WORKER; if (!w) return;
+    w.buf += chunk;
+    let i;
+    while ((i = w.buf.indexOf('\n')) >= 0) {
+      const line = w.buf.slice(0, i).trim();
+      w.buf = w.buf.slice(i + 1);
+      if (!line) continue;
+      let obj = null;
+      try { obj = JSON.parse(line); } catch (e) { continue; }
+      if (obj && obj.ready !== undefined && !w.ready) {
+        w.ready = true;
+        if (!obj.ready) {
+          const msg = obj.error || '依赖自检失败';
+          atWorkerKill('自检失败：' + msg);
+          if (w._readyReject) { w._readyReject(new Error('Python 工作进程依赖自检失败：' + msg + '（PY=' + w.py + '）')); w._readyReject = null; }
+        } else if (w._readyResolve) { w._readyResolve(); w._readyResolve = null; }
+        continue;
+      }
+      if (w._pending && obj && obj.id === w._pending.id) {
+        const pnd = w._pending; w._pending = null;
+        clearTimeout(pnd.timer);
+        pnd.resolve(obj);
+      }
+    }
+  });
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', chunk => {
+    if (!AT_WORKER) return;
+    AT_WORKER.stderrTail = (AT_WORKER.stderrTail + chunk).slice(-2000);
+  });
+  proc.on('exit', (code, signal) => {
+    const w = AT_WORKER;
+    if (w && w.proc === proc) {
+      console.error('[aitools] worker 退出 code=' + code + ' signal=' + signal + ' stderr_tail=' + w.stderrTail.slice(-300));
+      AT_WORKER = null;
+      if (w._pending) { const p = w._pending; w._pending = null; clearTimeout(p.timer); p.reject(new Error('Python 工作进程意外退出（code ' + code + '）。' + w.stderrTail.slice(-200))); }
+      if (w._readyReject) { w._readyReject(new Error('Python 工作进程启动即退出（code ' + code + '）。' + w.stderrTail.slice(-200))); w._readyReject = null; }
+    }
+  });
+  proc.on('error', err => {
+    const w = AT_WORKER;
+    if (w && w.proc === proc) {
+      console.error('[aitools] worker 进程错误：' + err.message);
+      AT_WORKER = null;
+      if (w._pending) { const p = w._pending; w._pending = null; clearTimeout(p.timer); p.reject(new Error('Python 工作进程错误：' + err.message + '（PY=' + py + '）')); }
+      if (w._readyReject) { w._readyReject(new Error('Python 工作进程无法启动：' + err.message + '（PY=' + py + '，探测：' + AT_PY_WHY + '）')); w._readyReject = null; }
+    }
+  });
+  return AT_WORKER;
+}
+
+function atWorkerConvert(reqObj, timeoutMs) {
+  // 串行排队 + 就绪等待 + 超时
+  const doIt = () => new Promise((resolve, reject) => {
+    if (!AT_WORKER || AT_WORKER.proc.killed) atWorkerStart();
+    const w = AT_WORKER;
+    const onReady = () => {
+      const id = ++atWorkerSeq;
+      w._pending = {
+        id,
+        resolve: resolve,
+        timer: setTimeout(() => {
+          w._pending = null;
+          atWorkerKill('转换超时（' + Math.round(timeoutMs / 1000) + 's）');
+          reject(new Error('转换超时（' + Math.round(timeoutMs / 1000) + ' 秒），已重置转换服务，请重试'));
+        }, timeoutMs),
+      };
+      w.proc.stdin.write(JSON.stringify({ id, cmd: 'convert', ...reqObj }) + '\n');
+    };
+    if (w.ready) { onReady(); return; }
+    w._readyResolve = onReady;
+    w._readyReject = reject;
+    setTimeout(() => {
+      if (w._readyReject) { const r = w._readyReject; w._readyReject = null; r(new Error('Python 工作进程就绪超时（PY=' + w.py + '，探测：' + AT_PY_WHY + '）')); }
+    }, 30000).unref();
+  });
+  // 杀毒实时保护会间歇性拦截 python 启动（退出码 5 无输出、无法稳定复现）——
+  // 启动类失败按 1s/3s/6s 退避自动重试（最多 4 次尝试）
+  const START_FAIL = /启动即退出|无法启动|就绪超时/;
+  const withRetry = (attempt) => {
+    if (attempt >= 4) return doIt();
+    return doIt().catch(e => {
+      if (!START_FAIL.test(e.message)) throw e;
+      const delay = [1000, 3000, 6000][attempt] || 6000;
+      return new Promise((res2, rej2) => setTimeout(() => withRetry(attempt + 1).then(res2, rej2), delay));
+    });
+  };
+  const run = AT_QUEUE.then(() => withRetry(0), () => withRetry(0));   // 前一个失败也继续
+  AT_QUEUE = run.catch(() => { });
+  return run;
+}
+let atWorkerSeq = 0;
+
 route('POST', '/api/aitools/convert', {}, async (req, res, p, body, sess) => {
   const db = DB.get();
   const tool = body.tool === 'prod' ? 'prod' : (body.tool === 'quote' ? 'quote' : '');
@@ -1050,26 +1203,18 @@ route('POST', '/api/aitools/convert', {}, async (req, res, p, body, sess) => {
   const sk = typeof body.special_kws === 'string' && body.special_kws.trim() !== '' ? body.special_kws : atKws(db, 'special');
   const outDir = path.join(DB.dirs().filesDir, 'o' + o.id, 'ai_out');
   fs.mkdirSync(outDir, { recursive: true });
-  const args = ['-X', 'utf8', path.join(AT_TOOLS_DIR, 'run_convert.py'),
-    '--tool', tool, '--src', srcPath, '--outdir', outDir,
-    '--address', o.address, '--order-no', o.order_no,
-    '--designer', o.designer || '', '--customer', o.customer || '',
-    '--double-kws', dk, '--special-kws', sk];
-  let run;
-  try {
-    run = spawnSync(AT_PY, args, { cwd: AT_TOOLS_DIR, encoding: 'utf8', timeout: 5 * 60 * 1000, windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
-  } catch (e) {
-    return json(res, 500, { error: '启动 Python 失败：' + e.message });
-  }
-  const stdout = String(run.stdout || '');
-  console.error('[aitools] tool=' + tool + ' status=' + run.status + ' signal=' + run.signal + ' err=' + (run.error && run.error.code) + ' stdout_len=' + stdout.length + ' stderr_tail=' + String(run.stderr || '').slice(-200));
-  const line = stdout.split('\n').map(s => s.trim()).find(s => s.startsWith('##RESULT##'));
-  if (!line) {
-    const tail = String(run.stderr || '').trim().split('\n').slice(-3).join('\n');
-    return json(res, 500, { error: '转换进程异常（退出码 ' + run.status + '，PY=' + AT_PY + '）。' + (run.error && run.error.code === 'ENOENT' ? '服务器未找到 python，请安装 Python 并 pip install openpyxl' : (String(run.stderr || '').trim().split('\n').slice(-3).join(' | ') || '无输出')) });
-  }
   let r;
-  try { r = JSON.parse(line.slice('##RESULT##'.length)); } catch (e) { return json(res, 500, { error: '转换结果解析失败' }); }
+  try {
+    r = await atWorkerConvert({
+      tool, src: srcPath, outdir: outDir,
+      address: o.address, order_no: o.order_no,
+      designer: o.designer || '', customer: o.customer || '',
+      double_kws: dk, special_kws: sk,
+    }, 5 * 60 * 1000);
+    console.error('[aitools] worker转换 tool=' + tool + ' ok=' + r.ok + ' rows=' + (r.rows || 0) + ' stderr_tail=' + ((AT_WORKER && AT_WORKER.stderrTail) || '').slice(-200));
+  } catch (e) {
+    return json(res, 500, { error: '转换服务异常：' + e.message });
+  }
   if (!r.ok || !r.abs_path || !fs.existsSync(r.abs_path)) {
     return json(res, 422, { error: r.error || '内置数据对账未通过，输出不交付，请检查原始清单数据', verify_lines: r.verify_lines || [] });
   }
@@ -1125,4 +1270,4 @@ async function handle(req, res, pathname, url) {
   json(res, 404, { error: '接口不存在：' + pathname });
 }
 
-module.exports = { handle };
+module.exports = { handle, findPython };

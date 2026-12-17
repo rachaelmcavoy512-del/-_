@@ -17,6 +17,35 @@
   let settings = { cardboard_length: 2500, cardboard_width: 1200, max_layers: 3, bundle_label_w: 100, bundle_label_h: 100 };
   let tab = 'scan';
   let packer = '', voiceOn = true;
+  const PACKER_KEY = 'fms_pack_packer', PACKERS_KEY = 'fms_pack_packers';
+  try { packer = localStorage.getItem(PACKER_KEY) || ''; } catch (e) { }
+  function packersHistory() { try { return JSON.parse(localStorage.getItem(PACKERS_KEY) || '[]') || []; } catch (e) { return []; } }
+  function persistPacker(name) { try { localStorage.setItem(PACKER_KEY, name || ''); } catch (e) { } }
+  function rememberPacker(name) {
+    name = String(name || '').trim();
+    persistPacker(name);
+    if (!name) return;
+    try {
+      const h = packersHistory().filter(x => x !== name);
+      h.unshift(name);
+      localStorage.setItem(PACKERS_KEY, JSON.stringify(h.slice(0, 8)));
+    } catch (e) { }
+  }
+  /* 语音播报模板（全厂共用，系统设置可配）：{柜体} {名称} {板号} {数量} {板件备注} {本捆累计}
+     字段来源=打包导入的清单行：柜体=cabinet（单元柜名称）、名称=name（板件名称）、板号=panel_no（产品板号）、板件备注=note */
+  function voiceTemplate() { return (settings && settings.voice_template != null) ? settings.voice_template : '{柜体}，{名称}'; }
+  function buildSpeakText(p, qtyIn) {
+    if (!p) return '';
+    return voiceTemplate()
+      .replace(/{柜体}/g, p.cabinet || '')
+      .replace(/{名称}/g, p.name || '')
+      .replace(/{板号}/g, p.panel_no || p.pid || '')
+      .replace(/{数量}/g, String(qtyIn || 1))
+      .replace(/{板件备注}/g, p.note || '')
+      .replace(/{本捆累计}/g, String(draftItems().reduce((s, x) => s + x.qtyIn, 0)))
+      .replace(/^[，,、\s]+|[，,、\s]+$/g, '');
+  }
+  function speakPanel(p, qtyIn) { speak(buildSpeakText(p, qtyIn)); }
   let scanEntries = [];        // 本次扫码作业记录（本地回显，服务端真身在草稿捆里）
   let myRole = '';
   const PK_FE_VERSION = (typeof window !== 'undefined' && window.FMS_FE_VERSION) || '200m21';   // 前端版本号：页头可见，用于排查浏览器缓存（旧页面会显示旧号）
@@ -39,6 +68,15 @@
     t.style.display = 'block';
     clearTimeout(t._timer);
     t._timer = setTimeout(function () { t.style.display = 'none'; }, 3200);
+  }
+  /* 扫码结果大字提示条（车间远看/戴手套也看得清）：ok=绿 err=红 warn=黄，保持到下一次扫码 */
+  function setBanner(kind, msg) {
+    const b = $('pk-scanbanner');
+    if (!b) return;
+    if (!kind) { b.style.display = 'none'; return; }
+    b.className = 'pk-banner pk-banner-' + kind;
+    b.innerHTML = msg;
+    b.style.display = 'block';
   }
   async function api(path, opts) {
     opts = opts || {};
@@ -209,21 +247,23 @@
     return colWidths;
   }
   function saveColWidths(w) { colWidths = w; try { localStorage.setItem(COLW_KEY, JSON.stringify(w)); } catch (e) { } }
-  /* 渲染表头：chk + 数据列 + ops；有保存宽度则固定布局，并给数据列挂拖拽手柄 */
-  function renderColsHead(table, cols, opsLabel) {
+  /* 渲染表头：withChk=false 时不渲染勾选列（扫码页已取消勾选框）；有保存宽度则固定布局，并给数据列挂拖拽手柄 */
+  function renderColsHead(table, cols, opsLabel, withChk) {
     const thead = table.querySelector('thead tr');
     if (!thead) return;
+    if (withChk === undefined) withChk = true;
     const saved = loadColWidths();
-    const keys = ['__chk'].concat(cols.map(c => c.key)).concat(['__ops']);
+    const keys = (withChk ? ['__chk'] : []).concat(cols.map(c => c.key)).concat(['__ops']);
     const hasWidths = cols.every(c => saved[c.key]);
-    thead.innerHTML = '<th data-colw="__chk" style="width:28px' + (saved.__chk ? ';' + saved.__chk + 'px' : '') + '"></th>' +
+    const colW = k => k === '__chk' ? 28 : (k === '__ops' ? Math.max(saved[k] || 0, 132) : (saved[k] || 120));
+    thead.innerHTML = (withChk ? '<th data-colw="__chk" style="width:28px' + (saved.__chk ? ';' + saved.__chk + 'px' : '') + '"></th>' : '') +
       cols.map(c => '<th data-colw="' + c.key + '"' + (hasWidths && saved[c.key] ? ' style="width:' + saved[c.key] + 'px"' : '') + '>' + c.label + '</th>').join('') +
-      '<th data-colw="__ops">' + (opsLabel || '操作') + '</th>';
+      '<th data-colw="__ops" class="pk-fix-r" style="min-width:132px">' + (opsLabel || '操作') + '</th>';
     const table_el = table;
     if (hasWidths) {
       let cg = table_el.querySelector('colgroup');
       if (!cg) { cg = document.createElement('colgroup'); table_el.insertBefore(cg, table_el.firstChild); }
-      cg.innerHTML = keys.map(k => '<col style="width:' + (saved[k] || (k === '__chk' ? 28 : 120)) + 'px">').join('');
+      cg.innerHTML = keys.map(k => '<col style="width:' + colW(k) + 'px">').join('');
       table_el.style.tableLayout = 'fixed';
     } else {
       const cg = table_el.querySelector('colgroup');
@@ -812,19 +852,20 @@
       '<button class="np-btn" id="pk-cleardraft">清空本捆</button>' +
       '<button class="np-btn" id="pk-undolast">↩ 撤销上一件</button>' +
       '<button class="np-btn" id="pk-bulkscan">⚡ 一键扫码</button>' +
-      '<button class="np-btn" id="pk-printpanel">🔖 打印勾选板件标签</button>' +
       '<button class="np-btn" id="pk-import">⬆ 导入打包板件</button>' +
       '</div>' +
+      '<div id="pk-scanbanner" class="pk-banner" style="display:none"></div>' +
       '<div class="pk-layout">' +
       '<div class="pk-left"><h3>待打包板件 <a class="lnk" id="pk-cols" style="font-size:12px">⚙ 列设置</a></h3>' +
       '<div class="toolbar"><input id="pk-kw" placeholder="搜名称/柜体/条码" style="width:180px"><select id="pk-cab"><option value="">全部柜体</option></select>' +
-      '<label class="hint">打包人 <input id="pk-packer" value="' + esc(packer) + '" style="width:90px"></label>' +
+      '<label class="hint">打包人 <input id="pk-packer" value="' + esc(packer) + '" list="pk-packerlist" style="width:90px"></label>' +
+      '<datalist id="pk-packerlist">' + packersHistory().map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
       '<label class="hint"><input type="checkbox" id="pk-voice"' + (voiceOn ? ' checked' : '') + '> 语音</label></div>' +
       '<div id="pk-filterbox"></div>' +
       '<div class="card" style="max-height:52vh;overflow:auto"><table class="tbl" id="pk-ptbl"><thead id="pk-pthead"><tr></tr></thead><tbody></tbody></table></div></div>' +
       '<div class="pk-right">' +
-      '<h3>📝 扫码记录（本次作业）</h3><div class="card" id="pk-entries" style="max-height:20vh;overflow:auto"></div>' +
-      '<h3>📋 本捆（待成捆）</h3><div class="card" id="pk-draftbox"></div>' +
+      '<h3>📝 扫码记录（本次作业）<span id="pk-entcount" class="pk-count"></span></h3><div class="card" id="pk-entries" style="max-height:20vh;overflow:auto"></div>' +
+      '<h3>📋 本捆（待成捆）<span id="pk-draftcount" class="pk-count"></span></h3><div class="card" id="pk-draftbox"></div>' +
       '<h3>✅ 已打捆</h3><div class="card" id="pk-bundlebox" style="max-height:30vh;overflow:auto"></div>' +
       '</div></div>';
     const cabs = Array.from(new Set(panels.map(p => p.cabinet).filter(Boolean)));
@@ -833,7 +874,7 @@
       voiceOn = this.checked;
       try { localStorage.setItem(VOICE_KEY, voiceOn ? '1' : '0'); } catch (e) { }
     };
-    $('pk-packer').onchange = function () { packer = this.value.trim(); };
+    $('pk-packer').onchange = function () { packer = this.value.trim(); persistPacker(packer); };
     $('pk-scan').onkeydown = e => { if (e.key === 'Enter') doScan(); };
     $('pk-scanbtn').onclick = doScan;
     $('pk-cleardraft').onclick = async () => {
@@ -842,10 +883,10 @@
       await api('/api/orders/' + orderId + '/bundle/draft', { method: 'DELETE' });
       scanEntries = [];
       await refresh(); toast('本捆已清空');
+      setBanner('warn', '↩ 本捆已清空');
     };
     $('pk-undolast').onclick = undoLastScan;
     $('pk-finish').onclick = finishDraft;
-    $('pk-printpanel').onclick = printSelectedPanelLabels;
     $('pk-import').onclick = () => importDialog();
     $('pk-bulkscan').onclick = bulkScanFiltered;
     $('pk-cols').onclick = () => colConfigModal(() => renderPending());
@@ -861,10 +902,32 @@
   function renderEntries() {
     const box = $('pk-entries');
     if (!box) return;
+    const cnt = $('pk-entcount');
+    if (cnt) {
+      const total = scanEntries.reduce((s, e) => s + e.count, 0);
+      cnt.innerHTML = scanEntries.length ? '　已扫 <b>' + total + '</b> 块 · ' + scanEntries.length + ' 种' : '';
+    }
     if (!scanEntries.length) { box.innerHTML = '<p class="hint">还没有扫码。扫一次记一件，同板件重复扫 = 数量+1。</p>'; return; }
     box.innerHTML = '<table class="tbl"><tbody>' + scanEntries.map((e, i) =>
-      '<tr><td>' + (i + 1) + '</td><td class="mono">' + esc(e.code) + '</td><td>' + esc(e.name) + '</td><td><b>×' + e.count + '</b></td></tr>').join('') +
+      '<tr><td>' + (i + 1) + '</td><td class="mono">' + esc(e.code) + '</td><td>' + esc(e.name) + '</td><td><b>×' + e.count + '</b></td>' +
+      '<td><a class="lnk" data-dec="' + e.panelId + '" title="从本捆减 1 件">-1</a></td></tr>').join('') +
       '</tbody></table>';
+    box.querySelectorAll('[data-dec]').forEach(a => {
+      a.onclick = () => decEntry(parseInt(a.getAttribute('data-dec'), 10));
+    });
+  }
+  /* 扫多了一眼减掉：从草稿捆移除 1 件（不影响已成捆的） */
+  async function decEntry(panelId) {
+    if (!draft) { toast('本捆是空的'); return; }
+    try {
+      await api('/api/bundles/' + draft.id, { method: 'PUT', json: { remove: [{ panelId: panelId, qtyIn: 1 }] } });
+      const e = scanEntries.find(x => x.panelId === panelId);
+      if (e) { e.count--; if (e.count <= 0) scanEntries.splice(scanEntries.indexOf(e), 1); }
+      await loadPanels();
+      renderEntries(); renderDraft(); renderPending(); refreshProgress(); renderBundles();
+      setBanner('warn', '↩ 已减 1 件');
+      playBeep('warn');
+    } catch (e) { toast(e.message, 1); }
   }
   async function doScan() {
     const input = $('pk-scan');
@@ -872,10 +935,10 @@
     if (!code) return;
     const pending = panels.filter(p => p.qty - p.packed_qty > 0);
     const m = matchPanelByCode(code, pending) || matchPanelByCode(code, panels);
-    if (!m) { toast('没有匹配的板件：' + code, 1); speak('没有找到板件'); playBeep('err'); input.select(); return; }
-    if (m.ambiguous) { toast('扫码匹配到多块板件，请用完整条码', 1); speak('匹配到多块板件'); playBeep('err'); input.select(); return; }
+    if (!m) { setBanner('err', '✖ 没有匹配的板件：<span class="mono">' + esc(code) + '</span>'); toast('没有匹配的板件：' + code, 1); speak('没有找到板件'); playBeep('err'); input.select(); return; }
+    if (m.ambiguous) { setBanner('err', '✖ 扫码匹配到多块板件，请用完整条码'); toast('扫码匹配到多块板件，请用完整条码', 1); speak('匹配到多块板件'); playBeep('err'); input.select(); return; }
     const hit = m.panel;
-    if (hit.qty - hit.packed_qty <= 0) { toast('「' + hit.name + '」已全部打包', 1); speak(hit.name + '，已经打包过了'); playBeep('warn'); input.select(); return; }
+    if (hit.qty - hit.packed_qty <= 0) { setBanner('err', '✖ 「' + esc(hit.name) + '」已全部打包'); toast('「' + hit.name + '」已全部打包', 1); speak(hit.name + '，已经打包过了'); playBeep('warn'); input.select(); return; }
     input.select();
     try {
       await api('/api/orders/' + orderId + '/bundle/draft', { method: 'POST', json: { panelId: hit.id, qtyIn: 1 } });
@@ -883,10 +946,12 @@
       if (e) e.count++;
       else scanEntries.push({ panelId: hit.id, code: hit.barcode || hit.qrcode || hit.panel_no || code, name: hit.name, count: 1 });
       await loadPanels();
+      const inDraft = draftItems().reduce((s, x) => s + x.qtyIn, 0);
+      setBanner('ok', '✔ <b>' + esc(hit.name) + '</b> 已计入 ｜ 本捆已扫 <b>' + inDraft + '</b> 块 · 还剩 <b>' + (totalCount() - totalPacked()) + '</b> 块待打包');
       renderEntries(); renderDraft(); renderPending(); refreshProgress(); renderBundles();
       playBeep('ok');
-      speak(hit.cabinet ? hit.cabinet + '，' + hit.name : hit.name);
-    } catch (e) { toast(e.message, 1); speak('错误，' + e.message); playBeep('err'); }
+      speakPanel(hit, 1);
+    } catch (e) { setBanner('err', '✖ ' + esc(e.message)); toast(e.message, 1); speak('错误，' + e.message); playBeep('err'); }
   }
   async function undoLastScan() {
     const last = scanEntries[scanEntries.length - 1];
@@ -898,6 +963,7 @@
       if (last.count <= 0) scanEntries.pop();
       await loadPanels();
       renderEntries(); renderDraft(); renderPending(); refreshProgress(); renderBundles();
+      setBanner('warn', '↩ 已撤销：' + esc(last.name));
       toast('已撤销：' + last.name);
       playBeep('warn');
     } catch (e) { toast(e.message, 1); }
@@ -905,26 +971,23 @@
   async function finishDraft() {
     if (!draftItems().length) { toast('本捆是空的，先扫码或勾选板件', 1); return; }
     packer = ($('pk-packer') && $('pk-packer').value.trim()) || packer;
+    rememberPacker(packer);
     try {
       const d = await api('/api/orders/' + orderId + '/bundles', { method: 'POST', json: { packer: packer || '扫码打包' } });
       scanEntries = [];
       playBeep('ok');
       speak('第' + d.bundle.bundle_no + '捆，打包完成');
       await loadPanels();
-      toast(bundleNoStr(d.bundle.bundle_no) + ' 成捆！共 ' + JSON.parse(d.bundle.panels_json).reduce((s, x) => s + x.qtyIn, 0) + ' 块，纸皮 ' + d.bundle.cb_L + '×' + d.bundle.cb_W + 'mm');
+      const n = JSON.parse(d.bundle.panels_json).reduce((s, x) => s + x.qtyIn, 0);
+      toast(bundleNoStr(d.bundle.bundle_no) + ' 成捆！共 ' + n + ' 块，纸皮 ' + d.bundle.cb_L + '×' + d.bundle.cb_W + 'mm');
       renderShell();
+      setBanner('ok', '🎉 <b>' + bundleNoStr(d.bundle.bundle_no) + '</b> 成捆！共 <b>' + n + '</b> 块 · 纸皮 <b>' + d.bundle.cb_L + '×' + d.bundle.cb_W + '</b>mm');
       if (d.locked) toast('🎉 本订单板件已全部打包完成，订单已自动锁定（管理员可解锁）');
       else if (allDone()) { toast('🎉 本订单板件已全部打包完成！'); speak('这个订单，全部打包完成'); }
       if (confirm('打印第 ' + d.bundle.bundle_no + ' 捆的捆包标签？')) printBundleLabels([d.bundle]);
-    } catch (e) { toast(e.message, 1); playBeep('err'); }
+    } catch (e) { setBanner('err', '✖ ' + esc(e.message)); toast(e.message, 1); playBeep('err'); }
   }
-  function printSelectedPanelLabels() {
-    const sel = main.querySelectorAll('.pk-chk:checked');
-    const ids = Array.prototype.map.call(sel, c => parseInt(c.getAttribute('data-id'), 10));
-    const list = panels.filter(p => ids.includes(p.id));
-    if (!list.length) { toast('先勾选要打印标签的板件', 1); return; }
-    printPanelLabels(list);
-  }
+  /* 勾选打印已随扫码页取消勾选框而移除（批量打印走「标签报表」页签） */
   async function addDraft(panelId) {
     const p = panels.find(x => x.id === panelId);
     let qtyIn = p ? (p.qty - p.packed_qty) : 1;
@@ -936,10 +999,12 @@
       if (e) e.count += qtyIn;
       else scanEntries.push({ panelId: panelId, code: code, name: p ? p.name : '', count: qtyIn });
       await loadPanels();
+      const inDraft = draftItems().reduce((s, x) => s + x.qtyIn, 0);
+      if (p) setBanner('ok', '✔ <b>' + esc(p.name) + '</b> 已计入 ×' + qtyIn + ' ｜ 本捆已扫 <b>' + inDraft + '</b> 块');
       renderEntries(); renderDraft(); renderPending(); refreshProgress(); renderBundles();
       playBeep('ok');
-      if (p) speak(p.cabinet ? p.cabinet + '，' + p.name : p.name);
-    } catch (e) { toast(e.message, 1); playBeep('err'); }
+      if (p) speakPanel(p, qtyIn);
+    } catch (e) { setBanner('err', '✖ ' + esc(e.message)); toast(e.message, 1); playBeep('err'); }
   }
   function filteredPending() {
     const kw = ($('pk-kw') && $('pk-kw').value.trim()) || '';
@@ -951,15 +1016,27 @@
   function renderPending() {
     const list = filteredPending();
     const cols = loadVisibleCols().map(k => PK_COL_DEFS.find(d => d.key === k)).filter(Boolean);
+    /* 本捆草稿里的板件 → 行高亮（部分计入=浅黄，全部计入=深橙）；数量列显示 已计/总数 */
+    const din = {};
+    draftItems().forEach(x => { din[x.panelId] = (din[x.panelId] || 0) + x.qtyIn; });
     const table = $('pk-ptbl');
-    if (table) renderColsHead(table, cols, '操作');
+    if (table) renderColsHead(table, cols, '操作', false);
     const tb = $('pk-ptbl').querySelector('tbody');
-    if (!list.length) { tb.innerHTML = '<tr><td colspan="' + (cols.length + 2) + '" class="empty">' + (allDone() ? '🎉 全部打包完成！' : '没有符合条件的待打包板件') + '</td></tr>'; updateBulkBtn(0); return; }
+    if (!list.length) { tb.innerHTML = '<tr><td colspan="' + (cols.length + 1) + '" class="empty">' + (allDone() ? '🎉 全部打包完成！' : '没有符合条件的待打包板件') + '</td></tr>'; updateBulkBtn(0); return; }
     tb.innerHTML = list.map(p => {
-      return '<tr data-id="' + p.id + '">' +
-        '<td><input type="checkbox" class="pk-chk" data-id="' + p.id + '"></td>' +
-        cols.map(c => '<td class="' + (c.key === 'panel_no' || c.key === 'qrcode' || c.key === 'barcode' || c.key === 'L' || c.key === 'W' || c.key === 'T' || c.key === 'qty' ? 'mono' : '') + '">' + esc(String(c.get(p))) + '</td>').join('') +
-        '<td><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr>';
+      const d = din[p.id] || 0;
+      const rem = p.qty - p.packed_qty;
+      const cls = d > 0 ? (rem - d <= 0 ? 'pk-hl-full' : 'pk-hl-part') : '';
+      return '<tr data-id="' + p.id + '"' + (cls ? ' class="' + cls + '"' : '') + '>' +
+        cols.map(c => {
+          let v = String(c.get(p));
+          if (c.key === 'qty') {
+            const done = Math.min(p.qty, p.packed_qty + d);
+            if (done > 0) v = done + '/' + p.qty;
+          }
+          return '<td class="' + (c.key === 'panel_no' || c.key === 'qrcode' || c.key === 'barcode' || c.key === 'L' || c.key === 'W' || c.key === 'T' || c.key === 'qty' ? 'mono' : '') + '">' + esc(v) + '</td>';
+        }).join('') +
+        '<td class="pk-fix-r"><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr>';
     }).join('');
     tb.querySelectorAll('a[data-act]').forEach(a => {
       const id = parseInt(a.closest('tr').getAttribute('data-id'), 10);
@@ -997,14 +1074,17 @@
     renderEntries(); renderDraft(); renderPending(); refreshProgress(); renderBundles();
     playBeep('ok');
     speak('一键扫码完成，共' + done + '种板件');
+    setBanner('ok', '⚡ 一键扫码完成：<b>' + done + '</b> 种板件（共 ' + total + ' 块）已计入本捆' + (failed ? '，<b>' + failed + '</b> 种失败' : ''));
     toast('一键扫码完成：' + done + ' 种板件已计入本捆' + (failed ? '（' + failed + ' 种失败）' : ''));
   }
   function renderDraft() {
     const box = $('pk-draftbox');
     if (!box) return;
+    const cnt = $('pk-draftcount');
     const items = draftItems();
-    if (!items.length) { box.innerHTML = '<p class="hint">本捆是空的 — 扫码或点待打包板件的「计入本捆」。</p>'; return; }
     const count = items.reduce((s, x) => s + x.qtyIn, 0);
+    if (cnt) cnt.innerHTML = items.length ? '　共 <b>' + count + '</b> 块 · ' + items.length + ' 种' : '';
+    if (!items.length) { box.innerHTML = '<p class="hint">本捆是空的 — 扫码或点待打包板件的「计入本捆」。</p>'; return; }
     const d = draft || { L: 0, W: 0, H: 0, cb_L: 0, cb_W: 0 };
     box.innerHTML = '<table class="tbl"><thead><tr><th>板号</th><th>名称</th><th>尺寸</th><th>计入</th><th></th></tr></thead><tbody>' +
       items.map(x => '<tr><td class="mono">' + esc(x.panelNo || x.pid || '') + '</td><td>' + esc(x.name) + '</td>' +
@@ -1469,6 +1549,11 @@
       '<label>捆包标签高 mm<input id="ps-lh" value="' + esc(settings.bundle_label_h) + '"></label>' +
       '</div><p class="hint">纸皮尺寸 =（捆长+2×捆高）×（捆宽+2×捆高）；利用率按大纸皮面积算。捆包标签尺寸按打印机纸卷调（默认 100×100）。</p>' +
       '<button class="np-btn pri" id="ps-save">💾 保存设置</button></div>' +
+      '<div class="card"><h3 style="margin-top:0">语音设置（全厂共用）</h3><div class="pk-form">' +
+      '<label>扫码播报模板<input id="ps-voice" value="' + esc(voiceTemplate()) + '" style="max-width:420px"></label></div>' +
+      '<p class="hint">扫码成功后念出的内容，字段都来自打包导入的清单行：<b>{柜体}</b>=柜体列（单元柜名称）、<b>{名称}</b>=名称列（板件名称）、<b>{板号}</b>=产品板号、<b>{板件备注}</b>=板件备注列、<b>{数量}</b>=本次计入件数、<b>{本捆累计}</b>=本捆已扫总块数。示例：<b>{柜体}，{名称}，{板件备注}，本捆已扫{本捆累计}块</b>。某字段为空自动跳过；留空 = 扫码只响蜂鸣不播报。</p>' +
+      '<button class="np-btn pri" id="ps-voicesave">💾 保存语音设置</button> ' +
+      '<button class="np-btn" id="ps-voice-test">🔊 试听</button> <span class="hint">试听用示例板件数据，需电脑接了音箱/耳机</span></div>' +
       '<div class="card"><h3 style="margin-top:0">说明</h3>' +
       '<p class="hint">· 板件标签与排版标签同一版式（885×531 热敏），数据来自清单全字段，打包打的和排版打的完全一样。</p>' +
       '<p class="hint">· 捆包标签为老打包软件原版式（捆号+订单名标题、订单号、客户、包数、区域/名称/尺寸/数/条码表格），超行自动分页续打。</p>' +
@@ -1480,11 +1565,27 @@
           json: {
             cardboard_length: $('ps-cbl').value, cardboard_width: $('ps-cbw').value,
             max_layers: $('ps-layers').value, bundle_label_w: $('ps-lw').value, bundle_label_h: $('ps-lh').value,
+            voice_template: $('ps-voice').value,
           },
         });
         Object.assign(settings, d.settings);
         toast('设置已保存');
       } catch (e) { toast(e.message, 1); }
+    };
+    $('ps-voicesave').onclick = async () => {
+      try {
+        const d = await api('/api/pack/settings', { method: 'PUT', json: { voice_template: $('ps-voice').value } });
+        Object.assign(settings, d.settings);
+        toast('语音设置已保存');
+      } catch (e) { toast(e.message, 1); }
+    };
+    $('ps-voice-test').onclick = () => {
+      const t = ($('ps-voice').value || '')
+        .replace(/{柜体}/g, '厨房柜A1').replace(/{名称}/g, '竖隔板01').replace(/{板号}/g, '008')
+        .replace(/{数量}/g, '1').replace(/{板件备注}/g, '对纹1').replace(/{本捆累计}/g, '12')
+        .replace(/^[，,、\s]+|[，,、\s]+$/g, '');
+      if (!t.trim()) { toast('模板是空的，扫码时只响蜂鸣', 1); return; }
+      try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); } catch (e) { toast('这台电脑不支持语音合成', 1); }
     };
   }
 
@@ -1606,12 +1707,17 @@
     /* 测试钩子（jsdom 用）：暴露筛选纯函数与编辑弹窗，不影响正常 UI */
     _test: {
       renderFilterBar, evalCond, filterPanels, PK_FILTER_FIELDS, editBundleDialog,
+      renderScan, renderPending, renderEntries, renderDraft, setBanner, voiceTemplate, buildSpeakText, decEntry,
       setState(o) {
         if (o.panels) panels = o.panels;
         if (o.bundles) bundles = o.bundles;
         if (o.meta) meta = o.meta;
         if (o.order) order = o.order;
         if (o.main) main = o.main;
+        if (o.draft !== undefined) draft = o.draft;
+        if (o.settings) Object.assign(settings, o.settings);
+        if (o.scanEntries) scanEntries = o.scanEntries;
+        if (o.orderId !== undefined) orderId = o.orderId;
       },
       resetEditFs() { editBundleDialog.fsL = null; editBundleDialog.fsR = null; },
     },

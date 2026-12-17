@@ -10,8 +10,14 @@ import math
 import os
 import re
 import sys
-import tkinter as tk
-from tkinter import filedialog, messagebox
+# tkinter 仅服务 GUI（拖放窗口）；服务端集成（run_convert）只调 convert/verify，不依赖 GUI。
+# 2026-12-17 改为可选导入：精简版 Python（无 tkinter）也能跑转换，GUI 在无 tkinter 时禁用。
+try:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+except ImportError:
+    tk = None
+    filedialog = messagebox = None
 try:
     import windnd
 except ImportError:

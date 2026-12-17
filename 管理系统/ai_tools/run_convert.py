@@ -151,6 +151,44 @@ def build_mid_xlsx(rows, out_path, info):
     return rn - 6
 
 
+def convert_core(req):
+    """执行一次转换。req: {tool, src, outdir, address, order_no, designer,
+    customer, double_kws, special_kws} -> result dict（ok/file_name/abs_path/...）
+    worker.py 常驻进程与本 CLI 共用此核心。"""
+    tmpdir = os.path.join(req['outdir'], '_mid')
+    os.makedirs(tmpdir, exist_ok=True)
+    safe = ''.join(ch for ch in (req.get('address') or '订单') if ch not in '\\/:*?"<>|').strip() or '订单'
+    mid_path = os.path.join(tmpdir, safe + '_柜体拆单_料单Excel导出数据.xlsx')
+
+    rows = read_csv(req['src'])
+    if len(rows) < 2:
+        raise ValueError('CSV 无数据行')
+    n = build_mid_xlsx(rows, mid_path, req)
+    dkws = parse_kws(req.get('double_kws'))
+    skws = parse_kws(req.get('special_kws'))
+    tool = req['tool']
+    if tool == 'prod':
+        import converter_v2 as mod
+        out_path = os.path.join(req['outdir'], safe + '_生产加工单.xlsx')
+        sheets, total = mod.convert(mid_path, out_path, double_kws=dkws, special_kws=skws)
+        ok, lines = mod.verify(mid_path, out_path)
+        stats = {'sheets': len(sheets), 'total_rows': total}
+    else:
+        import convert_quote as mod
+        out_path, stats = mod.convert(mid_path, req['outdir'])
+        errs, infos, vstats = mod.verify(mid_path, out_path)
+        ok = (len(errs) == 0)
+        lines = errs
+    return {
+        'ok': bool(ok),
+        'rows': n,
+        'file_name': os.path.basename(out_path),
+        'abs_path': out_path,
+        'stats': stats,
+        'verify_lines': ([] if ok else [str(x) for x in lines[:20]]),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tool', choices=['prod', 'quote'], required=True)
@@ -164,40 +202,8 @@ def main():
     ap.add_argument('--special-kws', default='')
     args = ap.parse_args()
 
-    tmpdir = os.path.join(args.outdir, '_mid')
-    os.makedirs(tmpdir, exist_ok=True)
-    safe = ''.join(ch for ch in (args.address or '订单') if ch not in '\\/:*?"<>|').strip() or '订单'
-    mid_path = os.path.join(tmpdir, safe + '_柜体拆单_料单Excel导出数据.xlsx')
-
     try:
-        rows = read_csv(args.src)
-        if len(rows) < 2:
-            raise ValueError('CSV 无数据行')
-        n = build_mid_xlsx(rows, mid_path, vars(args))
-        dkws = parse_kws(args.double_kws)
-        skws = parse_kws(args.special_kws)
-        if args.tool == 'prod':
-            import converter_v2 as mod
-            out_path = os.path.join(args.outdir, safe + '_生产加工单.xlsx')
-            sheets, total = mod.convert(mid_path, out_path, double_kws=dkws, special_kws=skws)
-            ok, lines = mod.verify(mid_path, out_path)
-            stats = {'sheets': len(sheets), 'total_rows': total}
-        else:
-            import convert_quote as mod
-            out_path, stats = mod.convert(mid_path, args.outdir)
-            errs, infos, vstats = mod.verify(mid_path, out_path)
-            ok = (len(errs) == 0)
-            lines = errs
-        result = {
-            'ok': bool(ok),
-            'rows': n,
-            'file_name': os.path.basename(out_path),
-            'abs_path': out_path,
-            'stats': stats,
-            'verify_lines': ([] if ok else [str(x) for x in lines[:20]]),
-        }
-        print('##RESULT##' + json.dumps(result, ensure_ascii=False))
-        sys.exit(0 if ok else 2)
+        result = convert_core(vars(args))
     except SystemExit:
         raise
     except Exception as e:
@@ -207,6 +213,8 @@ def main():
             'stats': {}, 'verify_lines': [], 'error': str(e),
         }, ensure_ascii=False))
         sys.exit(1)
+    print('##RESULT##' + json.dumps(result, ensure_ascii=False))
+    sys.exit(0 if result['ok'] else 2)
 
 
 if __name__ == '__main__':

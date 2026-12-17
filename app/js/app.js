@@ -400,6 +400,19 @@
         g.boards = osFix.boards;
         toast('「' + g.key + '」有板件超出所有规格的可用区（含修边 ' + (Math.max(0, +state.params.trim || 0)) + 'mm），已自动加大板 ' + osFix.spec.label);
       }
+      /* M1-45 保险二泛化（与管理系统同步）：ensureOversizeSpec 去重不看启用状态——
+         同尺寸【停用】规格会让补规格落空，件被静默留在未排。校验每个待排件都有
+         「启用」规格装得下，缺就按件补启用规格（下限 3050×1220）。 */
+      {
+        const trim = Math.max(0, +state.params.trim || 0);
+        const missing = items.filter(it => !(g.boards || []).some(b => b.active &&
+          +it.L <= b.L - 2 * trim + 0.01 && +it.W <= b.W - 2 * trim + 0.01));
+        missing.forEach(function (it) {
+          const bigL = Math.max(3050, Math.ceil(+it.L) + 2 * trim), bigW = Math.max(1220, Math.ceil(+it.W) + 2 * trim);
+          g.boards = (g.boards || []).concat([{ L: bigL, W: bigW, label: bigL + '×' + bigW, active: true, oversizeOnly: true }]);
+          toast('「' + g.key + '」板件「' + it.name + '」现有启用规格装不下（可能有同尺寸停用规格），已自动加大板 ' + bigL + '×' + bigW);
+        });
+      }
     }
     const act = (g.boards || []).filter(b => b.active);
     if (!act.length) { toast('分组 ' + g.key + ' 没有可用大板规格'); return; }

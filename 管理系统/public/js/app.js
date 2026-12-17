@@ -94,7 +94,7 @@
   function renderLogin() {
     app.innerHTML =
       '<div class="login-wrap"><div class="login-card">' +
-      '<h1>工厂管理系统</h1><p class="sub">全厂订单 · 开料排版 · 分拣打包</p>' +
+      '<h1>板到成功</h1><p class="sub">油漆免漆双工艺 · 电子锯雕刻机双设备<br>定制家具工厂管理系统就找板到成功</p>' +
       '<label>账号</label><input id="lg-user" autocomplete="username" autofocus>' +
       '<label>密码</label><input id="lg-pass" type="password" autocomplete="current-password">' +
       '<button id="lg-btn" class="btn primary">登 录</button>' +
@@ -158,13 +158,18 @@
     const items = biz.concat(fixed).filter(m => (m.need ? me.role === m.need : true));
     app.innerHTML =
       '<div class="layout">' +
-      '<aside class="side"><div class="logo">工厂管理系统</div>' +
+      '<aside class="side"><div class="logo"><b>板到成功</b><div class="sub">定制家具工厂管理系统</div></div>' +
       '<div class="who"><b>' + esc(me.display_name) + '</b><span>' + esc(me.roleName) + '</span><a id="out">退出</a></div>' +
       '<nav>' + items.map(m =>
         '<a class="mi" data-page="' + m.key + '">' + m.icon + ' ' + m.label + (m.phase ? ' <i class="tag">Phase' + m.phase + '</i>' : '') + '</a>'
-      ).join('') + '</nav></aside>' +
+      ).join('') + '</nav>' +
+      '<div class="ver" id="side-ver">前端 ' + esc(window.FMS_FE_VERSION || '') + '</div></aside>' +
       '<main id="main" class="main"></main>' +
       '</div>';
+    fetch('/api/health').then(r => r.json()).then(h => {
+      const el = document.getElementById('side-ver');
+      if (el && h.version) el.textContent = h.version + ' · 前端 ' + (window.FMS_FE_VERSION || '');
+    }).catch(() => { });
     document.getElementById('out').onclick = doLogout;
     app.querySelectorAll('.mi').forEach(a => {
       a.onclick = () => showPage(a.getAttribute('data-page'));
@@ -989,7 +994,8 @@
   function renderAbout(main) {
     fetch('/api/health').then(r => r.json()).then(h => {
       main.innerHTML = '<h2>ℹ️ 关于系统</h2><div class="card">' +
-        '<p><b>工厂管理系统</b> ' + esc(h.version || '') + '　<span class="hint">前端构建：' + esc(window.FMS_FE_VERSION || '未知') + '（浏览器刷新后如果这里没变化，说明页面被缓存）</span></p>' +
+        '<p><b>板到成功</b>（定制家具工厂管理系统） ' + esc(h.version || '') + '　<span class="hint">前端构建：' + esc(window.FMS_FE_VERSION || '未知') + '（浏览器刷新后如果这里没变化，说明页面被缓存）</span></p>' +
+        '<p class="hint">油漆免漆双工艺 · 电子锯雕刻机双设备——定制家具工厂管理系统就找板到成功</p>' +
         '<p><b>当前数据目录：</b><span class="mono">' + esc(h.dataDir || '未知') + '</span>　' +
         '<span class="hint">如果重启后找不到订单，先核对这个路径——说明启动方式连错了数据库</span></p>' +
         '<p>模块规划：订单管理 → 开料排版 → 分拣打包 → AI 工具 → 收货发货 → 采购/报表（按 PRD 逐步交付）</p>' +

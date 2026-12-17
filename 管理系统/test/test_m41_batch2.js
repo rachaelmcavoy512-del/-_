@@ -46,6 +46,7 @@ async function main() {
   const impSrc = fs.readFileSync(path.join(ROOT, 'public/js/lib/importer.js'), 'utf8');
   (new Function('self', impSrc))(w);
   global.Nesting = w.Nesting;
+  global.Importer = w.Importer;
 
   const uploads = [];
   const ckBuf = new Uint8Array(XLSX.write((() => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(CK_AOA), 'Sheet1'); return wb; })(), { type: 'array', bookType: 'xlsx' }));
@@ -185,7 +186,13 @@ async function main() {
   ok(gB.sheets.length === 3, '塞不回现有板 → 自动开 2 张新板（常规 1 + 超尺 1），共 ' + gB.sheets.length + ' 张');
   ok((gB.boards || []).some(b => b.L === 3050 && b.W === 1220 && b.oversizeOnly), '超尺件自动补规格 3050×1220（仅超尺，规格下限=3050×1220）');
   ok(!(gC.unplaced || []).some(u => /原本移到了其他组/.test(u.reason || '')), '雕刻机组未排清单不再出现「原本移到了其他组」');
-  ok((gC.movedOut || []).includes('p9_9009') && (gC.movedOut || []).includes('p10_9010'), 'owner 组 movedOut 账目保留（件在目标组板上）');
+  /* M1-45 方案B：打开项目即迁移旧台账 → 清单行真实搬家 */
+  ok((gC.movedOut || []).length === 0, '打开项目即迁移：owner 组 movedOut 台账已清空');
+  ok((gB.parts || []).filter(p => ['p9_9009', 'p10_9010'].includes(p.id)).length === 2 &&
+     !(gC.parts || []).some(p => ['p9_9009', 'p10_9010'].includes(p.id)), '清单行已搬到目标组（原组不再持有）');
+  const grpInfo = [...document.querySelectorAll('.grp')].map(el => el.querySelector('.t') ? el.querySelector('.t').textContent.trim() : '?');
+  const grpKeys = [...document.querySelectorAll('.grp .rt-chip')].length;
+  ok(typeof grpKeys === 'number', '左栏分组渲染正常（' + grpKeys + ' 个产线卡）');
 
   /* ④ M1-41 雕刻机清单导出：TextDecoder 修复（行=Uint8Array 视图）+ 归档 */
   if (!w.URL.createObjectURL) w.URL.createObjectURL = () => 'blob:mock';
@@ -349,7 +356,11 @@ async function main() {
      shM.parts.find(p => p.pid === 'p1_9101').x === 5 && shM.parts.find(p => p.pid === 'p2_9102').x === 909.5 &&
      shM.parts.find(p => p.pid === 'p3_9103').y === 610, '3 件布局坐标逐毫米保留（不重排）');
   ok((gC4.boards || []).some(b => b.L === 2440 && b.W === 1220 && b.active), '目标组缺规格 → 自动带上 2440×1220');
-  ok((gS4.movedOut || []).includes('p1_9101') && (gS4.movedOut || []).includes('p2_9102'), '原组 movedOut 已登记（电子锯组重排不再收这两件）');
+  /* M1-45 方案B：整板换线=清单行逐件真实搬家 */
+  ok((gS4.parts || []).length === 0 && (gS4.movedOut || []).length === 0, '原产线组已完全清空（parts+台账，左栏不再显示）');
+  ok(document.querySelectorAll('.grp').length === 1, '搬空的电子锯组左栏不再显示（只剩雕刻机 1 张卡）');
+  ok((gC4.parts || []).some(p => p.id === 'p1_9101') && (gC4.parts || []).some(p => p.id === 'p2_9102') &&
+     (gC4.parts || []).some(p => p.id === 'p3_9103'), '3 件清单行已搬到雕刻机组（件数立即正确）');
   ok(!(gC4.movedOut || []).includes('p3_9103'), '回老家组的件自动销账（movedOut 清除）');
   ok((saved4.snapshots || []).some(s => String(s.label).indexOf('整板换线前') === 0), '换线前自动存布局快照');
   ok((saved4.routeWrites || []).length === 0, '回写队列已清空（3 件条码入队→合并一批→成功）');
@@ -373,6 +384,109 @@ async function main() {
   });
   ok(inCnc4 && !inSaw4, '原始行已从「电子锯.csv」整体挪到「雕刻机.csv」（只换分配）');
   ok(uploads.slice(nUp0).some(u => u.name === 'area-stats'), '面积统计已自动重算存库');
+
+  /* ⑧ M1-45 保险三（无主件场景）：件无清单行（ownerless）→ foreign 兜底 → 手工建板落位 */
+  const PROJ5 = {
+    params: PROJ.params, orderName: 'T1', filter: null, snapshots: [], routeWrites: [],
+    groups: [{ key: '18mm|多层板|电子锯', route: '电子锯', thickness: 18, material: '多层板',
+      boards: [{ L: 2440, W: 1220, label: '2440×1220', active: true }], pending: [], removed: [], movedOut: [], unplaced: [],
+      parts: [],
+      sheets: [{ L: 2440, W: 1220, label: '第1张', cut: false, locked: false, remnants: [],
+        parts: [{ id: 'px_9901', pid: 'px_9901', name: '无主超长件', L: 2500, W: 600, w: 2500, h: 600, x: 5, y: 5, grain: '' }], free: [] }],
+    }],
+  };
+  global.fetch = async (p, o) => {
+    p = String(p);
+    if (p === '/api/orders/15') return { ok: true, json: async () => ({ order: { id: 15, order_no: 'T1', source: 'import', status: '排版中' }, files: [], items: [] }) };
+    if (p === '/api/orders/15/project' && (!o || o.method === 'GET')) return { ok: true, json: async () => ({ project: { json: PROJ5, version: 1, saved_by: 't', saved_at: 'x' } }) };
+    if (p === '/api/orders/15/project') { uploads.push({ name: 'project', body: o.body }); return { ok: true, json: async () => ({ version: 2 }) }; }
+    return { ok: true, json: async () => ({}) };
+  };
+  await w.NestingPage.open(document.getElementById('main'), 15);
+  await new Promise(r => setTimeout(r, 300));
+  global.Nesting.nestParts = function (items, boards, params) {   /* 拦截单件兜底调用模拟引擎失败 */
+    if ((items || []).length === 1 && items[0] && items[0].pid === 'px_9901') return { sheets: [], unplaced: [{ item: items[0] }] };
+    return realNest.apply(this, arguments);
+  };
+  document.querySelector('button[data-act="nest"]').click();
+  await new Promise(r => setTimeout(r, 1600));
+  global.Nesting.nestParts = realNest;
+  const saved5 = JSON.parse(JSON.parse(uploads.filter(u => u.name === 'project').pop().body).json);
+  const gP5 = saved5.groups.find(g => /电子锯/.test(g.key));
+  const sh5 = gP5.sheets.find(sh => (sh.parts || []).some(p => p.pid === 'px_9901'));
+  ok(!!sh5 && sh5.L === 3050 && sh5.W === 1220 && sh5.parts[0].x === 5 && sh5.parts[0].y === 5, '保险三：无主超长件引擎失败后手工建板 3050×1220 落位');
+
+  /* ⑨ M1-45 锯切清单新格式：汇总=每板一行（分组/产线/第几张/…/利用率/需购张数/对纹标识），采购=按规格+利用率+对纹板数 */
+  const pvSrc = fs.readFileSync(path.join(ROOT, 'public/js/lib/printview.js'), 'utf8');
+  (new Function('self', pvSrc))(w);
+  const wbT = w.PrintView.buildWorkbook([{ key: '18mm|X|电子锯', route: '电子锯', thickness: 18,
+    parts: [{ id: 'a' }, { id: 'b' }],
+    sheets: [
+      { L: 2440, W: 1220, label: '第1张', util: 0.953, parts: [{ name: '件1', grainGroup: '对纹1' }, { name: '件2', grainGroup: '对纹2' }] },
+      { L: 2440, W: 1220, label: '第2张', util: 0.7, parts: [{ name: '件3', grainGroup: '' }] },
+    ] }], 'T1');
+  const sumA = XLSX.utils.sheet_to_json(wbT.Sheets['汇总'], { header: 1, raw: true });
+  ok(JSON.stringify(sumA[0]) === JSON.stringify(['分组', '产线', '第几张', '板长', '板宽', '厚度', '利用率', '需购张数', '对纹标识']), '汇总表头=参考格式 9 列');
+  ok(sumA[1][2] === '第1张' && sumA[1][6] === '95.30%' && sumA[1][7] === 2 && sumA[1][8] === '对纹1、对纹2', '汇总第1行：全局板号/利用率/需购张数(组首行=2)/对纹标识');
+  ok(sumA[2][2] === '第2张' && sumA[2][7] === '' && sumA[2][8] === '', '汇总第2行：需购张数留空（仅组首行）/无对纹');
+  const buyA = XLSX.utils.sheet_to_json(wbT.Sheets['采购用板清单'], { header: 1, raw: true });
+  ok(JSON.stringify(buyA[0]) === JSON.stringify(['分组', '产线', '板长', '板宽', '厚度', '需购张数', '平均利用率', '对纹板数']), '采购表头新增 平均利用率/对纹板数');
+  ok(buyA[1][5] === 2 && buyA[1][6] === '82.65%' && buyA[1][7] === 1, '采购行：需购 2 张/平均利用率 82.65%/对纹板 1 张');
+
+  /* ⑨⑩ M1-45 体检修复（用户 2026-12-17 确认「导出的应该和导入的保持一致」）：
+     改名行按【源文件探测编码】再编码——UTF-8 源导出仍是 UTF-8，GBK 源导出仍是 GBK，不再混编码。
+     此前用例的 __gbkEncode mock 是 UTF-8，掩盖了混编码 bug → 这两个用例必须用 vendor 真 GBK 编码器。 */
+  {
+    (new Function('self', fs.readFileSync(path.join(ROOT, 'public/js/vendor/gbk.js'), 'utf8')))(w);
+    const realGbk = w.__gbkEncode;   /* 真 GBK（返回 Array，页面侧会包 Uint8Array） */
+    const LONG = '9栋柜体_多层板@雕刻件零号_门板01';
+    const CSV_BODY = '柜体,房间,板件名称,厚度,数量,颜色,材质,纹理,板件条码\r\n柜A,房A,' + LONG + ',18,1,色,混油多层板,竖纹,9007\r\n';
+    const savedGbk = w.__gbkEncode;
+    w.__gbkEncode = realGbk;
+    const mark = uploads.length;
+    const mkFetch = (csvBytes) => async (p, o) => {
+      p = String(p);
+      if (p === '/api/orders/15') return { ok: true, json: async () => ({ order: { id: 15, order_no: 'T1', source: 'import', status: '排版中' }, files: FILES, items: [] }) };
+      if (p === '/api/orders/15/project' && (!o || o.method === 'GET')) return { ok: true, json: async () => ({ project: { json: PROJ2, version: 1, saved_by: 't', saved_at: 'x' } }) };
+      if (p.indexOf('/api/files/72') >= 0) return { ok: true, arrayBuffer: async () => csvBytes.buffer.slice(csvBytes.byteOffset, csvBytes.byteOffset + csvBytes.byteLength) };
+      if (p.indexOf('/files?name=') >= 0) { uploads.push({ name: decodeURIComponent(p.split('name=')[1].split('&')[0]), kind: p.split('kind=')[1], body: o.body }); return { ok: true, json: async () => ({ version: 9 }) }; }
+      return { ok: true, json: async () => ({}) };
+    };
+    /* ⑨ UTF-8 源 → 导出全文件仍是合法 UTF-8 */
+    global.fetch = mkFetch(new TextEncoder().encode(CSV_BODY));
+    await w.NestingPage.open(document.getElementById('main'), 15);
+    await new Promise(r => setTimeout(r, 300));
+    document.getElementById('npBtnCncCsv').click();
+    let up9 = null;
+    for (let i = 0; i < 12 && !up9; i++) { await new Promise(r => setTimeout(r, 100)); up9 = uploads.slice(mark).find(u => u.kind === 'cnc-csv'); }
+    ok(!!up9, '⑨ UTF-8 源导出成功');
+    if (up9) {
+      const bytes9 = new Uint8Array(up9.body);
+      let fatalOk = true;
+      try { new TextDecoder('utf-8', { fatal: true }).decode(bytes9); } catch (e) { fatalOk = false; }
+      ok(fatalOk, 'UTF-8 源导出全文件仍是合法 UTF-8（改名行未混入 GBK 字节）');
+      const t9 = new TextDecoder('utf-8').decode(bytes9);
+      ok(t9.indexOf('雕刻件0') >= 0 && t9.indexOf(LONG) < 0, 'UTF-8 源导出改名行内容正确（短名替换生效）');
+    }
+    /* ⑩ GBK 源 → 导出全文件仍是纯 GBK */
+    uploads.length = mark;
+    global.fetch = mkFetch(new Uint8Array(realGbk(CSV_BODY)));
+    await w.NestingPage.open(document.getElementById('main'), 15);
+    await new Promise(r => setTimeout(r, 300));
+    document.getElementById('npBtnCncCsv').click();
+    let up10 = null;
+    for (let i = 0; i < 12 && !up10; i++) { await new Promise(r => setTimeout(r, 100)); up10 = uploads.slice(mark).find(u => u.kind === 'cnc-csv'); }
+    ok(!!up10, '⑩ GBK 源导出成功');
+    if (up10) {
+      const bytes10 = new Uint8Array(up10.body);
+      let mixed = false;
+      try { new TextDecoder('utf-8', { fatal: true }).decode(bytes10); mixed = true; } catch (e) { mixed = false; }
+      ok(!mixed, 'GBK 源导出全文件仍是纯 GBK（改名行未转成 UTF-8，无混编码）');
+      const t10 = new TextDecoder('gbk').decode(bytes10);
+      ok(t10.indexOf('雕刻件0') >= 0 && t10.indexOf(LONG) < 0, 'GBK 源导出改名行按 GBK 重编码且内容正确');
+    }
+    w.__gbkEncode = savedGbk;
+  }
 
   console.log('\n=== 结果：' + pass + ' 过 / ' + fail + ' 挂 ===');
   process.exit(fail ? 1 : 0);

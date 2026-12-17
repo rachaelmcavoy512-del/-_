@@ -97,16 +97,27 @@
 
   /** 锯切清单 + 采购清单 Excel 导出（浏览器下载） */
   /** 构建锯切清单工作簿（汇总/锯切清单/采购用板清单/余料登记），供导出与打包复用 */
+  function routeOf(g) {
+    const m = /\|(电子锯|雕刻机)$/.exec(String(g.key));
+    return m ? m[1] : (g.route || '');
+  }
   function buildWorkbook(groups, orderName) {
     const wb = XLSX.utils.book_new();
 
-    // Sheet1 汇总
-    const sum = [['分组', '板件数', '用板数', '平均利用率', '余料数']];
+    // Sheet1 汇总（每张板一行——用户 2026-12-17 定格式：分组/产线/第几张/板长/板宽/厚度/利用率/需购张数/对纹标识）
+    // 第几张 = 全局连续编号（与界面「第X张/共N张」一致）；需购张数 = 本组总板数，标在组内第一行；对纹标识 = 该板对纹组号列表
+    const sum = [['分组', '产线', '第几张', '板长', '板宽', '厚度', '利用率', '需购张数', '对纹标识']];
+    let gn = 0;
     groups.forEach(function (g) {
       const sheets = g.sheets || [];
-      const util = sheets.length ? sheets.reduce(function (s, sh) { return s + sh.util; }, 0) / sheets.length : 0;
-      const remn = sheets.reduce(function (s, sh) { return s + (sh.remnants ? sh.remnants.length : 0); }, 0);
-      sum.push([g.key, g.parts.length - (g.movedOut || []).length, sheets.length, (util * 100).toFixed(1) + '%', remn]);
+      const route = routeOf(g);
+      sheets.forEach(function (sh, si) {
+        gn++;
+        const grains = [];
+        (sh.parts || []).forEach(function (p) { if (p.grainGroup && grains.indexOf(p.grainGroup) < 0) grains.push(p.grainGroup); });
+        sum.push([g.key, route, '第' + gn + '张', sh.L, sh.W, g.thickness || '',
+          ((isFinite(sh.util) ? sh.util : 0) * 100).toFixed(2) + '%', si === 0 ? sheets.length : '', grains.sort().join('、')]);
+      });
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), '汇总');
 
@@ -121,17 +132,21 @@
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cut), '锯切清单');
 
-    // Sheet3 采购用板清单（按规格统计）
+    // Sheet3 采购用板清单（按规格统计 + 平均利用率 + 对纹板数——每板明细看汇总 sheet）
     const buyMap = {};
     groups.forEach(function (g) {
       (g.sheets || []).forEach(function (sh) {
         const k = g.key + ' | ' + sh.L + '×' + sh.W;
-        if (!buyMap[k]) buyMap[k] = { group: g.key, L: sh.L, W: sh.W, T: g.thickness, n: 0 };
+        if (!buyMap[k]) buyMap[k] = { group: g.key, route: routeOf(g), L: sh.L, W: sh.W, T: g.thickness, n: 0, utilSum: 0, grainBoards: 0 };
         buyMap[k].n++;
+        buyMap[k].utilSum += (isFinite(sh.util) ? sh.util : 0);
+        if ((sh.parts || []).some(p => p.grainGroup)) buyMap[k].grainBoards++;
       });
     });
-    const buy = [['分组', '板长', '板宽', '厚度', '需购张数']];
-    Object.values(buyMap).forEach(function (b) { buy.push([b.group, b.L, b.W, b.T, b.n]); });
+    const buy = [['分组', '产线', '板长', '板宽', '厚度', '需购张数', '平均利用率', '对纹板数']];
+    Object.values(buyMap).forEach(function (b) {
+      buy.push([b.group, b.route, b.L, b.W, b.T, b.n, (b.utilSum / b.n * 100).toFixed(2) + '%', b.grainBoards]);
+    });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buy), '采购用板清单');
 
     // Sheet4 余料登记

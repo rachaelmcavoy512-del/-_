@@ -440,6 +440,7 @@
       const pj = pr.project && pr.project.json;
       if (pj && Array.isArray(pj.groups) && pj.groups.length) {
         Object.assign(state, pj);
+        migrateLedger();   /* M1-45：先迁移旧台账（不依赖排序，且不能被后面的异常吞掉） */
         Importer.sortGroups(state.groups);   // M1-34 老项目按新材质优先级重排（混油→木皮→免漆）
         state.params = Object.assign({ kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 }, pj.params || {});
         if (state.clip && !Array.isArray(state.clip)) state.clip = [state.clip];
@@ -447,6 +448,7 @@
         /* M1-40 第二批：老项目无快照/回写队列字段 → 补默认 */
         if (!Array.isArray(state.snapshots)) state.snapshots = [];
         if (!Array.isArray(state.routeWrites)) state.routeWrites = [];
+        migrateLedger();   /* M1-45：老项目 movedOut 台账 → 清单行真实搬家（幂等） */
         hadProject = true; cloudVersion = pr.project.version;
         setCloud('saved', cloudVersion);
         toast('已恢复云端排版项目 v' + cloudVersion + '（' + (pr.project.saved_by || '') + ' 保存于 ' + (pr.project.saved_at || '').replace('T', ' ').slice(0, 16) + '）');
@@ -603,8 +605,8 @@
       strippedSheets.push(keep);
     });
     const excl = excludedSet();
-    /* M1-40 去向调整的待排版件（g.pending）：清单行仍登记在原组（movedOut），但物理上归属本组——
-       排版本组时一起参与排版；没排进去的继续留在 pending（统计在原组计数，不重复） */
+    /* M1-40 去向调整的待排版件（g.pending）：M1-45 后新改判不再产生 pending（清单行直接搬家），
+       此处兼容旧项目/迁移残余。排版版本组时一起参与排版；没排进去的继续留在 pending */
     const items = g.parts.filter(function (p) {
       return !(g.removed || []).includes(p.id) && !(g.movedOut || []).includes(p.id) && !lockedPids.has(p.id) && !excl.has(p.id);
     }).concat(g.pending || []);
@@ -616,6 +618,19 @@
       if (osFix.added) {
         g.boards = osFix.boards;
         toast('「' + g.key + '」有板件超出所有规格的可用区（含修边 ' + (Math.max(0, +state.params.trim || 0)) + 'mm），已自动加大板 ' + osFix.spec.label);
+      }
+      /* M1-45 保险二泛化（用户 2026-12-17 免漆欧松板场景）：ensureOversizeSpec 对同尺寸规格
+         去重时不看启用状态——库里有一条同尺寸【停用】规格会让补规格落空，件被静默留在未排。
+         校验每个待排件都有「启用」规格装得下，缺就按件补启用规格（下限 3050×1220）。 */
+      {
+        const trim = Math.max(0, +state.params.trim || 0);
+        const missing = items.filter(it => !(g.boards || []).some(b => b.active &&
+          +it.L <= b.L - 2 * trim + 0.01 && +it.W <= b.W - 2 * trim + 0.01));
+        missing.forEach(function (it) {
+          const bigL = Math.max(3050, Math.ceil(+it.L) + 2 * trim), bigW = Math.max(1220, Math.ceil(+it.W) + 2 * trim);
+          g.boards = (g.boards || []).concat([{ L: bigL, W: bigW, label: bigL + '×' + bigW, active: true, oversizeOnly: true }]);
+          toast('「' + g.key + '」板件「' + it.name + '」现有启用规格装不下（可能有同尺寸停用规格），已自动加大板 ' + bigL + '×' + bigW);
+        });
       }
     }
     const act = (g.boards || []).filter(b => b.active);
@@ -818,6 +833,46 @@
       g.movedOut = keep;
     });
   }
+  /* M1-45 清单行真实搬家（方案B，用户 2026-12-17 确认）：板件换产线时清单行从原组 parts
+     挪到目标组 parts（户口跟着人走），movedOut 台账退役——原组件数立即减少、新组立即增加，
+     左栏显示/排版 items/汇总统计自然正确。movedOut 机制保留仅为兼容旧项目（打开时自动迁移）。
+     同组（回老家）时只清台账不动 parts。 */
+  function movePartOwnership(pid, toG) {
+    const from = ownerGroupOf(pid, toG);
+    if (from && from.movedOut) from.movedOut = from.movedOut.filter(x => x !== pid);
+    if (!from || from.key === toG.key) return;
+    const idx = (from.parts || []).findIndex(p => p.id === pid);
+    if (idx < 0) return;
+    const part = from.parts.splice(idx, 1)[0];
+    if (!(toG.parts || []).some(p => p.id === pid)) (toG.parts = toG.parts || []).push(part);
+  }
+  /* M1-45 旧台账迁移（打开项目/恢复快照后跑一次，幂等）：把 movedOut 里登记的件按物理位置
+     （任一组板上 / 任一组 pending）把清单行搬到实际所在组，并销台账、消费 pending——
+     pending 件的家定下后清单行入 parts，pending 条目删除（否则排版会双重落位）。
+     物理位置都找不到的（数据异常）保留台账交给 reconcileMoved。 */
+  function migrateLedger() {
+    state.groups.forEach(function (g) {
+      if (!(g.movedOut || []).length) return;
+      g.movedOut.slice().forEach(function (pid) {
+        let home = null, pendingG = null;
+        state.groups.forEach(function (x) {
+          (x.sheets || []).forEach(function (sh) {
+            if ((sh.parts || []).some(p => p.pid === pid)) home = x;
+          });
+          if (!pendingG && (x.pending || []).some(it => (it.id === pid || it.pid === pid))) pendingG = x;
+        });
+        const target = home || pendingG;
+        if (!target) return;
+        const idx = (g.parts || []).findIndex(p => p.id === pid);
+        if (idx >= 0 && target.key !== g.key) {
+          const part = g.parts.splice(idx, 1)[0];
+          if (!(target.parts || []).some(p => p.id === pid)) (target.parts = target.parts || []).push(part);
+        }
+        if (pendingG) pendingG.pending = pendingG.pending.filter(it => (it.id !== pid && it.pid !== pid));
+        g.movedOut = g.movedOut.filter(x => x !== pid);
+      });
+    });
+  }
   function nestAll() {
     if (!state.groups.length) { toast('请先导入开料清单'); return; }
     pushSnapshot('一键排版全部前');
@@ -995,6 +1050,10 @@
     html += '<div class="np-grpcount" id="npGrpCount"></div>';
     state.groups.forEach(function (g) {
       const open = g.key === state.openKey;
+      /* M1-45：搬空/无内容的产线组不再显示（用户 2026-12-17：换了产线，之前产线就不要显示）——
+         组仍保留在 state.groups（回写/规格库/再搬回都用），仅渲染层隐藏 */
+      if (!open && !(g.parts || []).length && !(g.sheets || []).length &&
+          !(g.pending || []).length && !(g.unplaced || []).length) return;
       const partsN = g.parts.filter(p => !(g.removed || []).includes(p.id) && !excl.has(p.id)).length;
       html += '<div class="grp' + (open ? ' open' : '') + '" data-key="' + esc(g.key) + '">' +
         '<div class="grp-h' + (open ? ' active' : '') + '"><span class="t">' + esc(String(g.key).replace(/\|(电子锯|雕刻机)$/, '')) + '<span class="rt-chip' + (groupRoute(g) === '雕刻机' ? ' cnc' : '') + '">' + (groupRoute(g) === '雕刻机' ? '雕刻机' : '电子锯') + '</span></span>' +
@@ -1356,12 +1415,7 @@
     tsh.util = trial.util; tsh.usedArea = trial.usedArea; tsh.waste = trial.waste;
     items.forEach(function (it) {
       if (failedIds.has(it.pid)) return;
-      const owner = ownerGroupOf(it.pid, g);
-      if (g.key !== owner.key) {
-        if (!(owner.movedOut || []).includes(it.pid)) (owner.movedOut = owner.movedOut || []).push(it.pid);
-      } else if (owner.movedOut) {
-        owner.movedOut = owner.movedOut.filter(x => x !== it.pid);
-      }
+      movePartOwnership(it.pid, g);   /* M1-45：跨组粘贴=清单行搬家（同组时仅清旧台账） */
     });
     state.clip = kept.filter(c => failedIds.has(c.pid));
     save(); render();
@@ -2254,7 +2308,12 @@
           if ((fields[iName] || '').trim() === String(r.part.name || '').trim()) return lb;
           fields[iName] = r.part.name;
           renamed++;
-          return new Uint8Array(window.__gbkEncode ? window.__gbkEncode(csvJoin(fields)) : new TextEncoder().encode(csvJoin(fields)));
+          /* M1-45 体检修复（用户 2026-12-17 确认「导出的应该和导入的保持一致」）：改名行按【源文件探测编码】再编码——
+             源是 utf-8 就回 utf-8（TextEncoder），源是 gbk 才用 __gbkEncode（返回 Array，必须包 Uint8Array，M1-23 坑）。
+             旧行为固定 GBK 再编码：utf-8 源会混编码（未改名行保 utf-8 原字节 + 改名行变 GBK），下游必有一半乱码。 */
+          const joined = csvJoin(fields);
+          return dec === 'utf-8' ? new TextEncoder().encode(joined)
+            : new Uint8Array(window.__gbkEncode ? window.__gbkEncode(joined) : new TextEncoder().encode(joined));
         });
         const total = chunks.reduce((s, c) => s + c.length, 0) + crlf.length * chunks.length;
         const blob = new Uint8Array(total);
@@ -2303,6 +2362,7 @@
         if (!confirm('确定恢复到「' + snap.label + '」（' + snap.t + '）？\n\n当前布局会先自动存一帧快照，恢复错了可再退回。')) return;
         pushSnapshot('恢复布局前（保护现场）');
         state.groups = JSON.parse(JSON.stringify(snap.groups));
+        migrateLedger();   /* M1-45：快照可能是旧台账格式 → 恢复后迁移成清单行搬家 */
         state.openKey = null; sel = null;
         save(); render();
         dlg.remove();
@@ -2323,6 +2383,7 @@
           Importer.sortGroups(state.groups);   // M1-34 项目文件也按新材质优先级重排
           state.params = Object.assign({ kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 }, state.params || {});
           if (!state.orderName) state.orderName = order.order_no;
+          migrateLedger();   /* M1-45：项目文件可能是旧台账格式 */
           save(); render(); toast('项目已打开（来自文件），将保存为云端新版本');
         } catch (err) { toast('打开失败：' + err.message, 1); }
       };
@@ -2380,7 +2441,9 @@
         });
         setOverall(4, '生成锯切清单 Excel…');
         let xlsxData;
-        try { xlsxData = XLSX.write(PrintView.buildWorkbook(exportGroups, state.orderName), { bookType: 'xlsx', type: 'array' }); }
+        /* M1-45：锯切清单覆盖双产线全部大板（汇总有产线列区分，采购按全部用板算），SAW/标签仍只含电子锯 */
+        const allBoards = state.groups.filter(g => (g.sheets || []).length);
+        try { xlsxData = XLSX.write(PrintView.buildWorkbook(allBoards, state.orderName), { bookType: 'xlsx', type: 'array' }); }
         catch (e) { throw new Error('锯切清单 Excel 生成失败：' + e.message); }
         const jsonData = JSON.stringify(state);
         setOverall(5, '生成排版图 PDF…');
@@ -3000,12 +3063,7 @@
       }
       d.sh.parts = d.sh.parts.filter(x => x.id !== d.p.id);
       renestSheetAt(d.g, d.si);
-      const owner = ownerGroupOf(d.p.pid, d.g);
-      if (tg.key !== owner.key) {
-        if (!(owner.movedOut || []).includes(d.p.pid)) (owner.movedOut = owner.movedOut || []).push(d.p.pid);
-      } else if (owner.movedOut) {
-        owner.movedOut = owner.movedOut.filter(x => x !== d.p.pid);
-      }
+      movePartOwnership(d.p.pid, tg);   /* M1-45：跨板拖拽换组=清单行搬家 */
       if (unlockUsed) tsh.locked = false;   // 救援路径：件已全部解锁，整板锁定标记同步清除
       tsh.parts = trial.parts; tsh.free = trial.free; tsh.remnants = trial.remnants;
       tsh.util = trial.util; tsh.usedArea = trial.usedArea; tsh.waste = trial.waste;
@@ -3176,20 +3234,15 @@
       if (unlockUsed) tsh.locked = false;
       ctx.sh.parts = ctx.sh.parts.filter(x => x.id !== ctx.p.id);
       renestSheetAt(ctx.g, ctx.si);
-      const owner = ownerGroupOf(ctx.p.pid, ctx.g);
-      if (tg.key !== owner.key) {
-        if (!(owner.movedOut || []).includes(ctx.p.pid)) (owner.movedOut = owner.movedOut || []).push(ctx.p.pid);
-      } else if (owner.movedOut) {
-        owner.movedOut = owner.movedOut.filter(x => x !== ctx.p.pid);
-      }
+      movePartOwnership(ctx.p.pid, tg);   /* M1-45：移动对话框换组=清单行搬家 */
       tsh.parts = trial.parts; tsh.free = trial.free; tsh.remnants = trial.remnants;
       tsh.util = trial.util; tsh.usedArea = trial.usedArea; tsh.waste = trial.waste;
       sel = null; save(); render();
       toast('已移动到「' + tg.key + ' · ' + sheetNoStr(tg.key, t.si) + '」' + (unlockUsed ? '（已解锁目标板全部锁定件并整板重排）' : ''));
     };
-    /* M1-40 去向切换（用户 2026-12-15 确认）：电子锯⇄雕刻机——件从当前板移出，进目标组待排版清单
-       （g.pending），点目标组「排版此组」或「一键排版全部」即排入新板；清单行仍登记在原组
-       （movedOut 惯例，统计不重复计数）。回写清单转换结果在导出/第二批实现。 */
+    /* M1-40 去向切换（用户 2026-12-15 确认；M1-45 改为清单行真实搬家）：电子锯⇄雕刻机——
+       件从当前板移出，清单行搬进目标组（户口跟着人走，原组件数立即减少）；
+       点目标组「排版此组」或「一键排版全部」即排入新板。回写清单转换结果按条码立即入队。 */
     $('ppRoute').onclick = function () {
       const ctx = findSel(); if (!ctx) return;
       const curRoute = groupRoute(ctx.g);
@@ -3207,13 +3260,7 @@
       const owner = ownerGroupOf(ctx.p.pid, ctx.g);
       const op = ((owner && owner.parts) || []).find(x => x.id === ctx.p.pid) || (srcIndex && srcIndex.get(ctx.p.pid)) || ctx.p;
       if (!(isFinite(+op.L) && isFinite(+op.W))) { toast('去向切换失败：找不到「' + ctx.p.name + '」的清单行（尺寸缺失），请重新导入清单'); return; }
-      tg.pending = tg.pending || [];
-      tg.pending.push({
-        id: ctx.p.pid, name: ctx.p.name, L: +op.L, W: +op.W,
-        grain: op.grain || '', grainGroup: op.grainGroup || '', qty: 1,
-        data: Object.assign({}, op.data || {}, { route: target }),
-      });
-      if (!(owner.movedOut || []).includes(ctx.p.pid)) (owner.movedOut = owner.movedOut || []).push(ctx.p.pid);
+      movePartOwnership(ctx.p.pid, tg);   /* M1-45：清单行搬家（不再走 pending——件在 parts 里，下次排版自然排上，不会双重落位） */
       ctx.sh.parts = ctx.sh.parts.filter(x => x.id !== ctx.p.id);
       renestSheetAt(ctx.g, ctx.si);
       /* M1-40 第二批：去向改动立即回写清单转换结果（标准清单「开料去向」列 + 电子锯/雕刻机 CSV 分流
@@ -3221,7 +3268,7 @@
       const bc = String(ctx.p.pid || '').split('_')[1];
       queueRouteWrite(bc, ctx.p.name, target);
       sel = null; save(); render();
-      toast('「' + ctx.p.name + '」去向已改为「' + target + '」，进了该组待排版清单 — 点该组「排版此组」或「一键排版全部」排入新板');
+      toast('「' + ctx.p.name + '」去向已改为「' + target + '」（清单行已搬家）— 点该组「排版此组」或「一键排版全部」排入新板');
     };
   }
   function mergeSheet(srcG, srcSi, dstG, dstSi) {
@@ -3247,12 +3294,7 @@
     dstSh.parts = trial.parts; dstSh.free = trial.free; dstSh.remnants = trial.remnants;
     dstSh.util = trial.util; dstSh.usedArea = trial.usedArea; dstSh.waste = trial.waste;
     srcSh.parts.forEach(p => {
-      const owner = ownerGroupOf(p.pid, srcG);
-      if (owner.key === dstG.key) {
-        if (owner.movedOut) owner.movedOut = owner.movedOut.filter(x => x !== p.pid);
-        return;
-      }
-      if (!(owner.movedOut || []).includes(p.pid)) (owner.movedOut = owner.movedOut || []).push(p.pid);
+      movePartOwnership(p.pid, dstG);   /* M1-45：整板并入换组=清单行搬家（回老家组仅清台账） */
     });
     srcG.sheets.splice(srcSi, 1);
     srcG.sheets.forEach((s2, i2) => { s2.label = '第' + (i2 + 1) + '张'; });
@@ -3262,8 +3304,7 @@
   }
 
   /* M1-41 整板换产线：整张板原样转移到目标产线组（布局/坐标/锁定件不动，不重排）。
-     账目与 ppRoute 同口径（owner.movedOut 登记、回老家组销账），但不入 pending——
-     件已在目标组板上，入 pending 会让目标组下次重排双重落位。
+     M1-45 起账目=清单行逐件真实搬家（movePartOwnership），原组件数立即减少、目标组立即增加。
      目标组缺这块板的规格就自动带上；目标组不存在自动创建（规格库复制源组）。
      回写：queueRouteWrite 按数字条码入队（1.2s 合并 → 标准清单/两份 CSV/面积统计）。 */
   function moveSheetRoute(srcG, srcSi, target) {
@@ -3288,13 +3329,7 @@
     }
     let missBc = 0;
     srcSh.parts.forEach(p => {
-      const owner = ownerGroupOf(p.pid, srcG);
-      if (owner && owner.key === tg.key) {
-        /* 回自己清单所在组 → 销账（movedOut 移除） */
-        if (owner.movedOut) owner.movedOut = owner.movedOut.filter(x => x !== p.pid);
-      } else if (owner && !(owner.movedOut || []).includes(p.pid)) {
-        (owner.movedOut = owner.movedOut || []).push(p.pid);
-      }
+      movePartOwnership(p.pid, tg);   /* M1-45：整板换线=清单行逐件搬家（回老家组自动销账） */
       const bc = String(p.pid || '').split('_')[1];
       if (bc) queueRouteWrite(bc, p.name, target); else missBc++;
     });
