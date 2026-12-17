@@ -29,7 +29,8 @@ node "%~dp0version-op.js" update "%ZIPFILE%"
 if errorlevel 1 goto fail
 
 echo [3/4] 重新启动服务...
-wscript.exe "%~dp0启动系统-无窗口.vbs"
+schtasks /Run /TN "GongChangSystem" >nul 2>&1
+if errorlevel 1 wscript.exe "%~dp0启动系统-无窗口.vbs"
 timeout /t 3 >nul
 
 echo [4/4] 自检...
