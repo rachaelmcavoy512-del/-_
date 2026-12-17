@@ -160,6 +160,7 @@ function migrate() {
     L INTEGER NOT NULL, W INTEGER NOT NULL,
     material TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1,
+    is_default INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   );
   CREATE TABLE IF NOT EXISTS remnants (
@@ -267,6 +268,8 @@ function migrate() {
   try { db.exec("ALTER TABLE users ADD COLUMN modules TEXT NOT NULL DEFAULT '';"); } catch (e) { /* 列已存在 */ }
   // 老库升级：orders 补 area_stats（M1-24 材质×去向面积统计，方案A：导入时前端算好存库，订单列表直显总面积、详情页可一键重算）
   try { db.exec("ALTER TABLE orders ADD COLUMN area_stats TEXT NOT NULL DEFAULT '';"); } catch (e) { /* 列已存在 */ }
+  // 老库升级：sheet_specs 补 is_default（M1-49 规格库默认规格：勾选后新组/重新导入/重置默认自动套用，按材质匹配）
+  try { db.exec("ALTER TABLE sheet_specs ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0;"); } catch (e) { /* 列已存在 */ }
 
   // 首次初始化：默认管理员 + 默认大板规格库
   const u = db.prepare('SELECT COUNT(*) AS n FROM users').get();

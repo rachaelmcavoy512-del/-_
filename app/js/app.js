@@ -1381,21 +1381,20 @@
     e.preventDefault();
     const q = this.value.trim().toLowerCase();
     if (!q) return;
-    if (!state.search || state.search.q !== q) {
-      const hits = [];
-      state.groups.forEach(function (g, gi) {
-        (g.sheets || []).forEach(function (sh, si) {
-          (sh.parts || []).forEach(function (p) {
-            if (String(p.name || '').toLowerCase().indexOf(q) >= 0 || String(p.pid || '').toLowerCase().indexOf(q) >= 0) {
-              hits.push({ gKey: g.key, gi: gi, si: si, id: p.id, name: p.name });
-            }
-          });
+    /* M1-49 同步管理系统修复：每次回车按当前布局重新扫描——旧实现按关键词缓存命中结果，
+       重排/挪件后缓存不失效 → 定位到老板。state.search 只留「上一个关键词+序号」供连按回车跳下一个。 */
+    const sameQ = state.search && state.search.q === q;
+    const hits = [];
+    state.groups.forEach(function (g, gi) {
+      (g.sheets || []).forEach(function (sh, si) {
+        (sh.parts || []).forEach(function (p) {
+          if (String(p.name || '').toLowerCase().indexOf(q) >= 0 || String(p.pid || '').toLowerCase().indexOf(q) >= 0) {
+            hits.push({ gKey: g.key, gi: gi, si: si, id: p.id, name: p.name });
+          }
         });
       });
-      state.search = { q: q, hits: hits, idx: 0 };
-    } else if (state.search.hits.length) {
-      state.search.idx = (state.search.idx + 1) % state.search.hits.length;
-    }
+    });
+    state.search = { q: q, hits: hits, idx: sameQ && state.search.hits.length ? (state.search.idx + 1) % hits.length : 0 };
     const s = state.search;
     if (!s.hits.length) { toast('没找到包含「' + this.value.trim() + '」的板件'); state.search = null; return; }
     const h = s.hits[s.idx];

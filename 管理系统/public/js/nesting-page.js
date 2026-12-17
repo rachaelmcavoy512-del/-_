@@ -434,6 +434,7 @@
     try { d = await api('/api/orders/' + oid); } catch (e) { main.innerHTML = '<div class="card">' + esc(e.message) + '</div>'; return; }
     order = d.order;
     buildShell(main, d);
+    refreshSpecLibCache();   /* M1-49 规格库缓存：导入/重置默认规格用（异步，不阻塞打开） */
     // 恢复云端项目
     try {
       const pr = await api('/api/orders/' + oid + '/project');
@@ -520,17 +521,24 @@
     state.groups = Importer.groupParts(parts, state.params.grouping).map(function (g) {
       const maxL = Math.max.apply(null, g.parts.map(p => p.L));
       const maxW = Math.max.apply(null, g.parts.map(p => p.W));
-      const boards = [
-        { L: 2440, W: 1220, label: '2440×1220', active: true, oversizeOnly: false },
-        { L: 2600, W: 1220, label: '2600×1220', active: true, oversizeOnly: true },
-        { L: 2745, W: 1220, label: '2745×1220', active: true, oversizeOnly: true },
-        { L: 2800, W: 1220, label: '2800×1220', active: true, oversizeOnly: true },
-        { L: 3050, W: 1220, label: '3050×1220', active: true, oversizeOnly: true },
-      ];
+      /* M1-49 规格库默认规格（用户 2026-12-17 确认）：规格库里勾了「默认」且材质匹配（空=通用）→
+         规格池以规格库为准，不再继承旧组自定义规格（避免厂里没货的规格滚雪球）；
+         未配置默认 → 维持原行为（内置清单 + 继承旧自定义规格）。 */
+      let boards = defaultBoardsFor(g.key);
+      const libDefaultsOn = !!boards;
+      if (!boards) {
+        boards = [
+          { L: 2440, W: 1220, label: '2440×1220', active: true, oversizeOnly: false },
+          { L: 2600, W: 1220, label: '2600×1220', active: true, oversizeOnly: true },
+          { L: 2745, W: 1220, label: '2745×1220', active: true, oversizeOnly: true },
+          { L: 2800, W: 1220, label: '2800×1220', active: true, oversizeOnly: true },
+          { L: 3050, W: 1220, label: '3050×1220', active: true, oversizeOnly: true },
+        ];
+      }
       /* M1-40 分组键带去向 后缀——继承自定义规格时按「基键+去向」匹配，兼容升级前的老 key */
       const normKey = k => String(k).replace(/\|(电子锯|雕刻机)$/, '');
       const oldG = prevGroups.find(x => normKey(x.key) === normKey(g.key) && (x.route || '电子锯') === (g.route || '电子锯'));
-      if (oldG && oldG.boards) {
+      if (!libDefaultsOn && oldG && oldG.boards) {
         oldG.boards.forEach(function (ob) {
           if (!boards.some(nb => nb.L === ob.L && nb.W === ob.W)) {
             boards.push({ L: ob.L, W: ob.W, label: ob.label || (ob.L + '×' + ob.W), active: ob.active !== false, oversizeOnly: !!ob.oversizeOnly });
@@ -930,6 +938,9 @@
   }
   function render() {
     if (!root) return;
+    /* M1-49 搜索缓存失效（用户 2026-12-17：改产线/重排后搜索还定位老位置）：任何布局变化都走 render，
+       清掉按关键词缓存的命中结果——同一关键词再按回车会按当前布局重新找，位置永远新鲜 */
+    state.search = null;
     sanitizeUnplaced();
     buildSrcIndex();
     renderStats();
@@ -1102,7 +1113,8 @@
     const minArea = act.length ? Math.min.apply(null, act.map(b => b.L * b.W)) : 0;
     const isOverDef = b => b.oversizeOnly === undefined ? (b.L * b.W > minArea) : !!b.oversizeOnly;
     let html = '<div style="font-size:12px;color:#6b7a8d;margin-bottom:4px">大板规格（勾选=参与排版）　' +
-      '<button class="np-btn sm" data-act="specLib" data-key="' + esc(g.key) + '" title="全厂共享的大板规格库：加入本组 / 增删改">📚 规格库</button></div>';
+      '<button class="np-btn sm" data-act="specLib" data-key="' + esc(g.key) + '" title="全厂共享的大板规格库：加入本组 / 增删改">📚 规格库</button>' +
+      '<button class="np-btn sm" data-act="specReset" data-key="' + esc(g.key) + '" title="M1-49：把本组规格池重置为规格库里勾了「默认」的规格（材质匹配本组或通用）；重置后重新排版生效">重置默认</button></div>';
     (g.boards || []).forEach(function (b, i) {
       html += '<div class="spec-row">' +
         '<input type="checkbox" data-act="specToggle" data-key="' + esc(g.key) + '" data-i="' + i + '"' + (b.active ? ' checked' : '') + '>' +
@@ -1648,7 +1660,21 @@
 
   /* ---------------- 规格库 / 余料库联动（M4 Phase1.5） ---------------- */
   let specLibGroup = null, remPickGroup = null;
+  let specLibCache = null;   /* M1-49 规格库缓存：open() 时拉一次，弹窗内增删改后刷新；导入/重置默认用 */
   function groupOf(key) { return state.groups.find(x => x.key === key); }
+
+  /* M1-49 默认规格池（用户 2026-12-17）：规格库里勾了「默认」且（材质为空=通用 或 材质=本组材质）
+     的规格 → 新组/重新导入/「重置默认」按钮自动套用，不再用硬编码清单（厂里没货的规格也参与优化的问题）。 */
+  function defaultBoardsFor(gKey) {
+    const mat = String(gKey || '').split('|')[1] || '';
+    const specs = (specLibCache || []).filter(s => s.enabled !== 0 && s.is_default &&
+      (!s.material || s.material === mat));
+    if (!specs.length) return null;
+    return specs.map(s => ({ L: s.L, W: s.W, label: s.L + '×' + s.W, active: true, oversizeOnly: false, specLibId: s.id }));
+  }
+  async function refreshSpecLibCache() {
+    try { specLibCache = (await api('/api/specs')).specs; } catch (e) { specLibCache = null; }
+  }
 
   function bindRemnantModals() {
     $('npBtnRemIn').onclick = function () { openRemIn(); };
@@ -1697,14 +1723,28 @@
     const g = groupOf(specLibGroup);
     let specs = [];
     try { specs = (await api('/api/specs')).specs; } catch (e) { $('specLibBody').innerHTML = '<p style="color:#d4380d">' + esc(e.message) + '</p>'; return; }
+    specLibCache = specs;   /* M1-49 同步缓存（导入/重置默认用） */
     $('specLibBody').innerHTML = (specs.length ? specs.map(function (s) {
       const joined = g && (g.boards || []).some(b => b.specLibId === s.id);
       return '<div class="spec-row" style="margin:3px 0">' +
-        '<span style="flex:1"><b>' + esc(s.name) + '</b>（' + s.L + '×' + s.W + (s.material ? '，' + esc(s.material) : '') + (s.color ? '/' + esc(s.color) : '') + (s.enabled ? '' : '，已停用') + '）</span>' +
+        '<span style="flex:1"><b>' + esc(s.name) + '</b>（' + s.L + '×' + s.W + (s.material ? '，' + esc(s.material) : '，通用') + (s.color ? '/' + esc(s.color) : '') + (s.enabled ? '' : '，已停用') + '）</span>' +
+        '<label style="white-space:nowrap;cursor:pointer;margin:0 8px 0 10px;font-size:12px" title="勾选后：新组/重新导入/「重置默认」自动套用（材质为空=对所有材质生效）"><input type="checkbox" data-sldef="' + s.id + '"' + (s.is_default ? ' checked' : '') + '>默认</label>' +
         (joined ? '<span class="tag blue">已在本组池中</span>' : '<button class="np-btn sm pri" data-slact="join" data-id="' + s.id + '">加入本组</button>') +
         '<button class="np-btn sm" data-slact="edit" data-id="' + s.id + '">改</button>' +
         '<button class="np-btn sm danger" data-slact="del" data-id="' + s.id + '">删</button></div>';
     }).join('') : '<p class="hint">规格库是空的，在下方加一条（如 2440×1220）。</p>');
+    /* M1-49 默认标记切换（权限同改/删，服务端校验 admin/designer） */
+    $('specLibBody').querySelectorAll('[data-sldef]').forEach(function (cb) {
+      cb.onchange = async function () {
+        const id = parseInt(cb.getAttribute('data-sldef'), 10);
+        try {
+          await api('/api/specs/' + id, { method: 'PUT', json: { isDefault: cb.checked } });
+          const s2 = (specLibCache || []).find(x => x.id === id);
+          if (s2) s2.is_default = cb.checked ? 1 : 0;
+          toast(cb.checked ? '已设为默认规格：新组/重新导入/「重置默认」自动套用（材质匹配本组或通用）' : '已取消默认标记');
+        } catch (e) { toast(e.message, 1); cb.checked = !cb.checked; }
+      };
+    });
     $('specLibBody').querySelectorAll('[data-slact]').forEach(function (btn) {
       btn.onclick = async function () {
         const id = parseInt(btn.getAttribute('data-id'), 10);
@@ -1929,21 +1969,21 @@
       e.preventDefault();
       const q = this.value.trim().toLowerCase();
       if (!q) return;
-      if (!state.search || state.search.q !== q) {
-        const hits = [];
-        state.groups.forEach(function (g, gi) {
-          (g.sheets || []).forEach(function (sh, si) {
-            (sh.parts || []).forEach(function (p) {
-              if (String(p.name || '').toLowerCase().indexOf(q) >= 0 || String(p.pid || '').toLowerCase().indexOf(q) >= 0) {
-                hits.push({ gKey: g.key, gi: gi, si: si, id: p.id, name: p.name });
-              }
-            });
+      /* M1-49 重写（用户 2026-12-17：改产线/重排后搜索还定位老位置）：每次回车都按【当前布局】
+         重新扫描——旧实现按关键词缓存命中结果（含组序/板序号），布局变化后缓存不失效，
+         定位到老板且因板上没这件而不标黄。state.search 只保留「上一个关键词+命中序号」供连按回车跳下一个命中。 */
+      const sameQ = state.search && state.search.q === q;
+      const hits = [];
+      state.groups.forEach(function (g, gi) {
+        (g.sheets || []).forEach(function (sh, si) {
+          (sh.parts || []).forEach(function (p) {
+            if (String(p.name || '').toLowerCase().indexOf(q) >= 0 || String(p.pid || '').toLowerCase().indexOf(q) >= 0) {
+              hits.push({ gKey: g.key, gi: gi, si: si, id: p.id, name: p.name });
+            }
           });
         });
-        state.search = { q: q, hits: hits, idx: 0 };
-      } else if (state.search.hits.length) {
-        state.search.idx = (state.search.idx + 1) % state.search.hits.length;
-      }
+      });
+      state.search = { q: q, hits: hits, idx: sameQ && state.search.hits.length ? (state.search.idx + 1) % hits.length : 0 };
       const s = state.search;
       if (!s.hits.length) { toast('没找到包含「' + this.value.trim() + '」的板件'); state.search = null; return; }
       const h = s.hits[s.idx];
@@ -2039,7 +2079,8 @@
           const maxL = Math.max.apply(null, gg.parts.map(p => p.L));
           const maxW = Math.max.apply(null, gg.parts.map(p => p.W));
           return Object.assign(gg, {
-            boards: [{ L: Math.max(2440, maxL), W: Math.max(1220, maxW), label: Math.max(2440, maxL) + '×' + Math.max(1220, maxW), active: true }],
+            /* M1-49 规格库默认规格优先，无默认时用单块兜底大板（原行为） */
+            boards: defaultBoardsFor(gg.key) || [{ L: Math.max(2440, maxL), W: Math.max(1220, maxW), label: Math.max(2440, maxL) + '×' + Math.max(1220, maxW), active: true }],
             sheets: [], unplaced: [], removed: [], movedOut: [], util: 0,
           });
         });
@@ -2697,6 +2738,16 @@
         return;
       }
       if (act === 'specLib') { openSpecLib(gKey); return; }
+      if (act === 'specReset') {
+        const def = defaultBoardsFor(gKey);
+        if (!def) { toast('规格库里没有勾「默认」的规格（材质匹配本组或通用）——先到 📚 规格库 勾选', 1); return; }
+        if (!confirm('把本组大板规格池重置为规格库默认（' + def.length + ' 条：' + def.map(b => b.label).join('、') + '）？\n当前自定义规格会被替换（含仅超尺标记）。\n重置后请重新排版本组。')) return;
+        const gReset = groupOf(gKey);
+        gReset.boards = JSON.parse(JSON.stringify(def));
+        save(); render();
+        toast('已重置为默认规格池（' + def.length + ' 条），重新排版生效');
+        return;
+      }
       if (act === 'remPick') { openRemPick(gKey); return; }
       if (act === 'specAdd') {
         const L = parseFloat(document.getElementById('saL-' + gKey).value), W = parseFloat(document.getElementById('saW-' + gKey).value);

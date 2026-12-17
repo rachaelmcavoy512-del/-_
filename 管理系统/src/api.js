@@ -220,8 +220,8 @@ route('POST', '/api/specs', { roles: ['admin', 'designer'] }, async (req, res, p
   const L = parseInt(body.L, 10), W = parseInt(body.W, 10);
   if (!(L > 0 && W > 0)) return json(res, 400, { error: '长宽必须是正整数（mm）' });
   const name = esc(body.name).trim() || (L + '×' + W);
-  const info = db.prepare('INSERT INTO sheet_specs (name, L, W, material, color) VALUES (?,?,?,?,?)')
-    .run(name, L, W, esc(body.material).trim(), esc(body.color).trim());
+  const info = db.prepare('INSERT INTO sheet_specs (name, L, W, material, color, is_default) VALUES (?,?,?,?,?,?)')
+    .run(name, L, W, esc(body.material).trim(), esc(body.color).trim(), body.isDefault ? 1 : 0);
   DB.addAudit(sess.user_id, sess.username, 'spec-create', '新增大板规格 ' + name);
   json(res, 200, { spec: db.prepare('SELECT * FROM sheet_specs WHERE id = ?').get(info.lastInsertRowid) });
 });
@@ -236,6 +236,7 @@ route('PUT', '/api/specs/:id', { roles: ['admin', 'designer'] }, async (req, res
   if (body.material != null) { sets.push('material = ?'); args.push(esc(body.material).trim()); }
   if (body.color != null) { sets.push('color = ?'); args.push(esc(body.color).trim()); }
   if (body.enabled != null) { sets.push('enabled = ?'); args.push(body.enabled ? 1 : 0); }
+  if (body.isDefault != null) { sets.push('is_default = ?'); args.push(body.isDefault ? 1 : 0); }
   if (!sets.length) return json(res, 400, { error: '没有要修改的内容' });
   db.prepare('UPDATE sheet_specs SET ' + sets.join(', ') + ' WHERE id = ?').run(...args, p.id);
   DB.addAudit(sess.user_id, sess.username, 'spec-update', '修改大板规格 #' + p.id);
