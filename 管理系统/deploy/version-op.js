@@ -25,7 +25,7 @@ const { spawnSync } = require('child_process');
 const APP = process.env.FMS_APP_DIR ? path.resolve(process.env.FMS_APP_DIR) : path.join(__dirname, '..');
 const HISTORY = path.join(path.dirname(APP), 'history');   // 与 app 平级：D:\工厂管理系统\history
 const VERSION_FILE = path.join(APP, 'VERSION');
-const CODE_ITEMS = ['server.js', 'VERSION', 'src', 'public', 'deploy'];
+const CODE_ITEMS = ['server.js', 'VERSION', 'src', 'public', 'deploy', 'ai_tools'];   // M1-47 补 ai_tools（M1-46 漏改：打包进了包但一键更新不安装，服务器上目录缺失）
 
 function log(s) { console.log(s); }
 function die(msg) { console.error('[失败] ' + msg); process.exit(1); }
