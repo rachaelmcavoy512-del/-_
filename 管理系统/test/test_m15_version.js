@@ -107,14 +107,19 @@ ok(readV() === 'V2.0.0-M1-5', '按名字回滚成功（回到 V2.0.0-M1-5）');
 r = runOp(['list']);
 ok(r.status === 0 && String(r.stdout).includes(readV()), 'list 列出历史版本并显示当前版本');
 
-console.log('\n== 5. 打包发布脚本 ==');
+console.log('\n== 5. 打包发布脚本（M1-51 起为自动流水线：版本号自动递增，不存在「同版本重复打包」场景） ==');
 r = runRelease();
-const relZip = path.join(RELEASE_OUT, '管理系统_' + readV() + '.zip');
 ok(r.status === 0, '打包发布.js 退出码 0');
-ok(fs.existsSync(relZip) && fs.statSync(relZip).size > 100, '发布包已生成且非空（管理系统_' + readV() + '.zip）');
-ok(String(r.stdout).includes('管理系统_' + readV()), '输出里带版本号信息');
+const vAuto1 = readV();
+ok(vAuto1 !== 'V2.0.0-M1-5' && /^V\d+\.\d+\.\d+-M1-\d+$/.test(vAuto1), '版本号自动推算递增（' + vAuto1 + '，不等于沙箱起始版本）');
+const relZip = path.join(RELEASE_OUT, '管理系统_' + vAuto1 + '.zip');
+ok(fs.existsSync(relZip) && fs.statSync(relZip).size > 100, '发布包已生成且非空（管理系统_' + vAuto1 + '.zip）');
+ok(String(r.stdout).includes('管理系统_' + vAuto1), '输出里带版本号信息');
 r = runRelease();
-ok(r.status !== 0 && String(r.stderr).includes('老包不覆盖'), '同一版本重复打包被拒绝（老包不覆盖）');
+const vAuto2 = readV();
+ok(r.status === 0 && vAuto2 !== vAuto1, '再次打包 → 版本号继续自动递增（' + vAuto1 + ' → ' + vAuto2 + '），不会重复产出同版本');
+ok(fs.existsSync(path.join(RELEASE_OUT, '管理系统_' + vAuto1 + '.zip')) &&
+   fs.existsSync(path.join(RELEASE_OUT, '管理系统_' + vAuto2 + '.zip')), '两个版本包并存（新包不覆盖老包）');
 
 console.log('\n== 清理与汇总 ==');
 fs.rmSync(ROOT, { recursive: true, force: true });

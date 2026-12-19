@@ -168,6 +168,12 @@ console.log('=== 6. 捆包标签：区域大数字 + 成品尺寸 + Excel 区域
   ok(T.bundleAreaDigits(mixed) === '3|5|8', '混区域：003/005/008 → 3|5|8');
   ok(T.bundleAreaDigits(mkB(7, [{ area: '沙发背景', qtyIn: 1 }])) === '', '无数字前缀区域 → 不印大数字');
   ok(T.bundleAreaDigits(mkB(8, [{ area: '010门板', qtyIn: 1 }, { area: '2护墙', qtyIn: 1 }])) === '10|2', '前导零去掉（010→10）');
+  /* 包数=捆号本身（业务真源），单捆打印/任意子集打印都正确（不能取打印列表下标） */
+  T.setState({ panels: [], meta: { order_name_src: '测试单' }, order: { order_no: '261207-209' } });
+  const oneOnly = T.bundleLabelPayloads([mkB(5, [{ area: '003沙发背景', qtyIn: 1 }])]);
+  ok(oneOnly[0].packNo === 5, '单捆打印 B005 → 包数「第5包」（不再错误显示第1包）');
+  const subset = T.bundleLabelPayloads([mkB(3, [{ area: 'a', qtyIn: 1 }]), mkB(7, [{ area: 'b', qtyIn: 1 }])]);
+  ok(subset[0].packNo === 3 && subset[1].packNo === 7, '任意子集打印 → 包数=各自捆号（B003/B007）');
   /* 尺寸：优先最新板件行 finish_l/finish_w，回退快照 finishL/finishW，再回退开料 L×W */
   T.setState({
     panels: [

@@ -578,7 +578,9 @@
       title: bundleNoStr(b.bundle_no) + ' ' + ((meta && meta.order_name_src) || order.order_no || ''),
       orderNo: order.order_no || '', customer: order.customer || '',
       bigNum: bundleAreaDigits(b),
-      packNo: idx + 1, panelCount: JSON.parse(b.panels_json || '[]').reduce((s, x) => s + x.qtyIn, 0),
+      /* 包数=捆号本身（B005→第5包，业务真源）；不能用打印列表下标——单捆打印时下标恒为 0 会永远显示「第1包」 */
+      packNo: (function () { const n = parseInt(b.bundle_no, 10); return isNaN(n) ? idx + 1 : n; })(),
+      panelCount: JSON.parse(b.panels_json || '[]').reduce((s, x) => s + x.qtyIn, 0),
       panels: bundleRowsOf(b),
     }));
   }
@@ -1757,7 +1759,7 @@
     _test: {
       renderFilterBar, evalCond, filterPanels, PK_FILTER_FIELDS, editBundleDialog,
       renderScan, renderPending, renderEntries, renderDraft, setBanner, voiceTemplate, buildSpeakText, decEntry,
-      bundleAreaDigits, bundleRowsOf, exportPackingList,
+      bundleAreaDigits, bundleRowsOf, exportPackingList, bundleLabelPayloads,
       setState(o) {
         if (o.panels) panels = o.panels;
         if (o.bundles) bundles = o.bundles;
