@@ -1272,7 +1272,9 @@
       if (lf && g.key.toLowerCase().indexOf(lf) < 0) return;
       visN++;
       (g.sheets || []).forEach(function (sh, si) {
-        if (state.filter && !(sh.parts || []).some(p => !exVis.has(p.pid))) return;   // 整板都是排除件 → 不显示
+        /* M1-50 fix1（用户 2026-12-19 确认）：空板（0件）不算「整板全是排除件」——
+           筛选时新增空板也要显示（用户要随时看到/删除空板）；只有「有件且全部被排除」的板才隐藏 */
+        if (state.filter && (sh.parts || []).length && !(sh.parts || []).some(p => !exVis.has(p.pid))) return;   // 有件且整板都是排除件 → 不显示
         const utilCls = sh.util >= 0.9 ? 'good' : sh.util >= 0.75 ? 'mid' : 'bad';
         // M1-38 手动序标识：行带序与锯台自动排序不一致时显示角标（纯几何判定，归一后自动消失）
         const mmBands = (sh.parts || []).length > 1 ? Nesting.sawOrderMismatch(sh, state.params.kerf) : 0;

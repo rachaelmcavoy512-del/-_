@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>捆包标签改版预览 · 区域大数字</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Microsoft YaHei", Arial; background: #e8ebef; padding: 24px; }
+  h2 { font-size: 16px; margin: 18px 0 6px; color: #1a2a3a; }
+  p.tip { font-size: 13px; color: #666; margin-bottom: 14px; }
+  .row3 { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+
+  /* ===== 捆包标签 100×100mm 实际比例（屏幕 1mm≈3.78px） ===== */
+  .label { width: 100mm; height: 100mm; border: 0.4mm solid #000; padding: 3mm; position: relative; background: #fff; display: flex; flex-direction: column; overflow: hidden; }
+  .title { font-size: 6mm; font-weight: bold; text-align: center; border-bottom: 0.4mm solid #000; padding-bottom: 1.2mm; margin-bottom: 1.2mm; word-break: break-all; }
+  .row { font-size: 3.4mm; line-height: 1.45; margin: 0.7mm 0; word-break: break-all; position: relative; z-index: 2; }
+  table { width: 100%; border-collapse: collapse; margin-top: 1mm; font-size: 2.7mm; table-layout: fixed; }
+  th, td { border: 0.3mm solid #000; padding: 0.6mm; text-align: left; word-break: break-all; }
+  th { background: #f0f0f0; }
+
+  /* ===== 大号空心区域数字 ===== */
+  .big-wrap { position: absolute; top: 17mm; right: 4mm; text-align: center; z-index: 1; }
+  .big-wrap .cap { font-size: 3mm; font-weight: bold; color: #000; margin-bottom: 0.8mm; }
+  .big-wrap .d { font-weight: bold; color: #fff; letter-spacing: -0.05em; line-height: 1; font-size: 20mm;
+    text-shadow: 0.028em 0.028em 0 #000, -0.028em 0.028em 0 #000, 0.028em -0.028em 0 #000, -0.028em -0.028em 0 #000, 0.04em 0 0 #000, -0.04em 0 0 #000, 0 0.04em 0 #000, 0 -0.04em 0 #000; }
+  .big-wrap.small .d { font-size: 11mm; }
+  .pos-center { top: 30mm; left: 0; width: 100%; text-align: center; font-size: 30mm; }
+  .small-note { font-size: 11px; color: #333; background: #fffbe6; border: 1px solid #ffe58f; border-radius: 6px; padding: 8px 12px; max-width: 380px; line-height: 1.8; }
+</style>
+</head>
+<body>
+<h2>方案 A：大数字印在右上空白处（推荐——完全不压明细和文字）</h2>
+<p class="tip">去掉了「成捆时间」行；订单号/客户/包数照旧；明细表不动。区域数字从区域名前面抽取、去前导零（003→3）。</p>
+<div class="row3">
+
+  <!-- A1 单区域 -->
+  <div class="label">
+    <div class="big-wrap"><div class="cap">区域</div><div class="d">3</div></div>
+    <div class="title">B005 26-12508宁波保利印江南42-605油漆</div>
+    <div class="row"><b>订单号:</b>261207-209</div>
+    <div class="row"><b>客户:</b>研佳美学娟姐</div>
+    <div class="row"><b>包数:</b>第5包　板件：4件</div>
+    <table>
+      <thead><tr><th style="width:18%">区域</th><th style="width:30%">名称</th><th style="width:26%">尺寸</th><th style="width:8%">数</th><th style="width:18%">条码</th></tr></thead>
+      <tbody>
+        <tr><td>003沙发背景</td><td>046⑦L型收口条05</td><td>2468×48×18</td><td>1</td><td>608227429622</td></tr>
+        <tr><td>003沙发背景</td><td>046⑦L型收口条05</td><td>2468×48×18</td><td>1</td><td>608227429623</td></tr>
+        <tr><td>003沙发背景</td><td>036⑦L型收口条0301</td><td>2468×68×18</td><td>1</td><td>608227455632</td></tr>
+        <tr><td>003沙发背景</td><td>035⑦L型收口条0101</td><td>2468×68×18</td><td>1</td><td>608227443621</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- A2 双区域 -->
+  <div class="label">
+    <div class="big-wrap"><div class="cap">区域</div><div class="d">3|5</div></div>
+    <div class="title">B006 26-12508宁波保利印江南42-605油漆</div>
+    <div class="row"><b>订单号:</b>261207-209</div>
+    <div class="row"><b>客户:</b>研佳美学娟姐</div>
+    <div class="row"><b>包数:</b>第6包　板件：5件</div>
+    <table>
+      <thead><tr><th style="width:18%">区域</th><th style="width:30%">名称</th><th style="width:26%">尺寸</th><th style="width:8%">数</th><th style="width:18%">条码</th></tr></thead>
+      <tbody>
+        <tr><td>003沙发背景</td><td>035⑦L型收口条0101</td><td>2468×68×18</td><td>1</td><td>608227443622</td></tr>
+        <tr><td>003沙发背景</td><td>045⑦L型收口条0401</td><td>2468×68×18</td><td>1</td><td>608227448635</td></tr>
+        <tr><td>005过道衣柜</td><td>025⑦L型收口条0202</td><td>2468×58×18</td><td>1</td><td>608227433618</td></tr>
+        <tr><td>005过道衣柜</td><td>025⑦L型收口条0203</td><td>2468×58×18</td><td>1</td><td>608227433619</td></tr>
+        <tr><td>008主卧衣柜</td><td>015⑦L型收口条0102</td><td>2468×38×18</td><td>1</td><td>608227436611</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- A3 多区域自动缩小示例 -->
+  <div class="label">
+    <div class="big-wrap small"><div class="cap">区域</div><div class="d">3|5|8|12|15</div></div>
+    <div class="title">B007 26-12508宁波保利印江南42-605油漆</div>
+    <div class="row"><b>订单号:</b>261207-209</div>
+    <div class="row"><b>客户:</b>研佳美学娟姐</div>
+    <div class="row"><b>包数:</b>第7包　板件：6件</div>
+    <table>
+      <thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead>
+      <tbody>
+        <tr><td>003沙发背景</td><td>035⑦L型收口条0101</td><td>2440×40</td><td>608227443622</td></tr>
+        <tr><td>005过道衣柜</td><td>025⑦L型收口条0202</td><td>2440×30</td><td>608227433618</td></tr>
+        <tr><td>008主卧衣柜</td><td>015⑦L型收口条0102</td><td>2440×20</td><td>608227436611</td></tr>
+        <tr><td>012书柜</td><td>055⑦L型收口条0601</td><td>2440×40</td><td>608227436612</td></tr>
+        <tr><td>015玄关柜</td><td>065⑦L型收口条0701</td><td>2440×40</td><td>608227436613</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="small-note">方案 A 说明（已按你反馈更新）：<br>· 大数字上方加「区域」小字标注，师傅一眼知道这是区域号<br>· 混区域印 3|5（不带括号）<br>· 区域太多时数字串自动整体缩小（示例第 3 张：5 个区域缩到 11mm）<br>· 去掉了「成捆时间」；尺寸=成品长×宽；无「数」列，条码不换行</div>
+</div>
+
+<h2>方案 B：大数字整张居中做水印（像板件标签那样压在内容后面）</h2>
+<p class="tip">数字更大（30mm），但会压到订单号/包数和明细表（空心所以还能读），风格和板件标签完全一致。</p>
+<div class="row3">
+
+  <!-- B1 单区域居中水印 -->
+  <div class="label">
+    <div class="big-wrap"><div class="cap">区域</div><div class="d">3</div></div>
+    <div class="title">B005 26-12508宁波保利印江南42-605油漆</div>
+    <div class="row"><b>订单号:</b>261207-209</div>
+    <div class="row"><b>客户:</b>研佳美学娟姐</div>
+    <div class="row"><b>包数:</b>第5包　板件：4件</div>
+    <table>
+      <thead><tr><th style="width:18%">区域</th><th style="width:30%">名称</th><th style="width:26%">尺寸</th><th style="width:8%">数</th><th style="width:18%">条码</th></tr></thead>
+      <tbody>
+        <tr><td>003沙发背景</td><td>046⑦L型收口条05</td><td>2468×48×18</td><td>1</td><td>608227429622</td></tr>
+        <tr><td>003沙发背景</td><td>046⑦L型收口条05</td><td>2468×48×18</td><td>1</td><td>608227429623</td></tr>
+        <tr><td>003沙发背景</td><td>036⑦L型收口条0301</td><td>2468×68×18</td><td>1</td><td>608227455632</td></tr>
+        <tr><td>003沙发背景</td><td>035⑦L型收口条0101</td><td>2468×68×18</td><td>1</td><td>608227443621</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- B2 双区域居中水印 -->
+  <div class="label">
+    <div class="big-wrap"><div class="cap">区域</div><div class="d">3|5</div></div>
+    <div class="title">B006 26-12508宁波保利印江南42-605油漆</div>
+    <div class="row"><b>订单号:</b>261207-209</div>
+    <div class="row"><b>客户:</b>研佳美学娟姐</div>
+    <div class="row"><b>包数:</b>第6包　板件：5件</div>
+    <table>
+      <thead><tr><th style="width:18%">区域</th><th style="width:30%">名称</th><th style="width:26%">尺寸</th><th style="width:8%">数</th><th style="width:18%">条码</th></tr></thead>
+      <tbody>
+        <tr><td>003沙发背景</td><td>035⑦L型收口条0101</td><td>2468×68×18</td><td>1</td><td>608227443622</td></tr>
+        <tr><td>005过道衣柜</td><td>025⑦L型收口条0202</td><td>2468×58×18</td><td>1</td><td>608227433618</td></tr>
+        <tr><td>005过道衣柜</td><td>025⑦L型收口条0203</td><td>2468×58×18</td><td>1</td><td>608227433619</td></tr>
+        <tr><td>008主卧衣柜</td><td>015⑦L型收口条0102</td><td>2468×38×18</td><td>1</td><td>608227436611</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="small-note">两版的共同改动：<br>· 「成捆时间」行已删除<br>· 明细表结构/尺寸字段/条码不动<br>· 明细多自动分页，每页都带大数字<br>· 「导出打包清单 Excel」另加「区域汇总」sheet（区域/包数/捆号/件数）——订单打完后导出来就知道每个区域几包</div>
+</div>
+</body>
+</html>

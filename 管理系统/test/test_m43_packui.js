@@ -154,6 +154,64 @@ console.log('=== 5. 语音播报模板（系统设置可配） ===');
   ok(T.voiceTemplate() === '', '模板可留空（只响蜂鸣）');
 }
 
+/* ===== 6. 捆包标签改版：区域大数字 + 成品尺寸（M1-49） ===== */
+console.log('=== 6. 捆包标签：区域大数字 + 成品尺寸 + Excel 区域汇总 ===');
+{
+  const mkB = (bn, items) => ({ id: bn, bundle_no: bn, panels_json: JSON.stringify(items) });
+  const single = mkB(5, [{ panelId: 1, area: '003沙发背景', name: '收口条', L: 2468, W: 68, T: 18, qtyIn: 1 }]);
+  const mixed = mkB(6, [
+    { panelId: 2, area: '003沙发背景', name: 'a', L: 1, W: 1, T: 18, qtyIn: 1 },
+    { panelId: 2, area: '005过道衣柜', name: 'b', L: 1, W: 1, T: 18, qtyIn: 2 },
+    { panelId: 2, area: '008主卧衣柜', name: 'c', L: 1, W: 1, T: 18, qtyIn: 1 },
+  ]);
+  ok(T.bundleAreaDigits(single) === '3', '单区域：003沙发背景 → 大数字 3');
+  ok(T.bundleAreaDigits(mixed) === '3|5|8', '混区域：003/005/008 → 3|5|8');
+  ok(T.bundleAreaDigits(mkB(7, [{ area: '沙发背景', qtyIn: 1 }])) === '', '无数字前缀区域 → 不印大数字');
+  ok(T.bundleAreaDigits(mkB(8, [{ area: '010门板', qtyIn: 1 }, { area: '2护墙', qtyIn: 1 }])) === '10|2', '前导零去掉（010→10）');
+  /* 尺寸：优先最新板件行 finish_l/finish_w，回退快照 finishL/finishW，再回退开料 L×W */
+  T.setState({
+    panels: [
+      P(1, { finish_l: 2440, finish_w: 40 }),
+    ],
+    draft: null,
+  });
+  const rows1 = T.bundleRowsOf(single);
+  ok(rows1[0].size === '2440×40', '尺寸=成品长×宽（来自最新板件行 2440×40，不再是开料尺寸）');
+  const rows2 = T.bundleRowsOf(mkB(9, [{ panelId: 999, finishL: 2400, finishW: 50, L: 2468, W: 68, T: 18, qtyIn: 1 }]));
+  ok(rows2[0].size === '2400×50', '板件行缺失时回退快照 finishL/finishW');
+  const rows3 = T.bundleRowsOf(mkB(10, [{ panelId: 999, L: 2468, W: 68, T: 18, qtyIn: 1 }]));
+  ok(rows3[0].size === '2468×68', '连快照都没有时回退开料 L×W');
+  /* Excel 区域汇总 sheet */
+  let captured = null;
+  const XLSXMock = {
+    utils: {
+      aoa_to_sheet: aoa => ({ aoa }),
+      book_new: () => ({}),
+      book_append_sheet: (wb, ws, name) => { captured = captured || {}; captured[name] = ws.aoa; },
+    },
+    writeFile: () => { },
+  };
+  w.XLSX = XLSXMock;
+  T.setState({
+    panels: [],
+    bundles: [mkB(1, [{ area: '003沙发背景', qtyIn: 2 }, { area: '005过道衣柜', qtyIn: 1 }]), mkB(3, [{ area: '003沙发背景', qtyIn: 3 }])],
+    order: { order_no: '261207-209' },
+    meta: { order_name_src: '测试单' },
+  });
+  T.exportPackingList();
+  ok(captured && captured['打包清单'], '原「打包清单」sheet 保留');
+  const s2 = captured && captured['区域汇总'];
+  ok(!!s2, 'Excel 新增「区域汇总」sheet');
+  if (s2) {
+    ok(s2[0].length === 1 && String(s2[0][0]).indexOf('测试单') >= 0, '区域汇总首行=订单名标题（26-12508 同款格式）');
+    ok(s2[1].join(',') === '区域,包数,捆号（第几包）,板件件数', '表头：区域/包数/捆号（第几包）/板件件数');
+    const r003 = s2.find(r => r[0] === '003沙发背景'), r005 = s2.find(r => r[0] === '005过道衣柜');
+    ok(r003 && r003[1] === 2 && r003[2] === 'B001、B003' && r003[3] === 5, '003沙发背景：2 包（B001、B003）5 件');
+    ok(r005 && r005[1] === 1 && r005[2] === 'B001' && r005[3] === 1, '005过道衣柜：1 包（混区域捆各计 1 包）');
+  }
+  delete w.XLSX;
+}
+
 /* ---------- 汇总 ---------- */
 setTimeout(() => {
   console.log('\n===== 结果：' + pass.length + ' 过 / ' + fail.length + ' 败 =====');

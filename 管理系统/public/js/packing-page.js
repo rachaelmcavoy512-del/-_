@@ -548,18 +548,36 @@
     if (!confirm('共 ' + list.length + ' 种板件，按剩余数量共 ' + total + ' 张板件标签，确定全部打印吗？')) return;
     printPanelLabels(list.map(p => ({ src_json: p.src_json, name: p.name, L: p.L, W: p.W, T: p.T, material: p.material, color: p.color, cabinet: p.cabinet, module: p.module, note: p.note, panel_no: p.panel_no, pid: p.pid, qrcode: p.qrcode, barcode: p.barcode, finish_l: p.finish_l, finish_w: p.finish_w, edge: p.edge, grain: p.grain, grain_group: p.grain_group, qty: p.qty - p.packed_qty })));
   }
+  /* 捆包标签明细行：尺寸=成品长×成品宽（优先数据库最新板件行 finish，旧快照缺失回退开料 L×W） */
   function bundleRowsOf(b) {
-    return JSON.parse(b.panels_json || '[]').map(x => ({
-      area: x.area || x.module || x.cabinet || '', name: x.name,
-      size: x.L + '×' + x.W + '×' + x.T, qty: x.qtyIn, barcode: x.barcode || x.qrcode || '',
-    }));
+    const byId = {};
+    panels.forEach(p => { byId[p.id] = p; });
+    return JSON.parse(b.panels_json || '[]').map(x => {
+      const live = byId[x.panelId];
+      const fl = Number((live && live.finish_l) || x.finishL || 0), fw = Number((live && live.finish_w) || x.finishW || 0);
+      return {
+        area: x.area || x.module || x.cabinet || '', name: x.name,
+        size: (fl > 0 && fw > 0) ? fl + '×' + fw : (x.L + '×' + x.W),
+        qty: x.qtyIn, barcode: x.barcode || x.qrcode || '',
+      };
+    });
+  }
+  /* 区域大数字：取各区域名的前导数字、去前导零（003沙发背景→3），多区域用 | 连接（3|5）；无数字前缀的区域忽略 */
+  function bundleAreaDigits(b) {
+    const areas = [];
+    JSON.parse(b.panels_json || '[]').forEach(x => {
+      const a = String(x.area || x.module || x.cabinet || '').trim();
+      if (a && areas.indexOf(a) < 0) areas.push(a);
+    });
+    const digits = areas.map(a => { const m = a.match(/^(\d+)/); return m ? String(parseInt(m[1], 10)) : ''; }).filter(Boolean);
+    return digits.join('|');
   }
   function bundleLabelPayloads(list) {
     const sorted = list.slice().sort((a, b) => a.bundle_no - b.bundle_no);
     return sorted.map((b, idx) => ({
       title: bundleNoStr(b.bundle_no) + ' ' + ((meta && meta.order_name_src) || order.order_no || ''),
       orderNo: order.order_no || '', customer: order.customer || '',
-      time: String(b.created_at || '').slice(0, 16),
+      bigNum: bundleAreaDigits(b),
       packNo: idx + 1, panelCount: JSON.parse(b.panels_json || '[]').reduce((s, x) => s + x.qtyIn, 0),
       panels: bundleRowsOf(b),
     }));
@@ -583,10 +601,16 @@
       '.label-auto{width:' + W + 'mm;border:0.4mm solid #000;padding:' + pad + 'mm;display:flex;flex-direction:column;}' +
       '.label.last{page-break-after:auto;break-after:auto;}' +
       '.title{font-size:' + titleFs + 'mm;font-weight:bold;text-align:center;border-bottom:0.4mm solid #000;padding-bottom:' + (1.2 * f).toFixed(1) + 'mm;margin-bottom:' + (1.2 * f).toFixed(1) + 'mm;word-break:break-all;}' +
-      '.body{flex:1;display:flex;flex-direction:column;}' +
-      '.row{font-size:' + rowFs + 'mm;line-height:1.4;margin:' + (0.7 * f).toFixed(1) + 'mm 0;word-break:break-all;} .row b{display:inline-block;}' +
-      'table{width:100%;border-collapse:collapse;margin-top:' + (1 * f).toFixed(1) + 'mm;font-size:' + tblFs + 'mm;table-layout:fixed;}' +
+      '.big-wrap{position:absolute;top:17mm;right:4mm;text-align:center;z-index:1;white-space:nowrap;}' +
+      /* 空心描边用 text-shadow 而非 -webkit-text-stroke：后者在 Chrome 打印管线会丢（屏幕有打印无） */
+      '.big-wrap .cap{font-size:3mm;font-weight:bold;color:#000;margin-bottom:0.8mm;}' +
+      '.big-wrap .d{font-weight:bold;color:#fff;letter-spacing:-0.05em;line-height:1;font-size:20mm;' +
+      'text-shadow:0.028em 0.028em 0 #000,-0.028em 0.028em 0 #000,0.028em -0.028em 0 #000,-0.028em -0.028em 0 #000,0.04em 0 0 #000,-0.04em 0 0 #000,0 0.04em 0 #000,0 -0.04em 0 #000;}' +
+      '.body{flex:1;display:flex;flex-direction:column;position:relative;}' +
+      '.row{font-size:' + rowFs + 'mm;line-height:1.4;margin:' + (0.7 * f).toFixed(1) + 'mm 0;word-break:break-all;position:relative;z-index:2;} .row b{display:inline-block;}' +
+      'table{width:100%;border-collapse:collapse;margin-top:' + (1 * f).toFixed(1) + 'mm;font-size:' + tblFs + 'mm;table-layout:fixed;position:relative;z-index:2;}' +
       'th,td{border:0.3mm solid #000;padding:' + cellPad + 'mm;text-align:left;word-break:break-all;overflow:hidden;}' +
+      'td.bc{white-space:nowrap;}' +
       'th{background:#f0f0f0;}' +
       '</style></head><body>' +
       '<div id="measure" class="measure">' +
@@ -594,20 +618,18 @@
       '<div class="label-auto" id="mMulti"><div class="title" id="tMulti">X</div><div class="body">' +
       '<div class="row"><b>订单号:</b><span id="oMulti">X</span></div>' +
       '<div class="row"><b>包数:</b>第99包　板件：999件　明细 9/9</div>' +
-      '<div class="row"><b>成捆时间:</b>2026-12-07 12:05</div>' +
-      '<table><thead><tr><th style="width:18%">区域</th><th style="width:30%">名称</th><th style="width:26%">尺寸</th><th style="width:8%">数</th><th style="width:18%">条码</th></tr></thead><tbody id="bMulti"></tbody></table>' +
+      '<table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody id="bMulti"></tbody></table>' +
       '</div></div>' +
       '<div class="label-auto" id="mSingle"><div class="title" id="tSingle">X</div><div class="body">' +
       '<div class="row"><b>订单号:</b><span id="oSingle">X</span></div>' +
       '<div class="row"><b>客户:</b><span id="cSingle">X</span></div>' +
       '<div class="row"><b>包数:</b>第99包　板件：999件</div>' +
-      '<div class="row"><b>成捆时间:</b>2026-12-07 12:05</div>' +
-      '<table><thead><tr><th style="width:18%">区域</th><th style="width:30%">名称</th><th style="width:26%">尺寸</th><th style="width:8%">数</th><th style="width:18%">条码</th></tr></thead><tbody id="bSingle"></tbody></table>' +
+      '<table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody id="bSingle"></tbody></table>' +
       '</div></div></div><div id="out"></div>' +
       '<script>' +
       'window.__D__ = ' + payload + ';' +
       'function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c];});}' +
-      'function rowHtml(p){return "<tr><td>"+esc(p.area)+"</td><td>"+esc(p.name)+"</td><td>"+esc(p.size)+"</td><td>"+esc(p.qty)+"</td><td>"+esc(p.barcode)+"</td></tr>";}' +
+      'function rowHtml(p){return "<tr><td>"+esc(p.area)+"</td><td>"+esc(p.name)+"</td><td>"+esc(p.size)+"</td><td class=\\"bc\\">"+esc(p.barcode)+"</td></tr>";}' +
       'function run(){' +
       'var D=window.__D__;' +
       'var allPanels=[];D.list.forEach(function(b){allPanels=allPanels.concat(b.panels);});' +
@@ -621,21 +643,24 @@
       'var fixedSingle=document.getElementById("mSingle").offsetHeight;' +
       'var perMulti=Math.max(1,Math.floor((Hpx-fixedMulti-safety)/maxRow));' +
       'var perSingle=Math.max(1,Math.floor((Hpx-fixedSingle-safety)/maxRow));' +
-      'var head="<thead><tr><th style=\\"width:18%\\">区域</th><th style=\\"width:30%\\">名称</th><th style=\\"width:26%\\">尺寸</th><th style=\\"width:8%\\">数</th><th style=\\"width:18%\\">条码</th></tr></thead>";' +
+      'var head="<thead><tr><th style=\\"width:22%\\">区域</th><th style=\\"width:34%\\">名称</th><th style=\\"width:18%\\">尺寸</th><th style=\\"width:26%\\">条码</th></tr></thead>";' +
       'var pages=[];' +
       'D.list.forEach(function(b){' +
       'var N=b.panels.length,bPages,per;' +
       'if(N<=perSingle){bPages=1;per=N;}else{per=perMulti;bPages=Math.ceil(N/per);}' +
+      /* 区域大数字字号：按字符数确定性计算（20mm 上限、6mm 下限），长串自动整体缩小 */
+      'var fs=20;' +
+      'if(b.bigNum){fs=Math.max(6,Math.min(20,Math.floor((D.W-12)/(0.62*b.bigNum.length)*10)/10));}' +
       'for(var pi=0;pi<bPages;pi++){' +
       'var slice=b.panels.slice(pi*per,pi*per+per);' +
       'var info="<div class=\\"row\\"><b>订单号:</b>"+esc(b.orderNo)+"</div>";' +
       'if(bPages===1&&b.customer)info+="<div class=\\"row\\"><b>客户:</b>"+esc(b.customer)+"</div>";' +
       'info+="<div class=\\"row\\"><b>包数:</b>第"+b.packNo+"包　板件："+b.panelCount+"件"+(bPages>1?"　明细 "+(pi+1)+"/"+bPages:"")+"</div>";' +
-      'if(b.time)info+="<div class=\\"row\\"><b>成捆时间:</b>"+esc(b.time)+"</div>";' +
-      'pages.push("<div class=\\"label\\"><div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\">"+info+"<table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table></div></div>");' +
+      'pages.push("<div class=\\"label\\">"+(b.bigNum?"<div class=\\"big-wrap\\"><div class=\\"cap\\">区域</div><div class=\\"d\\" style=\\"font-size:"+fs+"mm\\">"+esc(b.bigNum)+"</div></div>":"")+"<div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\">"+info+"<table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table></div></div>");' +
       '}' +
       '});' +
       'if(pages.length>0)pages[pages.length-1]=pages[pages.length-1].replace("<div class=\\"label\\">","<div class=\\"label last\\">");' +
+      'document.getElementById("out").innerHTML=pages.join("");' +
       'document.getElementById("measure").style.display="none";' +
       'document.getElementById("out").innerHTML=pages.join("");' +
       'setTimeout(function(){window.print();},150);' +
@@ -1556,7 +1581,8 @@
       '<button class="np-btn" id="ps-voice-test">🔊 试听</button> <span class="hint">试听用示例板件数据，需电脑接了音箱/耳机</span></div>' +
       '<div class="card"><h3 style="margin-top:0">说明</h3>' +
       '<p class="hint">· 板件标签与排版标签同一版式（885×531 热敏），数据来自清单全字段，打包打的和排版打的完全一样。</p>' +
-      '<p class="hint">· 捆包标签为老打包软件原版式（捆号+订单名标题、订单号、客户、包数、区域/名称/尺寸/数/条码表格），超行自动分页续打。</p>' +
+      '<p class="hint">· 捆包标签为老打包软件原版式（捆号+订单名标题、订单号、客户、包数、区域大数字+区域/名称/尺寸/条码表格），超行自动分页续打，每页带区域大数字。</p>' +
+      '<p class="hint">· <b>打印机分工建议</b>：浏览器会记住"上次使用的打印机"——建议用 <b>Chrome 专打板件标签、Edge 专打捆包标签</b>，各自打一次选好打印机后，以后打印时目的地自动就是上次那台（网页无权自动切换打印机，这是浏览器安全限制；弹窗里选好直接回车即可）。</p>' +
       '<p class="hint">· 板件全部打包完成后订单自动锁定防误改；解锁需要管理员账号。</p></div>';
     $('ps-save').onclick = async () => {
       try {
@@ -1661,8 +1687,31 @@
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, '打包清单');
+    /* 区域汇总（工地分货用）：一捆涉及多个区域时，每个区域各计 1 包（捆号两边都会列出） */
+    const byArea = {};
+    bundles.slice().sort((a, b) => a.bundle_no - b.bundle_no).forEach(b => {
+      JSON.parse(b.panels_json || '[]').forEach(x => {
+        const area = x.area || x.module || x.cabinet || '(未填区域)';
+        if (!byArea[area]) byArea[area] = { packs: 0, bnos: [], panels: 0 };
+        const rec = byArea[area];
+        rec.panels += x.qtyIn || 0;
+      });
+      const areas = [];
+      JSON.parse(b.panels_json || '[]').forEach(x => {
+        const area = x.area || x.module || x.cabinet || '(未填区域)';
+        if (areas.indexOf(area) < 0) areas.push(area);
+      });
+      areas.forEach(area => { byArea[area].packs++; byArea[area].bnos.push(bundleNoStr(b.bundle_no)); });
+    });
+    const aoa2 = [(meta && meta.order_name_src) ? [meta.order_name_src + '　区域汇总'] : ['区域汇总'],
+      ['区域', '包数', '捆号（第几包）', '板件件数']].concat(
+      Object.keys(byArea).sort().map(area => [area, byArea[area].packs, byArea[area].bnos.join('、'), byArea[area].panels]));
+    const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
+    ws2['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }];
+    ws2['!cols'] = [{ wch: 16 }, { wch: 8 }, { wch: 42 }, { wch: 10 }];
+    XLSX.utils.book_append_sheet(wb, ws2, '区域汇总');
     XLSX.writeFile(wb, (order.order_no || '订单') + '_打包清单.xlsx');
-    toast('打包清单已导出');
+    toast('打包清单已导出（含区域汇总 sheet）');
   }
   function exportPanels() {
     if (!panels.length) { toast('没有可导出的板件', 1); return; }
@@ -1708,6 +1757,7 @@
     _test: {
       renderFilterBar, evalCond, filterPanels, PK_FILTER_FIELDS, editBundleDialog,
       renderScan, renderPending, renderEntries, renderDraft, setBanner, voiceTemplate, buildSpeakText, decEntry,
+      bundleAreaDigits, bundleRowsOf, exportPackingList,
       setState(o) {
         if (o.panels) panels = o.panels;
         if (o.bundles) bundles = o.bundles;
