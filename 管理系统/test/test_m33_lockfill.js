@@ -101,5 +101,40 @@ console.log('=== 5. 已落位件（带 w/h/rot）按原朝向回填 ===');
     '已落位件按 w×h 原朝向直接回填（不再重新定朝向）');
 }
 
+console.log('=== 6. M1-51 方案A：order=desc 大件优先回填（用户 2026-12-21 确认） ===');
+{
+  const mk2 = () => { const sh = { id: 'T', L: 2440, W: 1220, parts: [], free: [{ x: 5, y: 5, w: 2430, h: 1210 }] };
+    sh.parts.push({ pid: 'L1', id: 'L1', name: '锁定件', x: 5, y: 5, w: 1200, h: 600, rot: false, L: 1200, W: 600, locked: true });
+    sh.free = Nesting._internals.subtractRect(sh.free[0], sh.parts[0], P.kerf); return sh; };
+  const sh = mk2();
+  const items = [
+    { pid: 'S1', id: 'S1', name: '小件Y', L: 300, W: 200, grain: '', data: {} },
+    { pid: 'B1', id: 'B1', name: '大件X', L: 1180, W: 600, grain: '', data: {} },
+  ];
+  const r = Nesting.fillSheets([sh], items, P, 'desc');
+  const b1 = sh.parts.find(p => p.id === 'B1'), s1 = sh.parts.find(p => p.id === 'S1');
+  ok(r.placedCount === 2 && !!b1 && !!s1, 'desc：大件小件都回填');
+  /* 大件面积大先处理——它选 waste 最小位（锁定件带尾 x=1209.5 waste=40.5 vs 新行带 y=609.5 waste=0.5
+     → 新行带更优）；随后小件 300 宽进带尾。desc 保证大件先挑位，不被小件抢占 */
+  ok(b1.y === 609.5 && Math.abs(b1.x - 5) < 0.01, 'desc：大件先处理，取得新行带最优位 (5,609.5)');
+  ok(s1.x === 1209.5 && s1.y === 5, 'desc：小件后补带尾 (1209.5,5)');
+  /* 对照：asc（默认）时小件先挑——小件占新行带（waste 最小位之一），大件被迫带尾 */
+  const sh2 = mk2();
+  const r2 = Nesting.fillSheets([sh2], JSON.parse(JSON.stringify(items)), P);
+  const b2 = sh2.parts.find(p => p.id === 'B1');
+  ok(r2.placedCount === 2 && b2.x === 1209.5 && b2.y === 5, 'asc（默认）：小件先挑新行带，大件落带尾——补排①语义不变');
+}
+
+console.log('=== 7. M1-51 修复：新行带校验件宽（超宽件拦截，防超界） ===');
+{
+  const sh = { id: 'T', L: 2440, W: 1220, parts: [
+    { pid: 'L1', id: 'L1', name: '矮占用件', x: 5, y: 5, w: 1000, h: 300, rot: false, L: 1000, W: 300, locked: true },
+  ], free: [] };
+  /* 超宽件 2500 宽：带尾 ✗（剩宽 1425 但 2500 太宽）、新行带此前不查宽度 → 会真放进 (5,309.5) 超出板宽 2440 */
+  const r = Nesting.fillSheets([sh], [{ pid: 'W1', id: 'W1', name: '超宽件', L: 2500, W: 600, grain: '', data: {} }], P);
+  ok(r.placedCount === 0, '超宽件 2500×600：新行带宽度校验拦截，不回填（防超界出板）');
+  ok(!sh.parts.some(p => p.id === 'W1'), '板上无超宽件');
+}
+
 console.log('\n=== 结果：' + pass + ' 过 / ' + fail + ' 挂 ===');
 process.exit(fail ? 1 : 0);

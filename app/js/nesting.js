@@ -918,18 +918,21 @@
    *  ① 追加到某行带末尾（x=带右缘+锯缝，y=带 y）；② 新行带紧贴堆叠（y=当前总高+锯缝，x=左缘）。
    *  旧版往 free 矩形（口袋）里塞件 → 产生行带交错/总高超界，锯台按行堆叠还原必然错位。
    *  放置后重算各板 free（挖除法），结果天然锯台可还原。 */
-  function fillSheets(targets, items, params) {
+  function fillSheets(targets, items, params, order) {
     params = Object.assign({}, DEFAULT_PARAMS, params || {});
     const kerf = Math.max(0, +params.kerf || 0);
     const tr = Math.max(0, Math.min(200, +params.trim || 0));
     const EPSF = 0.01;
     const list = (targets || []).slice();
     const pending = (items || []).slice();
-    // 小件优先（面积升序）：小件最容易塞进已有行带的剩余宽度
+    // 回填顺序（M1-51 用户 2026-12-21 确认方案A）：order='desc' 大件优先（面积降序）——
+    // 大件最依赖行带容量（带高/带尾宽度），先占位防被小件抢占导致大件几何全拦；
+    // 默认 'asc' 小件优先塞缝（未排件场景，行为不变）。
+    const desc = order === 'desc';
     pending.sort(function (a, b) {
       const av = (a.w != null && a.h != null) ? a.w * a.h : a.L * a.W;
       const bv = (b.w != null && b.h != null) ? b.w * b.h : b.L * b.W;
-      return av - bv;
+      return desc ? bv - av : av - bv;
     });
     const results = [];
     for (const it of pending) {
@@ -971,7 +974,9 @@
         const bottom = bands.length ? Math.max.apply(null, bands.map(b => Math.max.apply(null, b.map(p => p.y + p.h)))) : tr;
         const ny2 = (bands.length ? bottom + kerf : tr);
         for (const o of orients) {
-          if (ny2 + o.h <= usableB + EPSF) {
+          // M1-51 修复：新行带从左缘起排，件宽必须 ≤ 可用宽（此前未校验，超宽件靠排序顺序
+          // 巧合被拦，desc 下会真放进去导致超界——A3 2500 宽放进 2440 板实锤）
+          if (o.w <= usableR + EPSF && ny2 + o.h <= usableB + EPSF) {
             const waste = usableB - ny2 - o.h;
             if (!best || waste < best.waste) best = { sh, ti, x: tr, y: ny2, o, waste };
           }

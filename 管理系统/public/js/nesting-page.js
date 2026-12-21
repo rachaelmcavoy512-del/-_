@@ -776,10 +776,10 @@
       // ① 未排件优先（对纹件跳过）
       const unItems = (g.unplaced || []).filter(u => !u.item.grainGroup).map(u => u.item);
       const r1 = unItems.length ? Nesting.fillSheets(strippedSheets, unItems, state.params) : { placedCount: 0, results: [] };
-      // ② 新板上的小板件从小到大回填（对纹件/锁定件跳过）
+      // ② 新板上的小板件回填（对纹件/锁定件跳过；M1-51 方案A：大件优先——大件最依赖行带容量，先占位防被小件抢占）
       const mvParts = [];
       res.sheets.forEach(sh => sh.parts.forEach(p => { if (!p.grainGroup && !p.locked) mvParts.push(p); }));
-      const r2 = mvParts.length ? Nesting.fillSheets(strippedSheets, mvParts, state.params) : { placedCount: 0, results: [] };
+      const r2 = mvParts.length ? Nesting.fillSheets(strippedSheets, mvParts, state.params, 'desc') : { placedCount: 0, results: [] };
       filledN = r1.placedCount + r2.placedCount;
       if (filledN) {
         if (r1.placedCount) {
