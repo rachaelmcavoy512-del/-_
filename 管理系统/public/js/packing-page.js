@@ -599,33 +599,37 @@
       '@page { size: ' + W + 'mm ' + H + 'mm; margin: 0; }' +
       '* { box-sizing: border-box; } html,body{margin:0;padding:0;} body{font-family:"Microsoft YaHei",Arial;}' +
       '.measure{position:absolute;left:-9999px;top:0;}' +
-      '.label{width:' + W + 'mm;height:' + H + 'mm;border:0.4mm solid #000;padding:' + pad + 'mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;break-after:page;}' +
+      '.label{width:' + W + 'mm;height:' + H + 'mm;border:0.4mm solid #000;padding:' + pad + 'mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;break-after:page;position:relative;}' +
       '.label-auto{width:' + W + 'mm;border:0.4mm solid #000;padding:' + pad + 'mm;display:flex;flex-direction:column;}' +
       '.label.last{page-break-after:auto;break-after:auto;}' +
       '.title{font-size:' + titleFs + 'mm;font-weight:bold;text-align:center;border-bottom:0.4mm solid #000;padding-bottom:' + (1.2 * f).toFixed(1) + 'mm;margin-bottom:' + (1.2 * f).toFixed(1) + 'mm;word-break:break-all;}' +
-      '.big-wrap{position:absolute;top:17mm;right:4mm;text-align:center;z-index:1;white-space:nowrap;}' +
-      /* 空心描边用 text-shadow 而非 -webkit-text-stroke：后者在 Chrome 打印管线会丢（屏幕有打印无） */
-      '.big-wrap .cap{font-size:3mm;font-weight:bold;color:#000;margin-bottom:0.8mm;}' +
-      '.big-wrap .d{font-weight:bold;color:#fff;letter-spacing:-0.05em;line-height:1;font-size:20mm;' +
-      'text-shadow:0.028em 0.028em 0 #000,-0.028em 0.028em 0 #000,0.028em -0.028em 0 #000,-0.028em -0.028em 0 #000,0.04em 0 0 #000,-0.04em 0 0 #000,0 0.04em 0 #000,0 -0.04em 0 #000;}' +
+      /* 区域大数字=占位排版（2026-12-21 终稿）：数字放专属右侧格（与订单号/包数同行、文档流内），绝不裁切绝不压字；浅灰实心+强制打印精确色 */
+      '.area-row{display:flex;align-items:flex-start;} .area-row .ar-l{flex:1;min-width:0;}' +
+      '.area-row .ar-r{flex-shrink:0;text-align:center;margin-left:2mm;padding-right:1mm;}' +
+      '.area-row .cap{font-size:3mm;font-weight:bold;color:#000;margin-bottom:0.8mm;}' +
+      '.area-row .d{font-weight:bold;color:#e0e0e0;letter-spacing:-0.05em;line-height:1;-webkit-print-color-adjust:exact;print-color-adjust:exact;}' +
+      /* 明细页码：右下角（多页时测量模板预留 5mm 空行，绝不与表格重叠），无底色 */
+      '.pgno{position:absolute;bottom:0;right:0;font-size:' + rowFs + 'mm;font-weight:bold;z-index:3;}' +
       '.body{flex:1;display:flex;flex-direction:column;position:relative;}' +
       '.row{font-size:' + rowFs + 'mm;line-height:1.4;margin:' + (0.7 * f).toFixed(1) + 'mm 0;word-break:break-all;position:relative;z-index:2;} .row b{display:inline-block;}' +
       'table{width:100%;border-collapse:collapse;margin-top:' + (1 * f).toFixed(1) + 'mm;font-size:' + tblFs + 'mm;table-layout:fixed;position:relative;z-index:2;}' +
       'th,td{border:0.3mm solid #000;padding:' + cellPad + 'mm;text-align:left;word-break:break-all;overflow:hidden;}' +
       'td.bc{white-space:nowrap;}' +
-      'th{background:#f0f0f0;}' +
+      'th{background:rgba(240,240,240,0.45);}' +
+      /* 打印窗顶部模板版本标记：仅屏幕可见（@media print 隐藏），用于一眼判断打印预览出自哪版模板——旧版/新版扯皮时看这里 */
+      '.pv-tip{background:#fffbe6;color:#ad6800;padding:6px 10px;font-size:13px;border-bottom:1px solid #ffe58f;font-family:"Microsoft YaHei",Arial;}' +
+      '@media print{.pv-tip{display:none;}}' +
       '</style></head><body>' +
+      '<div class="pv-tip">📌 打印模板版本 ' + (window.FMS_FE_VERSION || '未知') + ' —— 此标记只在屏幕显示、不会印在标签上；如果这里的版本号比「关于系统」里的旧，请回主页面 Ctrl+F5 刷新后重新打印。</div>' +
       '<div id="measure" class="measure">' +
       '<div class="label" id="probe"><div class="body"></div></div>' +
       '<div class="label-auto" id="mMulti"><div class="title" id="tMulti">X</div><div class="body">' +
-      '<div class="row"><b>订单号:</b><span id="oMulti">X</span></div>' +
-      '<div class="row"><b>包数:</b>第99包　板件：999件　明细 9/9</div>' +
+      '<div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b><span id="oMulti">X</span></div><div class="row"><b>包数:</b>第99包　板件：999件</div></div><div class="ar-r"><div class="cap">区域</div><div class="d" style="font-size:13mm">88</div></div></div>' +
+      '<div style="height:' + (5 * f).toFixed(1) + 'mm"></div>' +
       '<table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody id="bMulti"></tbody></table>' +
       '</div></div>' +
       '<div class="label-auto" id="mSingle"><div class="title" id="tSingle">X</div><div class="body">' +
-      '<div class="row"><b>订单号:</b><span id="oSingle">X</span></div>' +
-      '<div class="row"><b>客户:</b><span id="cSingle">X</span></div>' +
-      '<div class="row"><b>包数:</b>第99包　板件：999件</div>' +
+      '<div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b><span id="oSingle">X</span></div><div class="row"><b>客户:</b><span id="cSingle">X</span></div><div class="row"><b>包数:</b>第99包　板件：999件</div></div><div class="ar-r"><div class="cap">区域</div><div class="d" style="font-size:13mm">88</div></div></div>' +
       '<table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody id="bSingle"></tbody></table>' +
       '</div></div></div><div id="out"></div>' +
       '<script>' +
@@ -650,21 +654,20 @@
       'D.list.forEach(function(b){' +
       'var N=b.panels.length,bPages,per;' +
       'if(N<=perSingle){bPages=1;per=N;}else{per=perMulti;bPages=Math.ceil(N/per);}' +
-      /* 区域大数字字号：按字符数确定性计算（20mm 上限、6mm 下限），长串自动整体缩小 */
-      'var fs=20;' +
-      'if(b.bigNum){fs=Math.max(6,Math.min(20,Math.floor((D.W-12)/(0.62*b.bigNum.length)*10)/10));}' +
+      /* 区域大数字字号：占位排版上限 13mm（行高内完整显示），按字符数确定性缩窄 */
+      'var fs=13;' +
+      'if(b.bigNum){fs=Math.max(6,Math.min(13,Math.floor((34/(0.62*b.bigNum.length))*10)/10));}' +
       'for(var pi=0;pi<bPages;pi++){' +
       'var slice=b.panels.slice(pi*per,pi*per+per);' +
       'var info="<div class=\\"row\\"><b>订单号:</b>"+esc(b.orderNo)+"</div>";' +
       'if(bPages===1&&b.customer)info+="<div class=\\"row\\"><b>客户:</b>"+esc(b.customer)+"</div>";' +
-      'info+="<div class=\\"row\\"><b>包数:</b>第"+b.packNo+"包　板件："+b.panelCount+"件"+(bPages>1?"　明细 "+(pi+1)+"/"+bPages:"")+"</div>";' +
-      'pages.push("<div class=\\"label\\">"+(b.bigNum?"<div class=\\"big-wrap\\"><div class=\\"cap\\">区域</div><div class=\\"d\\" style=\\"font-size:"+fs+"mm\\">"+esc(b.bigNum)+"</div></div>":"")+"<div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\">"+info+"<table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table></div></div>");' +
+      'info+="<div class=\\"row\\"><b>包数:</b>第"+b.packNo+"包　板件："+b.panelCount+"件</div>";' +
+      'pages.push("<div class=\\"label\\"><div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\"><div class=\\"area-row\\"><div class=\\"ar-l\\">"+info+"</div>"+(b.bigNum?"<div class=\\"ar-r\\"><div class=\\"cap\\">区域</div><div class=\\"d\\" style=\\"font-size:"+fs+"mm\\">"+esc(b.bigNum)+"</div></div>":"")+"</div><table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table>"+(bPages>1?"<div class=\\"pgno\\">明细 "+(pi+1)+"/"+bPages+"</div>":"")+"</div></div>");' +
       '}' +
       '});' +
       'if(pages.length>0)pages[pages.length-1]=pages[pages.length-1].replace("<div class=\\"label\\">","<div class=\\"label last\\">");' +
       'document.getElementById("out").innerHTML=pages.join("");' +
       'document.getElementById("measure").style.display="none";' +
-      'document.getElementById("out").innerHTML=pages.join("");' +
       'setTimeout(function(){window.print();},150);' +
       '}' +
       'window.onload=function(){setTimeout(run,50);};' +

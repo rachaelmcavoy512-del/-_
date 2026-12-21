@@ -218,6 +218,31 @@ console.log('=== 6. 捆包标签：区域大数字 + 成品尺寸 + Excel 区域
   delete w.XLSX;
 }
 
+/* ===== 7. 捆包标签打印模板守护（2026-12-21 终稿：数字占位排版/明细预留空行） ===== */
+console.log('=== 7. 捆包标签打印模板守护 ===');
+{
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'js', 'packing-page.js'), 'utf8');
+  ok(src.includes(".label{width:' + W + 'mm;height:' + H + 'mm;border:0.4mm solid #000;padding:' + pad + 'mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;break-after:page;position:relative;}"),
+    '.label 带 position:relative（页码锚定到标签）');
+  ok(/\.area-row\{display:flex/.test(src) && /class=\\{2}"area-row/.test(src) && src.indexOf('big-wrap') < 0,
+    '大数字=占位排版（area-row 专属右侧格、文档流内，绝不裁切绝不压字；无残留 big-wrap）');
+  ok(/\.area-row \.d\{[^}]*color:#e0e0e0/.test(src) && /print-color-adjust:exact/.test(src) && src.indexOf('text-shadow') < 0,
+    '大数字颜色 = 实心 #e0e0e0 + print-color-adjust:exact（浅色不被打印管线改色）、无描边');
+  ok(src.indexOf('var fs=13;') >= 0,
+    '数字字号上限 13mm（专属行高内完整显示），长串按字符数缩窄');
+  ok(src.indexOf("(5 * f).toFixed(1)") >= 0 && /id="mMulti"/.test(src),
+    '测量模板预留 5mm 空行给「明细」页码');
+  const pg = src.match(/\.pgno\{[^}]*\}/);
+  ok(pg && pg[0].indexOf('background') < 0,
+    '明细页码无白底垫片（不再遮挡条码）');
+  ok(/th\{background:rgba\(240,240,240,0\.45\);\}/.test(src),
+    '表头底色半透明');
+  ok(/\.pgno\{position:absolute;bottom:0;right:0/.test(src),
+    '明细页码固定标签右下角');
+  ok(src.indexOf('明细 "+(pi+1)+"/"+bPages+"</div>":"")+"</div></div>"') >= 0 && src.indexOf('　明细 "+(pi+1)+"/"+bPages:""') < 0,
+    '明细 x/y 只在右下角出现，包数行不带明细');
+}
+
 /* ---------- 汇总 ---------- */
 setTimeout(() => {
   console.log('\n===== 结果：' + pass.length + ' 过 / ' + fail.length + ' 败 =====');

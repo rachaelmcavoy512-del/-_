@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>捆包标签复现（终稿：占位排版）</title>
+<style>
+@page { size: 100mm 100mm; margin: 0; }
+* { box-sizing: border-box; } html,body{margin:0;padding:0;} body{font-family:"Microsoft YaHei",Arial;background:#888;padding:10px;}
+.label{width:100mm;height:100mm;border:0.4mm solid #000;padding:3mm;background:#fff;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;break-after:page;position:relative;margin-bottom:10px;}
+.title{font-size:6mm;font-weight:bold;text-align:center;border-bottom:0.4mm solid #000;padding-bottom:1.2mm;margin-bottom:1.2mm;word-break:break-all;}
+.area-row{display:flex;align-items:flex-start;} .area-row .ar-l{flex:1;min-width:0;}
+.area-row .ar-r{flex-shrink:0;text-align:center;margin-left:2mm;padding-right:1mm;}
+.area-row .cap{font-size:3mm;font-weight:bold;color:#000;margin-bottom:0.8mm;}
+.area-row .d{font-weight:bold;color:#e0e0e0;letter-spacing:-0.05em;line-height:1;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+.pgno{position:absolute;bottom:0;right:0;font-size:3.4mm;font-weight:bold;z-index:3;}
+.body{flex:1;display:flex;flex-direction:column;position:relative;}
+.row{font-size:3.4mm;line-height:1.4;margin:0.7mm 0;word-break:break-all;position:relative;z-index:2;} .row b{display:inline-block;}
+table{width:100%;border-collapse:collapse;margin-top:1mm;font-size:2.7mm;table-layout:fixed;position:relative;z-index:2;}
+th,td{border:0.3mm solid #000;padding:0.6mm;text-align:left;word-break:break-all;overflow:hidden;}
+td.bc{white-space:nowrap;}
+th{background:rgba(240,240,240,0.45);}
+</style></head><body>
+<div class="label"><div class="title">B001 26-11457王勇-印象外滩17-1208</div><div class="body"><div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b>261119-136</div><div class="row"><b>包数:</b>第1包　板件：10件</div></div><div class="ar-r"><div class="cap">区域</div><div class="d" style="font-size:13mm">2</div></div></div><table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody><tr><td>002主卧-书房</td><td>白橡005@抽面-拉槽0101</td><td>160×603</td><td class="bc">6768712213265</td></tr><tr><td>002主卧-书房</td><td>白橡005@抽面-拉槽0202</td><td>160×603</td><td class="bc">8768712413311</td></tr><tr><td>002主卧-书房</td><td>白橡005@抽面-拉槽0303</td><td>160×603</td><td class="bc">4768712873362</td></tr><tr><td>002主卧-书房</td><td>白橡005@抽面-拉槽0404</td><td>160×603</td><td class="bc">4768713033413</td></tr><tr><td>002主卧-书房</td><td>白橡006@平板固定板1</td><td>162×498</td><td class="bc">1768713193462</td></tr><tr><td>002主卧-书房</td><td>白橡007@抽面-拉槽0501</td><td>160×629</td><td class="bc">1768713343515</td></tr><tr><td>002主卧-书房</td><td>白橡007@抽面-拉槽0602</td><td>160×629</td><td class="bc">1768713403652</td></tr></tbody></table><div class="pgno">明细 1/2</div></div></div>
+<div class="label"><div class="title">B001 26-11457王勇-印象外滩17-1208</div><div class="body"><div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b>261119-136</div><div class="row"><b>包数:</b>第1包　板件：10件</div></div><div class="ar-r"><div class="cap">区域</div><div class="d" style="font-size:13mm">2</div></div></div><table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody><tr><td>002主卧-书房</td><td>白橡008@见光板01</td><td>162×480</td><td class="bc">8768713643618</td></tr><tr><td>002主卧-书房</td><td>白橡009@见光板0201</td><td>162×480</td><td class="bc">9768713793664</td></tr><tr><td>002主卧-书房</td><td>白橡009@见光板0302</td><td>162×480</td><td class="bc">7768713933710</td></tr></tbody></table><div class="pgno">明细 2/2</div></div></div>
+</body></html>
