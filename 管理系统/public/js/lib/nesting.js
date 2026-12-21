@@ -522,9 +522,12 @@
    *      右边界护栏 + 碰撞护栏（y 严格重叠判碰撞，x 要求锯缝间距）。
    * 分组：按 y ±1 分组（与 sawexport.groupRows 完全一致——锯台看到的一条行带就是一组）。
    * anchorField（可选）：'locked' 时把 p.locked 板件也视为锚定件（renestSheet 单板重排路径）；
-   *   默认无锚定——ulock/locked 板件一样参与重建（2026-12-14 用户定：点「锯台序归一」必须
-   *   还原成与导入电子锯完全一样的排版图，锁定只保护「一键排版全部」的原位）；
-   *   组合块子件的内部 locked 锚定标记不阻止归一（否则新排版对纹带全部跳过，功能失效）。
+   *   默认（锯台序归一按钮）：**p.ulock 用户锁定带 = 锚定带，整带不归一**（M1-52 新口径，
+   *   用户 2026-12-21 确认：锁定优先级最高，锁定的板件任何排版/归一都不能动它的位置；
+   *   含锁定件的带整带保持手动布局，未锁定带正常还原锯台真实序——代价=锁定带的系统图
+   *   与锯台实际切割序不再逐毫米一致，开料现场该带以锯台屏幕为准）；
+   *   只认 p.ulock 不认 p.locked——组合块子件的内部 locked 锚定标记不阻止归一
+   *   （M1-38 字段分离：否则新排版对纹带全部跳过，功能失效）。
    * 归一后重算 sh.free（从修边后可用区挖除全部板件，与 nestOnce 同法）。
    * 返回位置实际变化的行带组数。
    */
@@ -539,7 +542,9 @@
       const g = groups.find(r => Math.abs(r[0].y - p.y) <= 1);
       if (g) g.push(p); else groups.push([p]);
     }
-    const isAnchorBand = g => anchorField === 'locked' && g.some(p => p.locked);
+    // 锚定带判定（M1-52 新口径）：renestSheet 路径（anchorField='locked'）认 p.locked 带；
+    // 锯台序归一按钮（默认）认 p.ulock 用户锁定带——整带不归一，锁定件绝对不动
+    const isAnchorBand = g => anchorField === 'locked' ? g.some(p => p.locked) : g.some(p => p.ulock);
     // 2) 每条行带生成锯台序（锚定带不动；单件带无需排序但参与堆叠）
     const plans = groups.map(function (g) {
       if (isAnchorBand(g)) return { band: g, seq: null, anchor: true };

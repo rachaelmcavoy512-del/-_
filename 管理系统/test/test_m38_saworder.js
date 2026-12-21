@@ -140,21 +140,23 @@ function xOrder(sh) { return sh.parts.slice().sort((a, b) => a.y - b.y || a.x - 
   ok(beforeTop === afterTop, '二维交错带护栏跳过：y=0 带重排会压到 y=5 带板件，保留原位');
   ok(Nesting.sawOrderMismatch(sh, 4.5) === 1, '二维交错板 mismatch 保持 1（角标保留，提示车间手动调整）');
 }
-// 1e6. 锁定板件（ulock）也参与锯台重建（2026-12-14 用户 18:56 定：点归一必须还原成锯台布局，
-//      锁定只保护「一键排版全部」）：所在行带一样被锯台序重建；renestSheet 路径（anchorField='locked'）仍保护
+// 1e6. M1-52 新口径（2026-12-21 用户确认，替代 2026-12-14 旧口径）：ulock 用户锁定带=锚定带
+//      整带不归一——锁定件绝对不动，锁定优先级最高；未锁定带正常还原锯台真实序；
+//      代价=锁定带保持手动序（mismatch 角标保留，开料现场该带以锯台屏幕为准）；
+//      renestSheet 路径（anchorField='locked'）锚定语义不变
 {
   const sh = { L: 2440, W: 1220, parts: [
-    // 上带：含用户锁定件（138 在前 148 在后，手动序）→ 照样重建为锯台序
+    // 上带：含用户锁定件（138 在前 148 在后，手动序）→ 整带冻结保持原样
     { id: 'a', x: 5, y: 5, w: 138, h: 600, ulock: true, locked: true }, { id: 'b', x: 147.5, y: 5, w: 148, h: 600 },
-    // 下带：手动序（300 在前 400 在后）→ 同样重建
+    // 下带：手动序（300 在前 400 在后）→ 无锁定，照常重建锯台序
     { id: 'c', x: 5, y: 609.5, w: 300, h: 400 }, { id: 'd', x: 309.5, y: 609.5, w: 400, h: 400 },
   ] };
   const n = Nesting.normalizeSawOrder(sh, 4.5, { trim: 5 });
   const top = sh.parts.filter(p => p.y === 5).sort((a, b) => a.x - b.x).map(p => p.w).join(',');
   const bot = sh.parts.filter(p => p.y !== 5).sort((a, b) => a.x - b.x).map(p => p.w).join(',');
-  ok(n === 2 && top === '148,138', '锁定件所在行带照样重建为锯台序：138,148 → 148,138（n=' + n + '，得到 ' + top + '）');
-  ok(bot === '400,300', '另一行带照常重建：300,400 → 400,300，且行带紧凑堆叠（y=609.5，得到 ' + bot + '）');
-  ok(Nesting.sawOrderMismatch(sh, 4.5) === 0, '重建后整板 mismatch 清零（显示=锯台）');
+  ok(top === '138,148', 'ulock 锁定带整带冻结：138,148 保持手动原样（M1-52 新口径，n=' + n + '）');
+  ok(bot === '400,300', '未锁定行带照常重建锯台序：300,400 → 400,300（y=609.5，得到 ' + bot + '）');
+  ok(Nesting.sawOrderMismatch(sh, 4.5) === 1, '锁定带保持手动序 → mismatch=1（角标保留提示车间该带以锯台为准）');
   // renestSheet 路径仍保护锚定带
   const sh2 = { L: 2440, W: 1220, parts: [
     { id: 'a', x: 5, y: 5, w: 138, h: 600, ulock: true, locked: true }, { id: 'b', x: 147.5, y: 5, w: 148, h: 600 },
@@ -331,6 +333,51 @@ if (!csvPath) {
   ok(bad.length === 1 && bad[0].trimParts && bad[0].trimParts.indexOf('压线件') >= 0, 'validateSheets：板件压修边线被检出（x=0 < trim 5）');
   const okGroups = [{ key: 'T', sheets: [ { L: 2440, W: 1220, parts: [ { id: 'a', name: '正常件', x: 5, y: 5, w: 500, h: 500 } ] } ] }];
   ok(SawExport.validateSheets(okGroups, { kerf: 4.5, trim: 5 }).length === 0, 'validateSheets：修边线内正常板零误报');
+}
+
+console.log('\n========== M1-52 新口径：ulock 用户锁定带整带不归一（用户 2026-12-21 确认） ==========');
+{
+  const P = { kerf: 4.5, minRemnant: 100, rotatable: true, trim: 5, grainCluster: false, sheetGrain: 'long' };
+  /* 场景1：带1（y=5）含 ulock 锁定件+普通件 → 整带冻结；带2（y=600）无锁定 → 正常锯台序 */
+  const sh = { id: 'T', L: 2440, W: 1220, parts: [
+    { pid: 'U1', id: 'U1', name: '锁定件', x: 800, y: 5, w: 500, h: 590, rot: false, L: 500, W: 590, ulock: true },
+    { pid: 'N1', id: 'N1', name: '带1普通件', x: 5, y: 5, w: 700, h: 300, rot: false, L: 700, W: 300 },
+    { pid: 'N2', id: 'N2', name: '带2甲', x: 5, y: 600, w: 400, h: 400, rot: false, L: 400, W: 400 },
+    { pid: 'N3', id: 'N3', name: '带2乙', x: 1200, y: 600, w: 800, h: 500, rot: false, L: 800, W: 500 },
+    { pid: 'N4', id: 'N4', name: '带2丙', x: 450, y: 600, w: 700, h: 450, rot: false, L: 700, W: 450 },
+  ], free: [] };
+  const pos0 = {};
+  sh.parts.forEach(p => pos0[p.pid] = [p.x, p.y]);
+  const n = Nesting.normalizeSawOrder(sh, P.kerf, P);
+  const pos1 = {};
+  sh.parts.forEach(p => pos1[p.pid] = [p.x, p.y]);
+  ok(JSON.stringify(pos1.U1) === JSON.stringify(pos0.U1), 'ulock 锁定件位置绝对不动（M1-52 新口径）');
+  ok(JSON.stringify(pos1.N1) === JSON.stringify(pos0.N1), '锁定带内的普通件整带冻结（带级跳过）');
+  ok(JSON.stringify(pos1.N4) !== JSON.stringify(pos0.N4) || JSON.stringify(pos1.N2) !== JSON.stringify(pos0.N2),
+    '无锁定的带2 正常归一（位置重摆）');
+  ok(pos1.N4[0] === 5 && Math.abs(pos1.N2[0] - 709.5) < 0.01 && Math.abs(pos1.N3[0] - 1114) < 0.01,
+    '带2 按锯台序重排：rest 长降序（N4,N2）→ deep 垫底带尾（N3）');
+  /* 场景2：组合块内部 locked 标记（无 ulock）不得阻止归一——M1-38 字段分离防回归 */
+  const sh2 = { id: 'T2', L: 2440, W: 1220, parts: [
+    { pid: 'G1', id: 'G1', name: '组块件1', x: 1200, y: 5, w: 500, h: 400, rot: false, L: 500, W: 400, locked: true },
+    { pid: 'G2', id: 'G2', name: '组块件2', x: 5, y: 5, w: 600, h: 400, rot: false, L: 600, W: 400, locked: true },
+  ], free: [] };
+  Nesting.normalizeSawOrder(sh2, P.kerf, P);
+  const g = {};
+  sh2.parts.forEach(p => g[p.pid] = [p.x, p.y]);
+  ok(g.G2[0] === 5 && Math.abs(g.G1[0] - 609.5) < 0.01,
+    '组合块 locked（无 ulock）不阻止归一：带内按 w 降序锯台序重摆（M1-38 防回归）');
+  /* 场景3：renestSheet 路径（anchorField='locked'）语义不变——locked 带仍锚定 */
+  const sh3 = { id: 'T3', L: 2440, W: 1220, parts: [
+    { pid: 'K1', id: 'K1', name: '锁件', x: 500, y: 5, w: 500, h: 400, rot: false, L: 500, W: 400, locked: true },
+    { pid: 'K2', id: 'K2', name: '自由件', x: 5, y: 5, w: 480, h: 400, rot: false, L: 480, W: 400 },
+  ], free: [] };
+  const k0 = JSON.parse(JSON.stringify(sh3.parts.map(p => [p.pid, p.x, p.y])));
+  Nesting.normalizeSawOrder(sh3, P.kerf, P, 'locked');
+  const k1 = {};
+  sh3.parts.forEach(p => k1[p.pid] = [p.x, p.y]);
+  const k1map = Object.fromEntries(k0.map(a => [a[0], [a[1], a[2]]]));
+  ok(JSON.stringify(k1.K1) === JSON.stringify(k1map.K1), "renestSheet 路径（anchorField='locked'）：locked 带锚定语义不变");
 }
 
 console.log('\n========== 结果: ' + pass + ' 通过, ' + fail + ' 失败 ==========');
