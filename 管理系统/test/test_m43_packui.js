@@ -226,8 +226,10 @@ console.log('=== 7. 捆包标签打印模板守护 ===');
     '.label 带 position:relative（页码锚定到标签）');
   ok(/\.area-row\{display:flex/.test(src) && /class=\\{2}"area-row/.test(src) && src.indexOf('big-wrap') < 0,
     '大数字=占位排版（area-row 专属右侧格、文档流内，绝不裁切绝不压字；无残留 big-wrap）');
-  ok(/\.area-row \.d\{[^}]*color:#e0e0e0/.test(src) && /print-color-adjust:exact/.test(src) && src.indexOf('text-shadow') < 0,
-    '大数字颜色 = 实心 #e0e0e0 + print-color-adjust:exact（浅色不被打印管线改色）、无描边');
+  ok(/\.svg-digit\{display:block/.test(src) && /fill=\\{2}"none\\{2}" stroke=\\{2}"#000/.test(src) && !/\.area-row \.d\{/.test(src),
+    '大数字=SVG 空心描边（黑描边/透明芯，热敏必出；旧浅灰文字规则已移除）');
+  ok(/stroke-width=\\{2}"8/.test(src) && /font-size=\\{2}"76/.test(src),
+    'SVG 参数：字号 76 单位、描边 8 单位（≈0.08×字号 mm）');
   ok(src.indexOf('var fs=13;') >= 0,
     '数字字号上限 13mm（专属行高内完整显示），长串按字符数缩窄');
   ok(src.indexOf("(5 * f).toFixed(1)") >= 0 && /id="mMulti"/.test(src),
