@@ -232,8 +232,8 @@ console.log('=== 7. 捆包标签打印模板守护 ===');
     'SVG 参数：字号 76 单位、描边 8 单位（≈0.08×字号 mm）');
   ok(src.indexOf('var fs=13;') >= 0,
     '数字字号上限 13mm（专属行高内完整显示），长串按字符数缩窄');
-  ok(src.indexOf("(5 * f).toFixed(1)") >= 0 && /id="mMulti"/.test(src),
-    '测量模板预留 5mm 空行给「明细」页码');
+  ok(src.indexOf("(5 * f).toFixed(1)") >= 0 && /id="mMulti"/.test(src) && /id="mSingle"/.test(src),
+    '测量模板（单页+多页）都预留 5mm 空行给「明细」页码');
   const pg = src.match(/\.pgno\{[^}]*\}/);
   ok(pg && pg[0].indexOf('background') < 0,
     '明细页码无白底垫片（不再遮挡条码）');
@@ -241,8 +241,8 @@ console.log('=== 7. 捆包标签打印模板守护 ===');
     '表头底色半透明');
   ok(/\.pgno\{position:absolute;bottom:0;right:0/.test(src),
     '明细页码固定标签右下角');
-  ok(src.indexOf('明细 "+(pi+1)+"/"+bPages+"</div>":"")+"</div></div>"') >= 0 && src.indexOf('　明细 "+(pi+1)+"/"+bPages:""') < 0,
-    '明细 x/y 只在右下角出现，包数行不带明细');
+  ok(src.indexOf('明细 "+(pi+1)+"/"+bPages+"</div>")') >= 0 && src.indexOf('bPages>1?"<div class=\\"pgno\\">明细') < 0,
+    '明细 x/y 每页都显示（含单页 1/1），无条件渲染在右下角，包数行不带明细');
 }
 
 /* ---------- 汇总 ---------- */

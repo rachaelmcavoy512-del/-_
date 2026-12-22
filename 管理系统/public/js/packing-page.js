@@ -611,7 +611,7 @@
       '.area-row .ar-r{flex-shrink:0;text-align:center;margin-left:2mm;padding-right:1mm;}' +
       '.area-row .cap{font-size:3mm;font-weight:bold;color:#000;margin-bottom:0.8mm;}' +
       '.svg-digit{display:block;}' +
-      /* 明细页码：右下角（多页时测量模板预留 5mm 空行，绝不与表格重叠），无底色 */
+      /* 明细页码：每页右下角都显示（单页=明细 1/1，多页=明细 x/y）；测量模板单页/多页都预留 5mm 空行，页码绝不与表格重叠，无底色 */
       '.pgno{position:absolute;bottom:0;right:0;font-size:' + rowFs + 'mm;font-weight:bold;z-index:3;}' +
       '.body{flex:1;display:flex;flex-direction:column;position:relative;}' +
       '.row{font-size:' + rowFs + 'mm;line-height:1.4;margin:' + (0.7 * f).toFixed(1) + 'mm 0;word-break:break-all;position:relative;z-index:2;} .row b{display:inline-block;}' +
@@ -633,6 +633,7 @@
       '</div></div>' +
       '<div class="label-auto" id="mSingle"><div class="title" id="tSingle">X</div><div class="body">' +
       '<div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b><span id="oSingle">X</span></div><div class="row"><b>客户:</b><span id="cSingle">X</span></div><div class="row"><b>包数:</b>第99包　板件：999件</div></div><div class="ar-r"><div class="cap">区域</div><div class="d" style="font-size:13mm">88</div></div></div>' +
+      '<div style="height:' + (5 * f).toFixed(1) + 'mm"></div>' +
       '<table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody id="bSingle"></tbody></table>' +
       '</div></div></div><div id="out"></div>' +
       '<script>' +
@@ -669,7 +670,7 @@
       'var info="<div class=\\"row\\"><b>订单号:</b>"+esc(b.orderNo)+"</div>";' +
       'if(bPages===1&&b.customer)info+="<div class=\\"row\\"><b>客户:</b>"+esc(b.customer)+"</div>";' +
       'info+="<div class=\\"row\\"><b>包数:</b>第"+b.packNo+"包　板件："+b.panelCount+"件</div>";' +
-      'pages.push("<div class=\\"label\\"><div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\"><div class=\\"area-row\\"><div class=\\"ar-l\\">"+info+"</div>"+(b.bigNum?"<div class=\\"ar-r\\"><div class=\\"cap\\">区域</div><div class=\\"d\\" style=\\"font-size:"+fs+"mm\\">"+esc(b.bigNum)+"</div></div>":"")+"</div><table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table>"+(bPages>1?"<div class=\\"pgno\\">明细 "+(pi+1)+"/"+bPages+"</div>":"")+"</div></div>");' +
+      'pages.push("<div class=\\"label\\"><div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\"><div class=\\"area-row\\"><div class=\\"ar-l\\">"+info+"</div>"+(b.bigNum?"<div class=\\"ar-r\\"><div class=\\"cap\\">区域</div><div class=\\"d\\" style=\\"font-size:"+fs+"mm\\">"+esc(b.bigNum)+"</div></div>":"")+"</div><table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table>"+("<div class=\\"pgno\\">明细 "+(pi+1)+"/"+bPages+"</div>")+"</div></div>");' +
       '}' +
       '});' +
       'if(pages.length>0)pages[pages.length-1]=pages[pages.length-1].replace("<div class=\\"label\\">","<div class=\\"label last\\">");' +
