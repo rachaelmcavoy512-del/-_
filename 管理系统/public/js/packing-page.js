@@ -572,6 +572,24 @@
     const digits = areas.map(a => { const m = a.match(/^(\d+)/); return m ? String(parseInt(m[1], 10)) : ''; }).filter(Boolean);
     return digits.join('|');
   }
+  /* 区域数字水印：正中央、纯黑细线空心、整串按宽度硬约束等比缩（不设下限，绝不出标签）。
+     缩放公式：vw=字数×46+30（viewBox 宽）；hmm=min(67×f, 可用宽×130/vw)；wmm=hmm×vw/130。
+     宽度上限=标签宽−10×f（默认100mm→90mm），所以 wmm 恒 ≤ 可用宽，再长的串也只是变扁，不会出框。
+     线宽固定 2/130≈1.5% 字号（板件标签水印同款细线）。 */
+  function bundleWatermark(bigNum, W, H) {
+    if (!bigNum) return null;
+    const f = Math.min(W || 100, H || 100) / 100;
+    const vw = String(bigNum).length * 46 + 30;
+    const maxW = (W || 100) - 10 * f;
+    const maxH = 67 * f;
+    const hmm = Math.min(maxH, maxW * 130 / vw);
+    const wmm = hmm * vw / 130;
+    const svg = '<svg class="wm" width="' + wmm.toFixed(2) + 'mm" height="' + hmm.toFixed(2) +
+      'mm" viewBox="0 0 ' + vw + ' 130"><text x="' + (vw / 2) + '" y="108" text-anchor="middle" ' +
+      'font-family="Arial,sans-serif" font-weight="bold" font-size="130" fill="none" stroke="#000" ' +
+      'stroke-width="2">' + String(bigNum).replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</text></svg>';
+    return { vw: vw, wmm: Number(wmm.toFixed(2)), hmm: Number(hmm.toFixed(2)), svg: svg };
+  }
   function bundleLabelPayloads(list) {
     const sorted = list.slice().sort((a, b) => a.bundle_no - b.bundle_no);
     return sorted.map((b, idx) => ({
@@ -590,6 +608,8 @@
     const f = Math.min(W, H) / 100;
     const pad = (3 * f).toFixed(1), titleFs = (6 * f).toFixed(1), rowFs = (3.4 * f).toFixed(1), tblFs = (2.7 * f).toFixed(1), cellPad = (0.6 * f).toFixed(1);
     const payloads = bundleLabelPayloads(list);
+    /* 中央水印：在 outer 侧算好 SVG（含宽度硬约束），注入 payload 供打印窗直接插入 DOM */
+    payloads.forEach(p => { p.wm = bundleWatermark(p.bigNum, W, H); });
     const payload = JSON.stringify({ W, H, pad, titleFs, rowFs, tblFs, cellPad, f, list: payloads })
       .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
     const w = window.open('', '_blank');
@@ -603,14 +623,11 @@
       '.label-auto{width:' + W + 'mm;border:0.4mm solid #000;padding:' + pad + 'mm;display:flex;flex-direction:column;}' +
       '.label.last{page-break-after:auto;break-after:auto;}' +
       '.title{font-size:' + titleFs + 'mm;font-weight:bold;text-align:center;border-bottom:0.4mm solid #000;padding-bottom:' + (1.2 * f).toFixed(1) + 'mm;margin-bottom:' + (1.2 * f).toFixed(1) + 'mm;word-break:break-all;}' +
-      /* 区域大数字=占位排版+SVG空心描边（2026-12-22 热敏定稿，方案B/板件标签「4」同款观感）：
-         热敏打印机是黑白介质，浅灰烧不出来（#e0e0e0 实测纸上消失）→ 数字必须纯黑；
-         SVG stroke 实现空心：text-stroke 会被 Chrome 打印管线丢、灰色 text-shadow 热敏不可靠，SVG 黑描边是验证过的可靠路径；
-         数字在专属右侧格（文档流内），空心也不存在盖字问题 */
-      '.area-row{display:flex;align-items:flex-start;} .area-row .ar-l{flex:1;min-width:0;}' +
-      '.area-row .ar-r{flex-shrink:0;text-align:center;margin-left:2mm;padding-right:1mm;}' +
-      '.area-row .cap{font-size:3mm;font-weight:bold;color:#000;margin-bottom:0.8mm;}' +
-      '.svg-digit{display:block;}' +
+      /* 区域大数字=正中央细线空心水印（2026-12-22 定稿，板件标签水印同款：纯黑 stroke、线宽≈字号1.5%）：
+         热敏纸只认黑白，浅灰会消失→数字必须纯黑；SVG stroke 空心是验证过的可靠路径（text-stroke 打印会丢）；
+         水印绝对居中、z-index 压在文字上层（细线只从字缝穿过，不挡阅读）；整串宽度硬约束等比缩，绝不出标签 */
+      '.area-row{display:flex;align-items:flex-start;}' +
+      '.wm{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;line-height:1;pointer-events:none;}' +
       /* 明细页码：每页右下角都显示（单页=明细 1/1，多页=明细 x/y）；测量模板单页/多页都预留 5mm 空行，页码绝不与表格重叠，无底色 */
       '.pgno{position:absolute;bottom:0;right:0;font-size:' + rowFs + 'mm;font-weight:bold;z-index:3;}' +
       '.body{flex:1;display:flex;flex-direction:column;position:relative;}' +
@@ -627,12 +644,12 @@
       '<div id="measure" class="measure">' +
       '<div class="label" id="probe"><div class="body"></div></div>' +
       '<div class="label-auto" id="mMulti"><div class="title" id="tMulti">X</div><div class="body">' +
-      '<div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b><span id="oMulti">X</span></div><div class="row"><b>包数:</b>第99包　板件：999件</div></div><div class="ar-r"><div class="cap">区域</div><div class="d" style="font-size:13mm">88</div></div></div>' +
+      '<div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b><span id="oMulti">X</span></div><div class="row"><b>包数:</b>第99包　板件：999件</div></div></div>' +
       '<div style="height:' + (5 * f).toFixed(1) + 'mm"></div>' +
       '<table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody id="bMulti"></tbody></table>' +
       '</div></div>' +
       '<div class="label-auto" id="mSingle"><div class="title" id="tSingle">X</div><div class="body">' +
-      '<div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b><span id="oSingle">X</span></div><div class="row"><b>客户:</b><span id="cSingle">X</span></div><div class="row"><b>包数:</b>第99包　板件：999件</div></div><div class="ar-r"><div class="cap">区域</div><div class="d" style="font-size:13mm">88</div></div></div>' +
+      '<div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b><span id="oSingle">X</span></div><div class="row"><b>客户:</b><span id="cSingle">X</span></div><div class="row"><b>包数:</b>第99包　板件：999件</div></div></div>' +
       '<div style="height:' + (5 * f).toFixed(1) + 'mm"></div>' +
       '<table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody id="bSingle"></tbody></table>' +
       '</div></div></div><div id="out"></div>' +
@@ -658,19 +675,13 @@
       'D.list.forEach(function(b){' +
       'var N=b.panels.length,bPages,per;' +
       'if(N<=perSingle){bPages=1;per=N;}else{per=perMulti;bPages=Math.ceil(N/per);}' +
-      /* 区域大数字字号：占位排版上限 13mm（行高内完整显示），按字符数确定性缩窄 */
-      'var fs=13;' +
-      'if(b.bigNum){fs=Math.max(6,Math.min(13,Math.floor((34/(0.62*b.bigNum.length))*10)/10));}' +
-      /* SVG 空心描边数字：viewBox 高 78、字号 76、描边 8 单位（≈0.08×字号 mm），宽=字数×46+30 */
-      'var svg="";' +
-      'if(b.bigNum){var _len=b.bigNum.length;var _vw=_len*46+30;' +
-      'svg="<svg class=\\"svg-digit\\" width=\\""+(_vw*fs*0.78/78).toFixed(2)+"mm\\" height=\\""+(fs*0.78).toFixed(2)+"mm\\" viewBox=\\"0 0 "+_vw+" 78\\"><text x=\\""+(_vw/2)+"\\" y=\\"76\\" text-anchor=\\"middle\\" font-family=\\"Arial,sans-serif\\" font-weight=\\"bold\\" font-size=\\"76\\" fill=\\"none\\" stroke=\\"#000\\" stroke-width=\\"8\\">"+esc(b.bigNum)+"</text></svg>";}' +
       'for(var pi=0;pi<bPages;pi++){' +
       'var slice=b.panels.slice(pi*per,pi*per+per);' +
       'var info="<div class=\\"row\\"><b>订单号:</b>"+esc(b.orderNo)+"</div>";' +
       'if(bPages===1&&b.customer)info+="<div class=\\"row\\"><b>客户:</b>"+esc(b.customer)+"</div>";' +
       'info+="<div class=\\"row\\"><b>包数:</b>第"+b.packNo+"包　板件："+b.panelCount+"件</div>";' +
-      'pages.push("<div class=\\"label\\"><div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\"><div class=\\"area-row\\"><div class=\\"ar-l\\">"+info+"</div>"+(b.bigNum?"<div class=\\"ar-r\\"><div class=\\"cap\\">区域</div><div class=\\"d\\" style=\\"font-size:"+fs+"mm\\">"+esc(b.bigNum)+"</div></div>":"")+"</div><table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table>"+("<div class=\\"pgno\\">明细 "+(pi+1)+"/"+bPages+"</div>")+"</div></div>");' +
+      /* 中央水印：outer 侧已算好宽度硬约束的 SVG（含细线空心），直接压在 body 内文字上层 */
+      'pages.push("<div class=\\"label\\"><div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\">"+(b.wm?b.wm.svg:"")+"<div class=\\"area-row\\"><div class=\\"ar-l\\">"+info+"</div></div><table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table>"+("<div class=\\"pgno\\">明细 "+(pi+1)+"/"+bPages+"</div>")+"</div></div>");' +
       '}' +
       '});' +
       'if(pages.length>0)pages[pages.length-1]=pages[pages.length-1].replace("<div class=\\"label\\">","<div class=\\"label last\\">");' +
@@ -1770,7 +1781,7 @@
     _test: {
       renderFilterBar, evalCond, filterPanels, PK_FILTER_FIELDS, editBundleDialog,
       renderScan, renderPending, renderEntries, renderDraft, setBanner, voiceTemplate, buildSpeakText, decEntry,
-      bundleAreaDigits, bundleRowsOf, exportPackingList, bundleLabelPayloads,
+      bundleAreaDigits, bundleRowsOf, exportPackingList, bundleLabelPayloads, bundleWatermark,
       setState(o) {
         if (o.panels) panels = o.panels;
         if (o.bundles) bundles = o.bundles;

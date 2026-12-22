@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>捆包标签 · 正中央细线空心水印数字 渲染稿</title>
+<style>
+* { box-sizing: border-box; } html,body{margin:0;padding:0;} body{font-family:"Microsoft YaHei",Arial;background:#666;padding:16px;}
+h2{color:#fff;font-size:16px;margin:18px 0 6px;}
+.tip{color:#ffe58f;font-size:13px;margin:0 0 12px;line-height:1.7;}
+.cards{display:flex;flex-wrap:wrap;gap:14px;}
+.label{width:100mm;height:100mm;border:0.4mm solid #000;padding:3mm;background:#fff;display:flex;flex-direction:column;overflow:hidden;position:relative;}
+.title{font-size:6mm;font-weight:bold;text-align:center;border-bottom:0.4mm solid #000;padding-bottom:1.2mm;margin-bottom:1.2mm;word-break:break-all;position:relative;z-index:1;}
+.area-row{display:flex;align-items:flex-start;position:relative;z-index:1;} .area-row .ar-l{flex:1;min-width:0;}
+.row{font-size:3.2mm;line-height:1.35;margin:0.5mm 0;word-break:break-all;} .row b{display:inline-block;}
+table{width:100%;border-collapse:collapse;margin-top:1mm;font-size:2.6mm;table-layout:fixed;position:relative;z-index:1;}
+th,td{border:0.3mm solid #000;padding:0.5mm;text-align:left;word-break:break-all;}
+td.bc{white-space:nowrap;}
+/* 水印数字：绝对居中，压在文字上层；细线空心（线宽≈字号的1.5%，板件标签同款） */
+.wm{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;line-height:1;pointer-events:none;}
+.pgno{position:absolute;bottom:0;right:0;font-size:3.4mm;font-weight:bold;z-index:4;}
+.cap{color:#fff;font-size:12px;max-width:100mm;line-height:1.7;margin:0;}
+.note{color:#fff;font-size:12px;max-width:820px;line-height:1.8;margin-top:18px;}
+</style></head><body>
+
+<h2>方案 C：正中央细线空心水印数字（直接压在文字上，板件标签同款）</h2>
+<p class="tip">数字放大居中、<b>纯黑细线空心</b>（线宽≈字号的 1.5%，和板件标签那个「1」完全同款），<b>直接压在文字上层</b>——细线不挡字、空心显轮廓，热敏纸纯黑必出。单区域「9」=真实数据 B010 江湾四季 009地下一层A。</p>
+<div class="cards">
+  <div>
+    <p class="cap">单区域「9」　B010 江湾四季（4 行明细）</p>
+    <div class="label">
+      <div class="title">B010 26-11466江湾四季35-1新增地下室</div>
+      <div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b>261120-144</div><div class="row"><b>客户:</b>南海锦地木作</div><div class="row"><b>包数:</b>第10包　板件：4件</div></div></div>
+      <svg class="wm" width="52mm" height="67mm" viewBox="0 0 100 130"><text x="50" y="108" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="130" fill="none" stroke="#000" stroke-width="2">9</text></svg>
+      <table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody><tr><td>009地下一层A</td><td>柜D_活动层板03</td><td>870×335</td><td class="bc">2376053602439</td></tr><tr><td>009地下一层A</td><td>柜D_活动层板01</td><td>870×335</td><td class="bc">2376072292482</td></tr><tr><td>009地下一层A</td><td>柜D_隔层板01</td><td>870×337</td><td class="bc">2375588941921</td></tr><tr><td>009地下一层A</td><td>柜D_顶板01</td><td>870×337</td><td class="bc">2375589031959</td></tr></tbody></table>
+      <div class="pgno">明细 1/1</div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">混区域「5|11」　B004 印象外滩（6 行明细）</p>
+    <div class="label">
+      <div class="title">B004 26-11457王勇-印象外滩17-1208</div>
+      <div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b>261119-136</div><div class="row"><b>包数:</b>第4包　板件：6件</div></div></div>
+      <svg class="wm" width="86mm" height="34mm" viewBox="0 0 320 130"><text x="160" y="108" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="130" fill="none" stroke="#000" stroke-width="2">5|11</text></svg>
+      <table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody><tr><td>005客厅装饰柜</td><td>收口条01</td><td>2440×40</td><td class="bc">1768712213265</td></tr><tr><td>011过道衣柜</td><td>收口条02</td><td>2440×40</td><td class="bc">1768712413311</td></tr><tr><td>005客厅装饰柜</td><td>层板03</td><td>800×300</td><td class="bc">1768712873362</td></tr><tr><td>011过道衣柜</td><td>层板04</td><td>800×300</td><td class="bc">1768713033413</td></tr><tr><td>005客厅装饰柜</td><td>顶板05</td><td>800×320</td><td class="bc">1768713193462</td></tr><tr><td>011过道衣柜</td><td>顶板06</td><td>800×320</td><td class="bc">1768713343515</td></tr></tbody></table>
+      <div class="pgno">明细 1/1</div>
+    </div>
+  </div>
+</div>
+
+<h2>极端压力测试：区域串超长（21 字符，远超真实业务）——验证绝对不出框</h2>
+<p class="tip">真实业务最多 3~5 位（9、5|11）。这里故意塞进 21 个字符，验证「宽度硬约束」：数字整体等比缩小到宽度 90mm（标签可用宽约 94mm），再长也锁死在框内，绝不出标签。代价是串越长数字越扁。</p>
+<div class="cards">
+  <div>
+    <p class="cap">21 字符极端串　宽度锁死 90mm</p>
+    <div class="label">
+      <div class="title">B099 压力测试订单-超长区域串</div>
+      <div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b>STRESS-001</div><div class="row"><b>包数:</b>第99包　板件：6件</div></div></div>
+      <svg class="wm" width="90mm" height="11.75mm" viewBox="0 0 996 130"><text x="498" y="108" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="130" fill="none" stroke="#000" stroke-width="2">5|11|3|7|9|2|8|4|6|10</text></svg>
+      <table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody><tr><td>005客厅装饰柜</td><td>收口条01</td><td>2440×40</td><td class="bc">1768712213265</td></tr><tr><td>011过道衣柜</td><td>收口条02</td><td>2440×40</td><td class="bc">1768712413311</td></tr><tr><td>005客厅装饰柜</td><td>层板03</td><td>800×300</td><td class="bc">1768712873362</td></tr><tr><td>011过道衣柜</td><td>层板04</td><td>800×300</td><td class="bc">1768713033413</td></tr><tr><td>005客厅装饰柜</td><td>顶板05</td><td>800×320</td><td class="bc">1768713193462</td></tr><tr><td>011过道衣柜</td><td>顶板06</td><td>800×320</td><td class="bc">1768713343515</td></tr></tbody></table>
+      <div class="pgno">明细 1/1</div>
+    </div>
+  </div>
+</div>
+
+<p class="note">说明：①数字=纯黑 SVG 空心描边，线宽缩到字号的 1.5%（上一版 3.8% 太粗），和板件标签那个「1」同款观感 ②数字绝对居中、放大，直接压在文字上层；细线只穿过笔画缝隙，文字仍可读 ③★ 宽度硬约束：按字符数算整串宽度，超标签可用宽（约94mm）就整体等比缩小、不设下限——再长的区域串也锁死在框内，绝不出标签（见上方 21 字符压力测试）④热敏纸纯黑必出，无灰底、无白底垫片 ⑤板件标签、排版引擎、SAW 一律不动 ⑥你定稿后我再改打印代码、跑全套测试、等你发话打包。</p>
+</body></html>

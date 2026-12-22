@@ -1,0 +1,36 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>打印模板实测·中央水印（复刻真实打印窗 DOM/CSS）</title>
+<style>
+* { box-sizing: border-box; } body{margin:0;background:#666;padding:16px;font-family:"Microsoft YaHei",Arial;}
+.cards{display:flex;flex-wrap:wrap;gap:14px;}
+.label{width:100mm;height:100mm;border:0.4mm solid #000;padding:3mm;background:#fff;display:flex;flex-direction:column;overflow:hidden;position:relative;}
+.title{font-size:6mm;font-weight:bold;text-align:center;border-bottom:0.4mm solid #000;padding-bottom:1.2mm;margin-bottom:1.2mm;word-break:break-all;position:relative;z-index:1;}
+.area-row{display:flex;position:relative;z-index:1;}
+.row{font-size:3.4mm;line-height:1.4;margin:0.7mm 0;word-break:break-all;position:relative;z-index:2;}
+table{width:100%;border-collapse:collapse;margin-top:1mm;font-size:2.7mm;table-layout:fixed;position:relative;z-index:2;}
+th,td{border:0.3mm solid #000;padding:0.6mm;text-align:left;word-break:break-all;}
+td.bc{white-space:nowrap;} th{background:rgba(240,240,240,0.45);}
+.wm{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;line-height:1;pointer-events:none;}
+.pgno{position:absolute;bottom:0;right:0;font-size:3.4mm;font-weight:bold;z-index:4;}
+.cap{color:#fff;font-size:12px;margin:0 0 6px;}
+</style></head><body>
+<div class="cards">
+  <div>
+    <p class="cap">单区域「9」　bundleWatermark 实测：39.17×67mm / viewBox 76×130</p>
+    <div class="label"><div class="title">B010 26-11466江湾四季35-1新增地下室</div><div class="body">
+      <svg class="wm" width="39.17mm" height="67.00mm" viewBox="0 0 76 130"><text x="38" y="108" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="130" fill="none" stroke="#000" stroke-width="2">9</text></svg>
+      <div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b>261120-144</div><div class="row"><b>客户:</b>南海锦地木作</div><div class="row"><b>包数:</b>第10包　板件：4件</div></div></div>
+      <table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody><tr><td>009地下一层A</td><td>柜D_活动层板03</td><td>870×335</td><td class="bc">2376053602439</td></tr><tr><td>009地下一层A</td><td>柜D_活动层板01</td><td>870×335</td><td class="bc">2376072292482</td></tr><tr><td>009地下一层A</td><td>柜D_隔层板01</td><td>870×337</td><td class="bc">2375588941921</td></tr><tr><td>009地下一层A</td><td>柜D_顶板01</td><td>870×337</td><td class="bc">2375589031959</td></tr></tbody></table>
+      <div class="pgno">明细 1/1</div>
+    </div></div>
+  </div>
+  <div>
+    <p class="cap">混区域「5|11」　bundleWatermark 实测：90×54.67mm / viewBox 214×130</p>
+    <div class="label"><div class="title">B004 26-11457王勇-印象外滩17-1208</div><div class="body">
+      <svg class="wm" width="90.00mm" height="54.67mm" viewBox="0 0 214 130"><text x="107" y="108" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="130" fill="none" stroke="#000" stroke-width="2">5|11</text></svg>
+      <div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b>261119-136</div><div class="row"><b>包数:</b>第4包　板件：6件</div></div></div>
+      <table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody><tr><td>005客厅装饰柜</td><td>收口条01</td><td>2440×40</td><td class="bc">1768712213265</td></tr><tr><td>011过道衣柜</td><td>收口条02</td><td>2440×40</td><td class="bc">1768712413311</td></tr><tr><td>005客厅装饰柜</td><td>层板03</td><td>800×300</td><td class="bc">1768712873362</td></tr><tr><td>011过道衣柜</td><td>层板04</td><td>800×300</td><td class="bc">1768713033413</td></tr><tr><td>005客厅装饰柜</td><td>顶板05</td><td>800×320</td><td class="bc">1768713193462</td></tr><tr><td>011过道衣柜</td><td>顶板06</td><td>800×320</td><td class="bc">1768713343515</td></tr></tbody></table>
+      <div class="pgno">明细 1/1</div>
+    </div></div>
+  </div>
+</div>
+</body></html>

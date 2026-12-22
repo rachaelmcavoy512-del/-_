@@ -218,20 +218,22 @@ console.log('=== 6. 捆包标签：区域大数字 + 成品尺寸 + Excel 区域
   delete w.XLSX;
 }
 
-/* ===== 7. 捆包标签打印模板守护（2026-12-21 终稿：数字占位排版/明细预留空行） ===== */
+/* ===== 7. 捆包标签打印模板守护（2026-12-22 定稿：正中央细线空心水印 + 明细每页显示） ===== */
 console.log('=== 7. 捆包标签打印模板守护 ===');
 {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'js', 'packing-page.js'), 'utf8');
   ok(src.includes(".label{width:' + W + 'mm;height:' + H + 'mm;border:0.4mm solid #000;padding:' + pad + 'mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;break-after:page;position:relative;}"),
     '.label 带 position:relative（页码锚定到标签）');
-  ok(/\.area-row\{display:flex/.test(src) && /class=\\{2}"area-row/.test(src) && src.indexOf('big-wrap') < 0,
-    '大数字=占位排版（area-row 专属右侧格、文档流内，绝不裁切绝不压字；无残留 big-wrap）');
-  ok(/\.svg-digit\{display:block/.test(src) && /fill=\\{2}"none\\{2}" stroke=\\{2}"#000/.test(src) && !/\.area-row \.d\{/.test(src),
-    '大数字=SVG 空心描边（黑描边/透明芯，热敏必出；旧浅灰文字规则已移除）');
-  ok(/stroke-width=\\{2}"8/.test(src) && /font-size=\\{2}"76/.test(src),
-    'SVG 参数：字号 76 单位、描边 8 单位（≈0.08×字号 mm）');
-  ok(src.indexOf('var fs=13;') >= 0,
-    '数字字号上限 13mm（专属行高内完整显示），长串按字符数缩窄');
+  ok(/\.wm\{position:absolute;left:50%;top:50%;transform:translate\(-50%,-50%\).*z-index:3/.test(src),
+    '大数字=正中央绝对居中水印（left/top 50% + translate），z-index 3 压在文字上层');
+  ok(src.indexOf('big-wrap') < 0 && src.indexOf('ar-r') < 0 && src.indexOf('class="wm"') >= 0,
+    '旧右侧格/big-wrap 已移除，水印 SVG 在外层生成');
+  ok(src.indexOf('(b.wm?b.wm.svg:"")') >= 0,
+    '水印 SVG 真正插入 pages.push（修复旧版只生成不用、实际印实心字的隐患）');
+  ok(src.indexOf('fill="none" stroke="#000"') >= 0 && src.indexOf('stroke-width="2"') >= 0 && src.indexOf('font-size="130"') >= 0,
+    '水印=纯黑细线空心（字号130 单位、线宽2 单位≈1.5% 字号，板件标签同款）');
+  ok(src.indexOf('maxW * 130 / vw') >= 0 && src.indexOf('Math.min(maxH, maxW * 130 / vw)') >= 0 && src.indexOf('Math.max(6,') < 0,
+    '整串宽度硬约束等比缩、无缩放下限（再长也不会出框）');
   ok(src.indexOf("(5 * f).toFixed(1)") >= 0 && /id="mMulti"/.test(src) && /id="mSingle"/.test(src),
     '测量模板（单页+多页）都预留 5mm 空行给「明细」页码');
   const pg = src.match(/\.pgno\{[^}]*\}/);
@@ -243,6 +245,30 @@ console.log('=== 7. 捆包标签打印模板守护 ===');
     '明细页码固定标签右下角');
   ok(src.indexOf('明细 "+(pi+1)+"/"+bPages+"</div>")') >= 0 && src.indexOf('bPages>1?"<div class=\\"pgno\\">明细') < 0,
     '明细 x/y 每页都显示（含单页 1/1），无条件渲染在右下角，包数行不带明细');
+}
+
+/* ===== 8. 水印缩放数值验证：绝不出标签（直接调用 bundleWatermark 纯函数） ===== */
+console.log('=== 8. 水印缩放数值验证（宽度硬约束）===');
+{
+  const bm = T.bundleWatermark;
+  const avail = (W) => W - 10 * (Math.min(W, 100) / 100);
+  // 单区域 / 混区域 / 极端长串：宽度必须 ≤ 可用宽，高度必须 ≤ 上限，且整串等比
+  [['9', 100, 100], ['5|11', 100, 100], ['1|2|3|4|5|6|7|8|9|10', 100, 100],
+   ['9', 150, 100], ['5|11|3|7|9|2|8|4|6|10', 100, 100]].forEach(([num, W, H]) => {
+    const r = bm(num, W, H);
+    ok(r && r.wmm <= avail(W) + 0.01 && r.hmm <= 67 * (Math.min(W, H) / 100) + 0.01,
+      '[' + num + '] ' + W + '×' + H + 'mm：宽 ' + r.wmm + 'mm ≤ 可用 ' + avail(W).toFixed(1) + 'mm、高 ' + r.hmm + 'mm ≤ 上限（不出框）');
+    ok(Math.abs(r.wmm / r.hmm - r.vw / 130) < 0.02,
+      '[' + num + '] 整串等比（宽高比=viewBox 比例，不拉伸变形）');
+  });
+  // 超长串：串越长高度越小（整串等比缩），但宽度始终锁在可用宽附近
+  const s1 = bm('9', 100, 100), s5 = bm('5|11', 100, 100), s21 = bm('5|11|3|7|9|2|8|4|6|10', 100, 100);
+  ok(s1.hmm >= s5.hmm && s5.hmm >= s21.hmm,
+    '字符越多水印越扁（整串等比缩），符合预期');
+  ok(s21.wmm <= avail(100) + 0.01 && s21.wmm > avail(100) - 1,
+    '21 字符极端串宽度锁死在可用宽上限（' + s21.wmm + 'mm ≈ ' + avail(100).toFixed(1) + 'mm）');
+  ok(!bm('', 100, 100) && s1.svg.indexOf('stroke-width="2"') >= 0,
+    '空区域不水印；有区域时 SVG 为细线空心');
 }
 
 /* ---------- 汇总 ---------- */
