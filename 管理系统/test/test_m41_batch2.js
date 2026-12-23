@@ -101,6 +101,14 @@ async function main() {
   ok(!!pp, '板件面板有「去向⇄」按钮');
   pp.click();
   await new Promise(r => setTimeout(r, 700));
+  /* M1-53 回写确认制：调产线后不再自动回写——黄条提示+无上传，点「立即回写」才生成 */
+  const banner = document.getElementById('npRouteBanner');
+  ok(banner && banner.style.display !== 'none' && banner.textContent.indexOf('未回写') >= 0,
+    '调产线后黄条提示「N 处未回写」（不自动生成附件版本）');
+  ok(uploads.filter(u => u.kind === 'checklist').length === 0, '未确认前不上传附件（回写确认制）');
+  const flushBtn = document.getElementById('npBtnFlushRoute');
+  ok(!!flushBtn, '黄条上有「立即回写」按钮');
+  flushBtn.click();
   await new Promise(r => setTimeout(r, 1500));
   await new Promise(r => setTimeout(r, 100));
   const upNames = uploads.filter(u => u.kind).map(u => u.kind + ':' + u.name);
@@ -345,7 +353,13 @@ async function main() {
   const srBtn = document.querySelector('button[data-act="sheetRoute"]');
   ok(!!srBtn, '板工具条有「⇄整板换线」按钮');
   srBtn.click();   /* confirm() mock = true */
-  await new Promise(r => setTimeout(r, 2200));   /* 搬板保存 + 1.2s 回写防抖 + 回写管线 */
+  await new Promise(r => setTimeout(r, 800));   /* 搬板保存 */
+  /* M1-53 回写确认制：整板换线不再自动回写——点黄条「立即回写」触发 */
+  const flush4 = document.getElementById('npBtnFlushRoute');
+  ok(!!flush4 && document.getElementById('npRouteBanner').style.display !== 'none',
+    '整板换线后黄条提示未回写（3 件条码入队）');
+  flush4.click();
+  await new Promise(r => setTimeout(r, 1600));   /* 回写管线 */
   const saved4 = JSON.parse(JSON.parse(uploads.filter(u => u.name === 'project').pop().body).json);
   const gS4 = saved4.groups.find(g => /电子锯/.test(g.key));
   const gC4 = saved4.groups.find(g => /雕刻机/.test(g.key));
@@ -486,6 +500,64 @@ async function main() {
       ok(t10.indexOf('雕刻件0') >= 0 && t10.indexOf(LONG) < 0, 'GBK 源导出改名行按 GBK 重编码且内容正确');
     }
     w.__gbkEncode = savedGbk;
+  }
+
+  /* ⑧ M1-53 回写确认制：调产线（入队）→ 点「一键排版全部」→ 完成后自动回写一次（兜底） */
+  {
+    const rect = document.querySelector('.sh-part-rect');   /* 换线后页面只剩雕刻机组 1 张卡，任取一件 */
+    ok(!!rect, '⑧ 页面有可操作的板件卡片');
+    rect.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 50));
+    const pp8 = document.getElementById('ppRoute');
+    pp8.click();
+    await new Promise(r => setTimeout(r, 300));
+    const banner8 = document.getElementById('npRouteBanner');
+    ok(banner8 && banner8.style.display !== 'none', '⑧ 黄条显示未回写');
+    /* 断言信号=回写管线被触发（管线成功路径已由场景②⑦覆盖同一管线；此处 mock 数据
+       不含反方向切换所需的全部 csv-src，管线在测试里可能报缺列——机制本身照样生效） */
+    let runCalled = false;
+    const origRun8 = w.ConvertEngine.run;
+    w.ConvertEngine.run = function (arg) { runCalled = true; return origRun8.apply(this, arguments); };
+    const nUp0 = uploads.filter(u => u.kind === 'checklist').length;
+    document.getElementById('npBtnNestAll').click();   /* 一键排版全部 → 完成后自动回写 */
+    await new Promise(r => setTimeout(r, 2500));   /* 回写管线（含可能的一次 5s 重试前段） */
+    w.ConvertEngine.run = origRun8;
+    ok(runCalled, '⑧ 点「一键排版全部」后自动触发回写管线（附件更新流程启动）');
+  }
+
+  /* ⑨ M1-53 离开拦截：未回写时切换订单 → confirm 弹窗（确定=先回写再走） */
+  {
+    const confirmCalls = [];
+    const oldConfirm = global.confirm;
+    global.confirm = (msg) => { confirmCalls.push(String(msg)); return true; };
+    w.confirm = global.confirm;
+    /* 再调一次产线制造未回写队列 */
+    const rect = document.querySelector('.sh-part-rect');
+    rect.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 50));
+    document.getElementById('ppRoute').click();
+    await new Promise(r => setTimeout(r, 300));
+    const nUp0 = uploads.filter(u => u.kind === 'checklist').length;
+    /* 打开另一个订单（mock 16=空项目）→ 应先弹离开确认并回写（15 的路由保留供回写管线用） */
+    global.fetch = async (p, o) => {
+      p = String(p);
+      if (p === '/api/orders/16') return { ok: true, json: async () => ({ order: { id: 16, order_no: 'T2', source: 'import', status: '已导入' }, files: [], items: [] }) };
+      if (p === '/api/orders/16/project') return { ok: true, json: async () => ({ project: null }) };
+      if (p === '/api/orders/15') return { ok: true, json: async () => ({ order: { id: 15, order_no: 'T1', source: 'import', status: '排版中' }, files: FILES, items: [] }) };
+      if (p.indexOf('/api/files/71') >= 0) return { ok: true, arrayBuffer: async () => ck2Buf.buffer.slice(ck2Buf.byteOffset, ck2Buf.byteOffset + ck2Buf.byteLength) };
+      if (p.indexOf('/api/files/72') >= 0) return { ok: true, arrayBuffer: async () => new TextEncoder().encode(SRC2_CSV).buffer };
+      if (p.indexOf('/api/convert/settings') >= 0) return { ok: true, json: async () => ({ rules: JSON.stringify(CE.defaultRules()) }) };
+      if (p.indexOf('/files?name=') >= 0) { uploads.push({ name: decodeURIComponent(p.split('name=')[1].split('&')[0]), kind: p.split('kind=')[1], body: o.body }); return { ok: true, json: async () => ({ version: 9 }) }; }
+      if (p.indexOf('/area-stats') >= 0) { uploads.push({ name: 'area-stats', body: o.body }); return { ok: true, json: async () => ({}) } };
+      return { ok: true, json: async () => ({}) };
+    };
+    await w.NestingPage.open(document.getElementById('main'), 16);
+    await new Promise(r => setTimeout(r, 200));
+    ok(confirmCalls.length === 1 && confirmCalls[0].indexOf('未回写') >= 0,
+      '⑨ 离开未回写订单 → 弹窗拦截（文案含「未回写」）');
+    ok(uploads.filter(u => u.kind === 'checklist').length === nUp0 + 1,
+      '⑨ 确定 → 先回写再离开（附件新版本+1）');
+    global.confirm = oldConfirm; w.confirm = oldConfirm;
   }
 
   console.log('\n=== 结果：' + pass + ' 过 / ' + fail + ' 挂 ===');

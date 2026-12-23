@@ -109,3 +109,13 @@ body.dragging * { cursor: grabbing !important; }
 /* M1-40 搜索命中板件高亮：黄色 + 闪烁 */
 .np .sh-part-rect.np-hit { fill: #ffd666 !important; stroke: #d4380d !important; stroke-width: 1.8; animation: npHitBlink .45s ease-in-out 6; }
 @keyframes npHitBlink { 0%, 100% { fill: #ffd666; } 50% { fill: #fffbe6; } }
+
+/* M1-53 回写确认黄条：产线调整未回写时常驻工具栏下方 */
+.np-route-banner {
+  display: flex; align-items: center; gap: 12px;
+  margin: 8px 0; padding: 8px 14px;
+  background: #fff7e6; border: 1px solid #ffd591; border-left: 4px solid #faad14;
+  border-radius: 6px; font-size: 13.5px; color: #614700;
+}
+.np-route-banner b { color: #d46b08; }
+.np-route-banner .np-btn { margin-left: auto; }

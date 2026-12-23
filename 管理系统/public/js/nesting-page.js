@@ -309,8 +309,22 @@
     state.routeWrites = state.routeWrites || [];
     const ex = state.routeWrites.find(x => x.barcode === barcode);
     if (ex) ex.to = to; else state.routeWrites.push({ barcode: barcode, name: name, to: to });
-    clearTimeout(routeWriteTimer);
-    routeWriteTimer = setTimeout(flushRouteWrites, 1200);
+    /* M1-53 回写确认制（用户 2026-12-24 确认）：产线调整不再自动回写（每调一块就生成一版附件，
+       调一批板件会产生大量版本）——只入队+黄条提示，点「立即回写」/「一键排版全部」完成/
+       离开页面确认时才真正回写。附件内容与格式不变，只改触发时机。 */
+    renderRouteBanner();
+  }
+  /* 回写确认黄条：routeWrites 队列非空时常驻工具栏下方，一键直达回写 */
+  function renderRouteBanner() {
+    const bar = document.getElementById('npRouteBanner');
+    if (!bar) return;
+    const n = (state.routeWrites || []).length;
+    if (!n) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+    bar.style.display = 'flex';
+    bar.innerHTML = '<span>⚠ 有 <b>' + n + '</b> 处产线调整未回写——清单附件（标准清单/电子锯CSV/雕刻机CSV）还是旧版，拿去开料前请先回写</span>' +
+      '<button class="np-btn pri" id="npBtnFlushRoute">立即回写</button>';
+    const btn = document.getElementById('npBtnFlushRoute');
+    if (btn) btn.onclick = function () { flushRouteWrites(); };
   }
   async function flushRouteWrites() {
     if (routeWriting || !(state.routeWrites || []).length) return;
@@ -375,6 +389,7 @@
         await api('/api/orders/' + orderId + '/area-stats', { method: 'POST', json: { stats: stats } }).catch(() => {});
       }
       state.routeWrites = (state.routeWrites || []).filter(x => !writes.some(w => w.barcode === x.barcode));
+      renderRouteBanner();
       toast('✅ 去向改动已回写：' + changed + ' 件 → 标准清单/电子锯CSV/雕刻机CSV 已更新为新版本' + (stats && stats.total ? '，面积统计已同步' : '') + '（「⬇ 雕刻机清单」导出的即最新分配）');
     } catch (e) {
       toast('去向回写失败（改动已保留，下次保存时自动重试）：' + e.message, 1);
@@ -402,8 +417,9 @@
     }
     saving = false;
     if (dirty) save();
-    /* M1-40 第二批：回写失败过的去向改动随保存自动重试 */
-    if ((state.routeWrites || []).length) flushRouteWrites();
+    /* M1-53 回写确认制：保存云端项目不再自动触发回写（原「回写失败过的去向改动随保存自动
+       重试」取消）——回写只由「立即回写」按钮 / 「一键排版全部」完成 / 离开页面确认触发；
+       已确认回写中途失败的重试仍由 flushRouteWrites 内部 5s 自动重试兜底 */
   }
   async function setStatus(st, ask) {
     if (ask && !confirm('是否把订单状态改为「' + st + '」？')) return;
@@ -424,6 +440,14 @@
 
   /* ---------------- 打开页面 ---------------- */
   async function open(main, oid) {
+    /* M1-53 回写确认制：离开当前订单前，未回写的产线调整弹窗确认（附件是旧版，拿去开料有风险） */
+    if (active && orderId && (state.routeWrites || []).length) {
+      if (confirm('当前订单有 ' + state.routeWrites.length + ' 处产线调整未回写——清单附件（标准清单/电子锯CSV/雕刻机CSV）还是旧版。\n\n现在回写吗？\n「确定」= 回写后再离开；「取消」= 不回写直接离开（附件保持旧版，可在数据校验里看到）。')) {
+        await flushRouteWrites();
+      } else {
+        toast('已跳过回写——当前订单的清单附件保持旧版', 1);
+      }
+    }
     active = true; orderId = oid;
     hadProject = false; cloudVersion = 0; dirty = false; sel = null;
     state.groups = []; state.openKey = null; state.clip = []; state.orderName = '';
@@ -455,6 +479,7 @@
         toast('已恢复云端排版项目 v' + cloudVersion + '（' + (pr.project.saved_by || '') + ' 保存于 ' + (pr.project.saved_at || '').replace('T', ' ').slice(0, 16) + '）');
       } else if (pj) { hadProject = true; cloudVersion = pr.project.version; }
     } catch (e) { /* 无项目或读取失败 → 走导入 */ }
+    renderRouteBanner();   /* M1-53：恢复云端项目后刷新回写黄条（未回写队列随项目持久化） */
     if (!state.groups.length) autoImport(d);
     else {
       /* M1-60 补单标准清单更新检测（仅补单，正单零影响）：
@@ -949,6 +974,12 @@
     state.groups.forEach(nestGroup);
     reconcileMoved();
     save(); render();
+    /* M1-53 回写确认制：一键排版全部完成后，把排版期间累计的产线调整自动回写一次（兜底，
+       用户 2026-12-24 确认）——附件清单与最新排版保持同步 */
+    if ((state.routeWrites || []).length) {
+      renderRouteBanner();
+      flushRouteWrites();
+    }
     const notes = [];
     state.groups.forEach(g => (g.grainNotes || []).forEach(n => { if (!notes.some(x => x.gg === n.gg)) notes.push(n); }));
     toast('排版完成，耗时 ' + (Date.now() - t0) + 'ms' + (notes.length ? '；⚠ ' + notes.length + ' 个对纹组因无长规格改用纵排（见分组面板提示）' : ''));
@@ -1634,6 +1665,7 @@
       '<span class="np-cloud" id="npCloud">☁ 未保存</span>' +
       '<div class="np-stats" id="npStats" style="flex-basis:100%"></div>' +
       '</div>' +
+      '<div class="np-route-banner" id="npRouteBanner" style="display:none"></div>' +
       '<div class="np-layout">' +
       '<div class="np-sidebar" id="npSidebar"></div>' +
       '<div class="np-cards" id="npCards"><div class="empty-tip">加载中…</div></div>' +
