@@ -41,6 +41,18 @@
     return '<b style="color:' + (cs.cut >= cs.total ? '#389e0d' : cs.cut > 0 ? '#d48806' : '#999') + '">已开 ' + cs.cut + '/' + cs.total + ' 张</b>' +
       '<div class="hint" style="font-size:11px;margin-top:2px">剩 ' + (cs.total - cs.cut) + ' 张未开<br>' + per + '</div>';
   }
+  /* 排版选单页紧凑开料进度：默认只显示总数，各材质明细点「明细」展开，避免过长撑宽表格 */
+  function cutCellCompact(o) {
+    let cs = null;
+    try { cs = o && o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+    if (!cs || !cs.total) return '<span class="hint">—</span>';
+    const per = (cs.groups || []).map(g =>
+      esc((g.thk ? g.thk + 'mm' : '') + '|' + (g.mat ? g.mat : '未指定')) + ' ' + g.cut + '/' + g.total).join('　');
+    return '<b style="color:' + (cs.cut >= cs.total ? '#389e0d' : cs.cut > 0 ? '#d48806' : '#999') + '">已开 ' + cs.cut + '/' + cs.total + ' 张</b>' +
+      '<div class="hint" style="font-size:11px;white-space:nowrap">剩 ' + (cs.total - cs.cut) + ' 张未开' +
+      (per ? ' · <a class="lnk" data-act="cutdetail" style="font-size:11px">明细</a>' : '') + '</div>' +
+      (per ? '<div class="ns-cutdetail hint" style="display:none;font-size:11px;line-height:1.5;white-space:normal;margin-top:3px">' + per + '</div>' : '');
+  }
 
   /* ---------------- M1-24 材质×去向面积统计（方案A：导入时前端算好存 orders.area_stats，详情页可一键重算） ---------------- */
   function parseAreaStats(o) {
@@ -239,16 +251,18 @@
   function nsSavedColw() { try { return JSON.parse(localStorage.getItem(NS_COLW_KEY) || '{}') || {}; } catch (e) { return {}; } }
   async function renderNestingPicker(main) {
     main.innerHTML = '<h2>🔨 开料排版</h2>' +
-      '<div class="card"><p class="hint">选择一个订单进入排版。项目保存在服务端：任何电脑打开同一订单，都能接着上次的进度排。勾选「已开料」后这里会显示各材质大板的开料进度。电子锯 / 雕刻机开完后在右侧操作列各自点「指定完成」，需输入对应产线密码，防止互相误点。</p></div>' +
+      '<div class="card"><p class="hint">选择一个订单进入排版。项目保存在服务端：任何电脑打开同一订单，都能接着上次的进度排。勾选「已开料」后这里会显示各材质大板的开料进度（点「明细」展开）。电子锯 / 雕刻机开完后在右侧操作列各自点「指定完成」，需输入对应产线密码，防止互相误点。</p></div>' +
       '<div class="card"><div class="toolbar">' +
       '<input id="ns-kw" placeholder="搜订单号/订单名/客户" style="width:240px">' +
+      '<select id="ns-line"><option value="">全部产线</option><option value="split">✂ 分线</option><option value="saw">仅电子锯</option><option value="cnc">仅雕刻机</option><option value="none">未分流</option></select>' +
       '<button class="btn" id="ns-refresh">🔍 查询</button>' +
-      '<span class="hint">列宽在表头右缘拖拽调整，自动保存</span>' +
+      '<span class="hint">列宽在表头右缘拖拽调整，自动保存；表格可横向滚动</span>' +
       '</div>' +
-      '<table class="tbl" id="ns-tbl"><thead><tr>' +
+      '<div id="ns-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">' +
+      '<table class="tbl" id="ns-tbl" style="min-width:1280px"><thead><tr>' +
       '<th data-k="no">订单号</th><th data-k="oname">订单名</th><th data-k="src">来源</th><th data-k="cust">客户</th><th data-k="st">状态</th>' +
       '<th data-k="line">产线 / 开料</th><th data-k="cut">开料进度</th><th data-k="proj">排版项目</th><th data-k="ops">操作</th>' +
-      '</tr></thead><tbody><tr><td colspan="9">加载中…</td></tr></tbody></table>' +
+      '</tr></thead><tbody><tr><td colspan="9">加载中…</td></tr></tbody></table></div>' +
       '<div class="toolbar" id="ns-pager" style="border-top:1px solid #f0f0f0;padding-top:8px"></div></div>';
 
     let orders = [], page = 1, size = parseInt(localStorage.getItem(NS_SIZE_KEY) || '20', 10) || 20;
@@ -298,11 +312,20 @@
     function orderNameOf(o) { return (o.order_name_src && o.order_name_src.trim()) || o.address || ''; }
     function filtered() {
       const kw = document.getElementById('ns-kw').value.trim().toLowerCase();
-      if (!kw) return orders;
-      return orders.filter(o =>
-        (o.order_no || '').toLowerCase().includes(kw) ||
-        orderNameOf(o).toLowerCase().includes(kw) ||
-        (o.customer || '').toLowerCase().includes(kw));
+      const line = document.getElementById('ns-line').value;
+      return orders.filter(o => {
+        if (kw && !((o.order_no || '').toLowerCase().includes(kw) ||
+          orderNameOf(o).toLowerCase().includes(kw) ||
+          (o.customer || '').toLowerCase().includes(kw))) return false;
+        if (line) {
+          const L = lineInfo(o);
+          if (line === 'split' && !L.split) return false;
+          if (line === 'saw' && !(L.saw > 0 && L.cnc === 0)) return false;
+          if (line === 'cnc' && !(L.cnc > 0 && L.saw === 0)) return false;
+          if (line === 'none' && !(L.saw === 0 && L.cnc === 0)) return false;
+        }
+        return true;
+      });
     }
 
     function renderPage() {
@@ -332,10 +355,25 @@
           '<td>' + esc(o.customer) + '</td>' +
           '<td><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span></td>' +
           '<td class="ns-line">' + lineCell(o) + '</td>' +
-          '<td class="ns-cut">' + cutCell(o) + '</td>' +
+          '<td class="ns-cut">' + cutCellCompact(o) + '</td>' +
           '<td class="ns-proj">…</td>' +
-          '<td class="ns-ops"><a class="lnk" data-act="nest">🔨 进入排版</a> <a class="lnk" data-act="detail">详情</a>' + sawBtn + cncBtn + '</td></tr>';
+          '<td class="ns-ops" style="white-space:nowrap">' +
+            '<div style="display:flex;gap:10px;align-items:center;white-space:nowrap">' +
+              '<a class="lnk" data-act="nest">🔨 进入排版</a> <a class="lnk" data-act="detail">详情</a>' +
+            '</div>' +
+            ((sawBtn || cncBtn) ? '<div class="ns-mark-btns" style="display:flex;gap:4px;align-items:center;margin-top:5px;white-space:nowrap">' + sawBtn + cncBtn + '</div>' : '') +
+          '</td></tr>';
       }).join('');
+      /* 开料进度明细展开/收起 */
+      tb.querySelectorAll('a[data-act=cutdetail]').forEach(a => {
+        a.onclick = () => {
+          const box = a.closest('td').querySelector('.ns-cutdetail');
+          if (!box) return;
+          const open = box.style.display !== 'none';
+          box.style.display = open ? 'none' : '';
+          a.textContent = open ? '明细' : '收起';
+        };
+      });
       /* 逐单查排版项目版本（只查当前页可见的行） */
       slice.forEach(o => {
         api('/api/orders/' + o.id + '/project').then(p => {
@@ -373,7 +411,7 @@
       });
       /* 分页条 */
       const pg = document.getElementById('ns-pager');
-      if (!orders.length) { pg.innerHTML = ''; return; }
+      if (!rows.length) { pg.innerHTML = ''; return; }
       pg.innerHTML =
         '<button class="btn sm" id="ns-prev"' + (page <= 1 ? ' disabled' : '') + '>⬅ 上一页</button>' +
         '<span>第 ' + page + ' / ' + pages + ' 页 · 共 ' + rows.length + ' 单</span>' +
@@ -397,6 +435,7 @@
     };
     document.getElementById('ns-refresh').onclick = () => load().catch(e => toast(e.message, 1));
     document.getElementById('ns-kw').oninput = () => { page = 1; renderPage(); };
+    document.getElementById('ns-line').onchange = () => { page = 1; renderPage(); };
     load().catch(e => toast(e.message, 1));
     applyColWidths();
   }
@@ -468,12 +507,13 @@
       '<button class="btn primary" id="od-new">＋ 新建补单</button>' +
       '<button class="btn" id="od-import">⬆ 导入清单建订单</button>' +
       '</div>' +
-      '<div class="card"><p class="hint" style="margin:0 0 6px">列宽在表头右缘拖拽调整，自动保存；电子锯 / 雕刻机开料完成标记请到「🔨 开料排版」界面操作。</p>' +
-      '<table class="tbl" id="od-tbl"><thead><tr>' +
+      '<div class="card"><p class="hint" style="margin:0 0 6px">列宽在表头右缘拖拽调整，自动保存；表格可横向滚动；电子锯 / 雕刻机开料完成标记请到「🔨 开料排版」界面操作。</p>' +
+      '<div id="od-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">' +
+      '<table class="tbl" id="od-tbl" style="min-width:1360px"><thead><tr>' +
       '<th data-k="no">订单号</th><th data-k="src">来源</th><th data-k="cus">客户</th><th data-k="addr">地址</th>' +
       '<th data-k="dsg">设计师</th><th data-k="st">状态</th><th data-k="line">产线 / 开料</th>' +
       '<th data-k="area">总面积</th><th data-k="time">更新时间</th><th data-k="ops">操作</th>' +
-      '</tr></thead><tbody><tr><td colspan="10">加载中…</td></tr></tbody></table>' +
+      '</tr></thead><tbody><tr><td colspan="10">加载中…</td></tr></tbody></table></div>' +
       '<div class="toolbar" id="od-pager" style="border-top:1px solid #f0f0f0;padding-top:8px"></div></div>';
     const sel = document.getElementById('od-status');
     sel.innerHTML = '<option value="">全部状态</option>' + ['已导入', '排版中', '已出料单', '生产中', '开料完成', '车间生产', '打包中', '已全部打包', '已发货', '已取消'].map(s => '<option>' + s + '</option>').join('');
@@ -557,7 +597,7 @@
           '<td>' + lineCell(o) + '</td>' +
           '<td>' + areaCell(o) + '</td>' +
           '<td>' + fmtTime(o.status_at) + '</td>' +
-          '<td>' + (canDetail ? '<a class="lnk" data-act="open">详情</a>' : '<span class="hint">—</span>') + '</td></tr>';
+          '<td style="white-space:nowrap">' + (canDetail ? '<a class="lnk" data-act="open">详情</a>' : '<span class="hint">—</span>') + '</td></tr>';
       }).join('');
       tb.querySelectorAll('a[data-act=open]').forEach(a => {
         a.onclick = () => showPage('orderDetail', parseInt(a.closest('tr').getAttribute('data-id'), 10));
