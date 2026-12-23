@@ -845,15 +845,31 @@ function computeCutStats(text) {
     const groups = (st && st.groups) || [];
     let total = 0, cut = 0;
     const gs = [];
+    const rtMap = {};   /* M1-53 产线小计（用户 2026-12-24：电子锯/雕刻机分别多少张、开了多少、面积） */
     for (const g of groups) {
       const sheets = g.sheets || [];
       if (!sheets.length) continue;
       const c = sheets.filter(sh => sh && sh.cut).length;
       total += sheets.length; cut += c;
-      gs.push({ key: g.key || '', mat: g.material || '', thk: g.thickness || '', total: sheets.length, cut: c });
+      /* 产线取组 key 第三段（材质|厚度|产线），面积=大板 L×W（㎡） */
+      const route = String((g.key || '').split('|')[2] || g.route || '').trim() || '未指定';
+      let areaCut = 0, areaTotal = 0;
+      for (const sh of sheets) {
+        if (!sh || !sh.L || !sh.W) continue;
+        const a = sh.L * sh.W;
+        areaTotal += a;
+        if (sh.cut) areaCut += a;
+      }
+      gs.push({ key: g.key || '', mat: g.material || '', thk: g.thickness || '', route: route, total: sheets.length, cut: c, areaCut: Math.round(areaCut), areaTotal: Math.round(areaTotal) });
+      const rt = rtMap[route] || (rtMap[route] = { route: route, total: 0, cut: 0, areaCut: 0, areaTotal: 0 });
+      rt.total += sheets.length; rt.cut += c; rt.areaCut += areaCut; rt.areaTotal += areaTotal;
     }
     if (!total) return null;
-    return { total: total, cut: cut, groups: gs };
+    const routes = Object.keys(rtMap).map(k => ({
+      route: rtMap[k].route, total: rtMap[k].total, cut: rtMap[k].cut,
+      areaCut: Math.round(rtMap[k].areaCut / 1e6 * 100) / 100, areaTotal: Math.round(rtMap[k].areaTotal / 1e6 * 100) / 100,
+    }));
+    return { total: total, cut: cut, groups: gs, routes: routes };
   } catch (e) { return null; }  // 项目数据异常不阻塞保存
 }
 /* M1-13 开料状态联动：有勾选→生产中；全部勾选→开料完成；全部取消勾选→退回排版中。

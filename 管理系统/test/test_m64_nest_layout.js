@@ -73,12 +73,14 @@ async function main() {
   ok(visibleCut.includes('已开 8/19 张') && visibleCut.includes('剩 11 张未开') && !visibleCut.includes('18mm|免漆'),
     '开料进度默认只显示汇总，长明细不再撑宽表格');
   const detailBtn = cut.querySelector('a[data-act=cutdetail]');
-  ok(!!detailBtn && cut.querySelector('.ns-cutdetail').style.display === 'none', '材质明细默认收起');
+  ok(!!detailBtn, '开料进度有「明细」入口');
+  /* M1-53：明细改为大字弹窗（原 inline 展开/收起废弃） */
   detailBtn.click();
-  ok(cut.querySelector('.ns-cutdetail').style.display !== 'none' && cut.querySelector('.ns-cutdetail').textContent.includes('18mm|免漆 8/19')
-    && detailBtn.textContent === '收起', '点「明细」展开材质明细并变为「收起」');
-  detailBtn.click();
-  ok(cut.querySelector('.ns-cutdetail').style.display === 'none' && detailBtn.textContent === '明细', '再点收起复原');
+  let modalMask = [...document.querySelectorAll('.modal-mask')].pop();
+  ok(!!modalMask && modalMask.querySelector('.modal') && modalMask.textContent.includes('已开 8'),
+    '点「明细」弹大字明细窗（含已开张数）');
+  modalMask.querySelector('#cutDetailClose').click();
+  ok(![...document.querySelectorAll('.modal-mask')].pop(), '弹窗关闭复原');
 
   /* 产线筛选 */
   const lineSel = document.getElementById('ns-line');

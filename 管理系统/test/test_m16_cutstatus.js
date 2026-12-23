@@ -48,13 +48,14 @@ let cookie = '';
 
 /* 造一个排版项目 state：groups 按 importer 结构（key=厚度|材质, material, thickness, sheets[]） */
 function projectJson(spec) {
-  // spec: [{ mat:'混油', thk:18, total:8, cut:2 }, ...]
+  // spec: [{ mat:'混油', thk:18, total:8, cut:2, route:'电子锯' }, ...]（M1-53：key 带产线第三段+sheets 带 L/W 面积）
   return JSON.stringify({
     groups: spec.map(s => ({
-      key: s.thk + 'mm|' + s.mat,
+      key: s.thk + 'mm|' + s.mat + (s.route ? '|' + s.route : ''),
       material: s.mat,
       thickness: s.thk,
-      sheets: Array.from({ length: s.total }, (_, i) => ({ label: '第' + (i + 1) + '张', cut: i < s.cut })),
+      route: s.route || '',
+      sheets: Array.from({ length: s.total }, (_, i) => ({ label: '第' + (i + 1) + '张', cut: i < s.cut, L: 2440, W: 1220 })),
     })),
   });
 }
@@ -79,17 +80,24 @@ async function main() {
   ok(r.status === 200, '创建测试订单');
   const oid = r.data.order.id;
 
-  /* 1. 首次保存：3 组 16 张大板，勾了 2 张 → 生产中 */
+  /* 1. 首次保存：3 组 16 张大板（电子锯 11+雕刻机 5），勾了 2 张 → 生产中 */
   r = await req('PUT', '/api/orders/' + oid + '/project', { jsonBody: { json: projectJson([
-    { mat: '混油', thk: 18, total: 8, cut: 2 },
-    { mat: '木皮', thk: 5, total: 5, cut: 0 },
-    { mat: '免漆', thk: 18, total: 3, cut: 0 },
+    { mat: '混油', thk: 18, total: 8, cut: 2, route: '电子锯' },
+    { mat: '木皮', thk: 5, total: 5, cut: 0, route: '雕刻机' },
+    { mat: '免漆', thk: 18, total: 3, cut: 0, route: '电子锯' },
   ]) } });
   ok(r.status === 200 && r.data.version === 1, '保存排版项目 v1');
   ok(r.data.status === '生产中', '部分勾「已开料」→ 状态自动变「生产中」（实际：' + r.data.status + '）');
   ok(r.data.cut_stats && r.data.cut_stats.total === 16 && r.data.cut_stats.cut === 2, 'cut_stats 总数16/已开2');
   const g18 = (r.data.cut_stats.groups || []).find(g => g.mat === '混油');
   ok(g18 && g18.cut === 2 && g18.total === 8, '分组统计：混油18mm 2/8');
+  /* M1-53 产线拆分小计 + 面积（用户 2026-12-24：电子锯/雕刻机分别多少张、开了多少、面积） */
+  const rtSaw = (r.data.cut_stats.routes || []).find(x => String(x.route).includes('电子锯'));
+  const rtCnc = (r.data.cut_stats.routes || []).find(x => String(x.route).includes('雕刻机'));
+  ok(rtSaw && rtSaw.total === 11 && rtSaw.cut === 2, '产线小计：电子锯 2/11 张');
+  ok(rtCnc && rtCnc.total === 5 && rtCnc.cut === 0, '产线小计：雕刻机 0/5 张');
+  ok(rtSaw && rtSaw.areaTotal === 32.74 && rtSaw.areaCut === 5.95, '电子锯面积：板合计 32.74㎡（11×2440×1220）/ 已开 5.95㎡（2 张）');
+  ok(rtSaw && (r.data.cut_stats.groups || []).filter(g => g.route === '电子锯').every(g => typeof g.areaCut === 'number'), '分组级带 route/areaCut/areaTotal 字段');
 
   /* 2. 订单列表直接带 cut_stats（不用逐单解析项目） */
   r = await req('GET', '/api/orders');

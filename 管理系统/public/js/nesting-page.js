@@ -1660,6 +1660,7 @@
       '<button class="np-btn" id="npBtnCncCsv" title="M1-39：把「雕刻机」大板上的板件导出为雕刻机优化开料清单（cnc-csv 原格式，行数据与原始表逐字节一致）。先把大板用「设备」按钮标好归属">⬇ 雕刻机清单</button>' +
       '<button class="np-btn pri" id="npBtnDownloadAll">一键下载全部</button>' +
       '<button class="np-btn" id="npBtnSave">保存到云端</button>' +
+      '<button class="np-btn" id="npBtnVerify" title="M1-53 数据完整性校验（只读不改数据）：条码唯一/板件守恒/幽灵件/清单行丢失/清单去向与实际排版一致性——这是拿去开料的数据，多重身份都要对得上">✓ 数据校验</button>' +
       '<button class="np-btn" id="npBtnSnap" title="M1-40 第二批：每次「排版/一键排版全部/重排本板/锯台序归一/改规格」前会自动存一份布局快照（保留最近 3 帧，随项目存云端）。手动调整被重排覆盖时，点这里一键找回">⟲ 恢复布局</button>' +
       '<button class="np-btn" id="npBtnOpen" title="导入单机版排版工具导出的项目 json（应急/迁移用）">打开项目文件</button>' +
       '<span class="np-cloud" id="npCloud">☁ 未保存</span>' +
@@ -2470,6 +2471,38 @@
     };
 
     $('npBtnSave').onclick = function () { dirty = true; saveNow(); };
+    /* M1-53 数据完整性校验：拉最新标准清单 → 只读对账 → 结果弹窗（绝不改数据） */
+    $('npBtnVerify').onclick = async function () {
+      toast('正在校验数据完整性…');
+      let aoa = null;
+      try {
+        const d = await api('/api/orders/' + orderId);
+        const cf = (d.files || []).filter(f => f.kind === 'checklist').sort((a, b) => b.id - a.id)[0];
+        if (cf) {
+          const buf = new Uint8Array(await (await fetch('/api/files/' + cf.id)).arrayBuffer());
+          const wb = XLSX.read(buf, { type: 'array' });
+          aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true });
+        }
+      } catch (e) { toast('读取标准清单失败：' + e.message + '（只校验系统内部）', 1); }
+      const r = Integrity.checkProject(state, aoa);
+      const s = r.summary;
+      const rows = r.issues.map(i => '<tr><td style="color:' + (i.sev === 'error' ? '#d4380d' : '#d48806') + ';font-weight:bold;white-space:nowrap">' +
+        (i.sev === 'error' ? '🔴 错误' : '🟡 提醒') + '</td><td style="font-weight:bold;white-space:nowrap">' + esc(i.what) + '</td><td style="font-size:12.5px">' + esc(i.detail) + '</td></tr>').join('');
+      const dlg = document.createElement('div');
+      dlg.className = 'modal-mask';
+      dlg.innerHTML = '<div class="modal" style="min-width:720px;max-width:94vw;max-height:86vh;overflow:auto">' +
+        '<h3 style="color:' + (r.ok && !s.warnN ? '#389e0d' : '#d4380d') + '">' + (r.ok && !s.warnN ? '✅ 数据校验通过' : (r.ok ? '⚠ 有提醒（无硬错误）' : '❌ 数据校验发现 ' + s.errN + ' 个错误')) + '</h3>' +
+        '<div style="display:flex;gap:18px;font-size:14px;margin:8px 0 12px;flex-wrap:wrap">' +
+        '<span>清单板件 <b>' + s.checklistN + '</b> 件</span><span>排版落位 <b>' + s.sheetPartN + '</b> 件</span>' +
+        '<span>大板 <b>' + s.groups + '</b> 张</span><span>错误 <b style="color:' + (s.errN ? '#d4380d' : '#389e0d') + '">' + s.errN + '</b></span><span>提醒 <b style="color:' + (s.warnN ? '#d48806' : '#999') + '">' + s.warnN + '</b></span></div>' +
+        (r.issues.length ? '<table class="tbl" style="width:100%"><thead><tr><th>级别</th><th>问题</th><th>明细</th></tr></thead><tbody>' + rows + '</tbody></table>'
+          : '<p style="font-size:14px">条码唯一 ✓　板件守恒 ✓　无幽灵件 ✓　清单行无丢失 ✓　去向一致 ✓</p>') +
+        (s.warnN && !s.errN ? '<p class="hint" style="margin-top:8px">🟡 提醒多为「改判后清单未回写」——点顶部黄条「立即回写」后再校验即可消除。</p>' : '') +
+        '<div style="text-align:right;margin-top:14px"><button class="btn" id="verifyClose">关闭</button></div></div>';
+      document.body.appendChild(dlg);
+      dlg.querySelector('#verifyClose').onclick = () => dlg.remove();
+      dlg.onclick = e => { if (e.target === dlg) dlg.remove(); };
+    };
 
     /* M1-40 第二批：恢复布局快照（恢复前当前状态也自动存一帧，可再退回来） */
     $('npBtnSnap').onclick = function () {

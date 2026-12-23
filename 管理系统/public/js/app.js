@@ -31,27 +31,93 @@
     t._h = setTimeout(() => { t.style.display = 'none'; }, 3200);
   }
   function fmtTime(s) { return (s || '').replace('T', ' ').slice(0, 16); }
-  /* M1-13 开料进度单元格（排版选单列表 + 订单详情共用）：cut_stats 由服务端保存排版项目时算好存库 */
-  function cutCell(o) {
+  /* M1-13 开料进度单元格（排版选单列表 + 订单详情共用）：cut_stats 由服务端保存排版项目时算好存库。
+     M1-53 改造：摘要只显示「合计+两产线拆分」，点「明细」弹大字窗口（用户 2026-12-24：原平铺小字看不清） */
+  function parseCutStats(o) {
     let cs = null;
     try { cs = o && o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
-    if (!cs || !cs.total) return '<span class="hint">—</span>';
-    const per = (cs.groups || []).map(g =>
-      esc((g.thk ? g.thk + 'mm' : '') + '|' + (g.mat ? g.mat : '未指定')) + ' ' + g.cut + '/' + g.total).join('　');
-    return '<b style="color:' + (cs.cut >= cs.total ? '#389e0d' : cs.cut > 0 ? '#d48806' : '#999') + '">已开 ' + cs.cut + '/' + cs.total + ' 张</b>' +
-      '<div class="hint" style="font-size:11px;margin-top:2px">剩 ' + (cs.total - cs.cut) + ' 张未开<br>' + per + '</div>';
+    return cs && cs.total ? cs : null;
   }
-  /* 排版选单页紧凑开料进度：默认只显示总数，各材质明细点「明细」展开，避免过长撑宽表格 */
-  function cutCellCompact(o) {
-    let cs = null;
-    try { cs = o && o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
-    if (!cs || !cs.total) return '<span class="hint">—</span>';
-    const per = (cs.groups || []).map(g =>
-      esc((g.thk ? g.thk + 'mm' : '') + '|' + (g.mat ? g.mat : '未指定')) + ' ' + g.cut + '/' + g.total).join('　');
+  /* 产线拆分：routes 为服务端小计（新）；老数据无 routes 时回退到 groups 按 key 产线段聚合；
+     雕刻机没有逐张勾选——已开=cnc_cut 整单标记（点「雕刻机完成」=全部已开） */
+  function cutRoutes(cs, o) {
+    const cncDone = !!(o && o.cnc_cut);
+    let rs = null;
+    if (Array.isArray(cs.routes) && cs.routes.length) {
+      rs = cs.routes.map(r => Object.assign({}, r));
+    } else {
+      const map = {};
+      (cs.groups || []).forEach(g => {
+        const rt = String((g.key || '').split('|')[2] || '').trim() || '未指定';
+        const it = map[rt] || (map[rt] = { route: rt, total: 0, cut: 0, areaCut: 0, areaTotal: 0 });
+        it.total += g.total || 0; it.cut += g.cut || 0;
+        it.areaCut += Number(g.areaCut) || 0; it.areaTotal += Number(g.areaTotal) || 0;
+      });
+      rs = Object.keys(map).map(k => map[k]);
+    }
+    rs.forEach(r => {
+      if (String(r.route).includes('雕刻机')) {
+        r.cut = cncDone ? r.total : 0;            /* 雕刻机整单粒度：完成=全部已开 */
+        r.areaCut = cncDone ? (r.areaTotal || r.areaCut || 0) : 0;
+        r.done = cncDone;
+      } else r.done = r.total > 0 && r.cut >= r.total;
+    });
+    return rs;
+  }
+  function cutCell(o) {
+    const cs = parseCutStats(o);
+    if (!cs) return '<span class="hint">—</span>';
+    const rs = cutRoutes(cs, o);
+    const split = rs.filter(r => String(r.route).includes('电子锯')).map(r => r.route.includes('电子锯') ? r.cut + '/' + r.total : '').join('');
+    const sawR = rs.find(r => String(r.route).includes('电子锯'));
+    const cncR = rs.find(r => String(r.route).includes('雕刻机'));
+    const brief = (sawR ? '🪚 锯 ' + sawR.cut + '/' + sawR.total : '') + (sawR && cncR ? '　' : '') + (cncR ? '🪛 雕 ' + (cncR.cut ? cncR.total : 0) + '/' + cncR.total : '');
     return '<b style="color:' + (cs.cut >= cs.total ? '#389e0d' : cs.cut > 0 ? '#d48806' : '#999') + '">已开 ' + cs.cut + '/' + cs.total + ' 张</b>' +
-      '<div class="hint" style="font-size:11px;white-space:nowrap">剩 ' + (cs.total - cs.cut) + ' 张未开' +
-      (per ? ' · <a class="lnk" data-act="cutdetail" style="font-size:11px">明细</a>' : '') + '</div>' +
-      (per ? '<div class="ns-cutdetail hint" style="display:none;font-size:11px;line-height:1.5;white-space:normal;margin-top:3px">' + per + '</div>' : '');
+      '<div class="hint" style="font-size:12px;margin-top:3px;line-height:1.6">' + (brief || '剩 ' + (cs.total - cs.cut) + ' 张未开') +
+      ' · <a class="lnk" data-act="cutdetail" style="font-size:12px;font-weight:bold">📋 明细</a></div>';
+  }
+  /* 排版选单页紧凑版：与列表版同摘要 */
+  function cutCellCompact(o) {
+    return cutCell(o);
+  }
+  /* M1-53 大字明细弹窗：电子锯/雕刻机分块，每行大字（材质|厚度 · 共N · 已开M · 已开面积/板面积） */
+  function cutDetailModal(o) {
+    const cs = parseCutStats(o);
+    if (!cs) { toast('该订单还没有排版数据'); return; }
+    const rs = cutRoutes(cs, o);
+    const gs = (cs.groups || []).slice();
+    const block = (title, routeKey, done) => {
+      const rows = gs.filter(g => String(g.route || (g.key || '').split('|')[2] || '').includes(routeKey));
+      const r = rs.find(x => String(x.route).includes(routeKey));
+      if (!rows.length && !r) return '';
+      const rowHtml = rows.map(g => {
+        const isCnc = String(routeKey).includes('雕刻机');
+        const cutN = isCnc ? (done ? g.total : 0) : (g.cut || 0);
+        const aCut = isCnc ? (done ? (g.areaTotal || 0) : 0) : (g.areaCut || 0);
+        const aTot = g.areaTotal || 0;
+        return '<tr><td style="font-size:14px">' + esc((g.thk ? g.thk + 'mm｜' : '') + (g.mat || '未指定')) + '</td>' +
+          '<td style="font-size:15px;font-weight:bold;text-align:center">' + g.total + '</td>' +
+          '<td style="font-size:15px;font-weight:bold;text-align:center;color:' + (cutN >= g.total ? '#389e0d' : cutN > 0 ? '#d48806' : '#999') + '">' + cutN + '</td>' +
+          '<td style="font-size:14px;text-align:center">' + (aTot / 1e6).toFixed(2) + ' ㎡</td>' +
+          '<td style="font-size:14px;text-align:center;color:#389e0d">' + (aCut / 1e6).toFixed(2) + ' ㎡</td></tr>';
+      }).join('');
+      const head = r ? '<div style="font-size:16px;font-weight:bold;margin:10px 0 6px;color:' +
+        (r.cut >= r.total ? '#389e0d' : r.cut > 0 ? '#d48806' : '#666') + '">' +
+        (routeKey.includes('电子锯') ? '🪚 电子锯' : '🪛 雕刻机') + '　共 ' + r.total + ' 张　·　已开 <span style="font-size:19px">' + r.cut + '</span> 张　·　已开面积 <span style="font-size:19px">' + Number(r.areaCut || 0).toFixed(2) + '</span> / ' + Number(r.areaTotal || 0).toFixed(2) + ' ㎡</div>' : '';
+      return head + (rows.length ? '<table class="tbl" style="width:100%"><thead><tr>' +
+        '<th style="text-align:left">材质｜厚度</th><th>共</th><th>已开</th><th>板面积</th><th>已开面积</th></tr></thead><tbody>' + rowHtml + '</tbody></table>' : '');
+    };
+    const dlg = document.createElement('div');
+    dlg.className = 'modal-mask';
+    dlg.innerHTML = '<div class="modal" style="min-width:640px;max-width:92vw;max-height:86vh;overflow:auto">' +
+      '<h3>📐 开料进度明细 — ' + esc(o.order_no || '') + '</h3>' +
+      '<p class="hint" style="font-size:12px;margin:0 0 6px">电子锯按大板逐张勾选计已开；雕刻机点「雕刻机完成」= 整单雕刻机组全部已开。面积 = 大板长×宽合计。</p>' +
+      block('电子锯', '电子锯') + block('雕刻机', '雕刻机') +
+      '<p style="font-size:15px;font-weight:bold;margin:12px 0 0">合计　已开 ' + cs.cut + ' / ' + cs.total + ' 张</p>' +
+      '<div style="text-align:right;margin-top:14px"><button class="btn" id="cutDetailClose">关闭</button></div></div>';
+    document.body.appendChild(dlg);
+    dlg.querySelector('#cutDetailClose').onclick = () => dlg.remove();
+    dlg.onclick = e => { if (e.target === dlg) dlg.remove(); };
   }
 
   /* ---------------- M1-24 材质×去向面积统计（方案A：导入时前端算好存 orders.area_stats，详情页可一键重算） ---------------- */
@@ -68,7 +134,7 @@
     if (!s) return '<span class="hint">—</span>';
     return '<b>' + Number(s.total.area).toFixed(2) + ' ㎡</b><div class="hint" style="font-size:11px;margin-top:2px">' + s.total.n + ' 块</div>';
   }
-  /* M1-61 产线/开料信息：area_stats=电子锯/雕刻机块数，cut_stats=电子锯已开大板，cnc_cut=雕刻机人工打勾 */
+  /* M1-61 产线/开料信息：area_stats=电子锯/雕刻机块数，cut_stats=已开大板（M1-53 按 routes 产线拆分），cnc_cut=雕刻机人工打勾 */
   function lineInfo(o) {
     const st = parseAreaStats(o);
     let saw = 0, cnc = 0;
@@ -79,8 +145,14 @@
         else if (String(r.route).includes('雕刻机')) cnc += n;
       }
     }
-    let cs = null; try { cs = o && o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
-    return { saw, cnc, split: saw > 0 && cnc > 0, cut: cs ? cs.cut : 0, total: cs ? cs.total : 0,
+    const cs = parseCutStats(o);
+    const rs = cs ? cutRoutes(cs, o) : [];
+    const sawR = rs.find(r => String(r.route).includes('电子锯'));
+    const cncR = rs.find(r => String(r.route).includes('雕刻机'));
+    return { saw, cnc, split: saw > 0 && cnc > 0,
+      /* M1-53：电子锯名下只挂电子锯的张数；老数据（无产线小计）回退合计口径保持 M1-58 显示不变 */
+      cut: sawR ? sawR.cut : (cs ? cs.cut : 0), total: sawR ? sawR.total : (cs ? cs.total : 0),
+      sawArea: sawR ? (sawR.areaCut || 0) : 0, cncArea: cncR ? (cncR.done ? (cncR.areaTotal || 0) : 0) : 0,
       cncDone: !!(o && o.cnc_cut), sawDone: !!(o && o.saw_done) };
   }
   function lineCell(o) {
@@ -88,9 +160,9 @@
     if (!L.saw && !L.cnc) return '<span class="hint">—</span>';
     const tag = L.split ? '<span class="tag blue">✂ 分线</span>'
       : (L.saw ? '<span class="tag">🪚 仅电子锯</span>' : '<span class="tag">🪛 仅雕刻机</span>');
-    const sawTxt = L.saw ? '电子锯 ' + L.saw + ' 块' + (L.total ? ' · 已开 ' + L.cut + '/' + L.total + ' 张' : '') +
+    const sawTxt = L.saw ? '电子锯 ' + L.saw + ' 块' + (L.total ? ' · 已开 ' + L.cut + '/' + L.total + ' 张' + (L.sawArea > 0 ? ' · ' + Number(L.sawArea).toFixed(1) + ' ㎡' : '') : '') +
       ' · ' + (L.sawDone ? '<b style="color:#389e0d">✔已完成</b>' : '<span style="color:#d48806">☐未完成</span>') : '';
-    const cncTxt = L.cnc ? '雕刻机 ' + L.cnc + ' 块 · ' + (L.cncDone ? '<b style="color:#389e0d">✔已开</b>' : '<span style="color:#d48806">☐未开</span>') : '';
+    const cncTxt = L.cnc ? '雕刻机 ' + L.cnc + ' 块 · ' + (L.cncDone ? '<b style="color:#389e0d">✔已开</b> · ' + Number(L.cncArea).toFixed(1) + ' ㎡' : '<span style="color:#d48806">☐未开</span>') : '';
     return tag + '<div class="hint" style="font-size:11px;line-height:1.5;margin-top:2px">' + [sawTxt, cncTxt].filter(Boolean).join('<br>') + '</div>';
   }
   /* 详情页统计表（开料去向 × 材质，样式与清单转换页统计表一致） */
@@ -364,14 +436,12 @@
             ((sawBtn || cncBtn) ? '<div class="ns-mark-btns" style="display:flex;gap:4px;align-items:center;margin-top:5px;white-space:nowrap">' + sawBtn + cncBtn + '</div>' : '') +
           '</td></tr>';
       }).join('');
-      /* 开料进度明细展开/收起 */
+      /* M1-53 开料进度明细 → 大字弹窗（原 inline 小字展开已废弃） */
       tb.querySelectorAll('a[data-act=cutdetail]').forEach(a => {
         a.onclick = () => {
-          const box = a.closest('td').querySelector('.ns-cutdetail');
-          if (!box) return;
-          const open = box.style.display !== 'none';
-          box.style.display = open ? 'none' : '';
-          a.textContent = open ? '明细' : '收起';
+          const tr = a.closest('tr[data-id]');
+          const od = slice.find(x => String(x.id) === tr.getAttribute('data-id'));
+          if (od) cutDetailModal(od);
         };
       });
       /* 逐单查排版项目版本（只查当前页可见的行） */
@@ -1317,6 +1387,9 @@
     if (del) del.onclick = () => deleteOrderDialog(id, o);
     /* M1-24 一键重算面积统计：读最新 checklist 附件 → 引擎 computeAreaStats → 覆盖存库 */
     const rearea = document.getElementById('dt-rearea');
+    /* M1-53 详情页开料进度「明细」→ 大字弹窗 */
+    const dtLink = main.querySelector('a[data-act=cutdetail]');
+    if (dtLink) dtLink.onclick = () => cutDetailModal(o);
     if (rearea) rearea.onclick = async () => {
       const cf = d.files.find(f => f.kind === 'checklist');   // files 按 id 倒序，第一个=最新
       if (!cf) { toast('该订单还没有清单附件，无法重算', 1); return; }
