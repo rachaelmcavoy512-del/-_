@@ -1677,11 +1677,15 @@
     try {
       const d = await api('/api/orders/' + orderId);
       if (!(d.items || []).length) { toast('补单没有板件明细 — 到订单详情录入板件，或改用清单附件导入', 1); return; }
+      /* M1-59：补齐颜色/区域/条码/封边等字段（行数与 qty 口径完全不变） */
       const items = d.items.map(it => ({
-        pid: it.pid, panelNo: it.pid, name: it.name, cabinet: '', module: '',
+        pid: it.pid, panelNo: it.product_no || it.pid, name: it.name,
+        cabinet: it.cabinet || '', module: it.module || '', area: it.module || it.cabinet || '',
         L: it.L, W: it.W, T: String(it.T || '18'), qty: it.qty || 1,
-        material: it.material, color: '', barcode: '', qrcode: '', note: it.note,
-        edge: [], grainGroup: it.grain_group || '', src: null,
+        material: it.material, color: it.color || '', barcode: it.barcode || '', qrcode: it.barcode || '',
+        note: it.note, edge: String(it.edge || '').split('|').map(v => v.trim()),
+        grain: it.grain || '', grainGroup: it.grain_group || '',
+        special: /异形|是/.test(String(it.special || '')), src: null,
       }));
       await submitImport(items, items.length, {});
     } catch (e) { toast('导入失败：' + e.message, 1); }

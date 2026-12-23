@@ -151,7 +151,7 @@
     const mods = me.modules || [];
     const biz = (me.catalog || []).filter(m => mods.includes(m.key));
     const fixed = [
-      { key: 'users', icon: '👥', label: '账号管理', need: 'admin' },
+      { key: 'settings', icon: '⚙️', label: '系统设置', need: 'admin' },
       { key: 'audit', icon: '📝', label: '操作日志', need: 'admin' },
       { key: 'about', icon: 'ℹ️', label: '关于系统' },
     ];
@@ -189,10 +189,10 @@
     const main = document.getElementById('main');
     if (name === 'orders') renderOrders(main);
     else if (name === 'orderDetail') renderOrderDetail(main, page.orderId);
-    else if (name === 'users') renderUsers(main);
+    else if (name === 'settings' || name === 'users') renderSettings(main);   // 账号管理已并入系统设置
     else if (name === 'audit') renderAudit(main);
     else if (name === 'remnants') renderRemnants(main);
-    else if (name === 'convert') { if (window.ConvertPage) ConvertPage.open(main, me); else main.innerHTML = '<h2>📄 清单转换</h2><div class="card">模块加载失败（缺少 convert-page.js）</div>'; }
+    else if (name === 'convert') { if (window.ConvertPage) window.ConvertPage.open(main, me, arg); else main.innerHTML = '<h2>📄 清单转换</h2><div class="card">模块加载失败（缺少 convert-page.js）</div>'; }
     else if (name === 'about') renderAbout(main);
     else if (name === 'nesting') {
       if (page.orderId && window.NestingPage) NestingPage.open(main, page.orderId);
@@ -545,6 +545,11 @@
     dlg.innerHTML = '<div class="modal"><h3>' + (isImport ? '导入清单建订单' : (edit ? '编辑订单' : '新建补单')) + '</h3>' +
       (isImport
         ? '<label>订单号（拆单单号，必填）</label><input id="dl-no">' : '')
+      + (!isImport && !edit
+        ? '<label>关联正单（可选：输入订单号/客户/地址搜索，选中带出客户/地址/设计师，建单后直接挑板）</label>' +
+          '<input id="dl-ps-kw" placeholder="搜索订单号 / 客户 / 地址" style="width:100%">' +
+          '<select id="dl-parent" size="6" style="width:100%"><option value="">不关联（空白补单）</option></select>'
+        : '')
       +
       '<label>客户名称</label><input id="dl-cus" value="' + esc(edit ? edit.customer : '') + '">' +
       '<label>小区/地址</label><input id="dl-addr" value="' + esc(edit ? edit.address : '') + '">' +
@@ -553,6 +558,29 @@
       '<p class="err" id="dl-err"></p>' +
       '<div class="mfoot"><button class="btn" id="dl-cancel">取消</button><button class="btn primary" id="dl-ok">' + (isImport ? '创建订单' : '保存') + '</button></div></div>';
     document.body.appendChild(dlg);
+    let parentOrders = [];
+    const ps = dlg.querySelector('#dl-parent'), psKw = dlg.querySelector('#dl-ps-kw');
+    if (ps) {
+      const fillParents = () => {
+        const kw = psKw.value.trim().toLowerCase();
+        const list = parentOrders.filter(o => !kw || [o.order_no, o.customer, o.address].join(' ').toLowerCase().includes(kw));
+        const cur = ps.value;
+        ps.innerHTML = '<option value="">不关联（空白补单）</option>' +
+          list.map(o => '<option value="' + o.id + '">' + esc(o.order_no) + ' · ' + esc(o.customer || '') + ' · ' + esc(o.address || '') + '</option>').join('');
+        if (list.some(o => String(o.id) === cur)) ps.value = cur;
+      };
+      api('/api/orders?source=import').then(dd => {
+        parentOrders = dd.orders || []; fillParents();
+      }).catch(() => { });
+      psKw.oninput = fillParents;
+      ps.onchange = () => {
+        const p = parentOrders.find(x => x.id === parseInt(ps.value, 10));
+        if (!p) return;   // 切换正单时直接覆盖带出（允许之后手工改）
+        dlg.querySelector('#dl-cus').value = p.customer || '';
+        dlg.querySelector('#dl-addr').value = p.address || '';
+        dlg.querySelector('#dl-dsg').value = p.designer || '';
+      };
+    }
     dlg.querySelector('#dl-cancel').onclick = () => dlg.remove();
     dlg.querySelector('#dl-ok').onclick = async () => {
       const body = {
@@ -561,6 +589,7 @@
         designer: dlg.querySelector('#dl-dsg').value.trim(),
         remark: dlg.querySelector('#dl-rmk').value.trim(),
       };
+      if (ps) body.parent_order_id = parseInt(ps.value, 10) || 0;
       try {
         if (isImport) {
           body.order_no = dlg.querySelector('#dl-no').value.trim();
@@ -574,9 +603,334 @@
           const d = await api('/api/orders', { method: 'POST', json: body });
           dlg.remove(); toast('补单 ' + d.order.order_no + ' 已创建');
           showPage('orderDetail', d.order.id);
+          if (body.parent_order_id) importPanelsDialog(d.order.id, body.parent_order_id, () => showPage('orderDetail', d.order.id));
         }
       } catch (e) { dlg.querySelector('#dl-err').textContent = e.message; }
     };
+  }
+
+  /* ---------------- 补单：从正单勾选板件导入（M1-56） ----------------
+   * 不改开料排版/SAW：补单继续读 order_items 明细排版；
+   * 额外生成 32 列 GBK csv-src 原始样表附件，供「🤖 AI 工具」直接导出报价/生成加工单。 */
+  function parseCsvAoa(text) {
+    const rows = []; let row = [], cell = '', inQ = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (inQ) {
+        if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (c === '"') inQ = false;
+        else cell += c;
+      } else if (c === '"') inQ = true;
+      else if (c === ',') { row.push(cell); cell = ''; }
+      else if (c === '\r') { /* CRLF 的 CR 忽略 */ }
+      else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+  function csvFromAoa(aoa) {
+    return aoa.map(r => r.map(v => {
+      const s = String(v == null ? '' : v);
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }).join(',')).join('\r\n') + '\r\n';
+  }
+  function decodeCsvBuf(buf) {
+    let t = new TextDecoder('utf-8').decode(buf);
+    if (t.includes('\uFFFD')) { try { t = new TextDecoder('gbk').decode(buf); } catch (e) { } }
+    return t;
+  }
+  const RAW_CSV_HEADERS = ['板号', '项目地址', '房间', '柜体', '板件名称', '材质', '颜色', '成品长度', '成品宽度', '厚度', '数量', '成品面积(㎡)', '纹理', '开门方向', '板件备注', '对纹组', '前封边', '后封边', '左封边', '右封边', '异形', '板件条码', '客户', '房间备注', '板件名称(不含房间柜体)', '订单备注', '孔槽数量', '门板', '铰链数据', '高光板', '特殊工艺', '订单号'];
+  /* 32 列原始行 ↔ order_items 全字段映射（M1-59 单一数据源 = raw_json） */
+  function rawToItem(raw, hdr) {
+    const h = hdr || RAW_CSV_HEADERS, idx = {}; h.forEach((x, i) => { idx[x] = i; });
+    const g = k => { const i = idx[k]; return i == null || i >= raw.length ? '' : String(raw[i] == null ? '' : raw[i]).trim(); };
+    const edge = ['前封边', '后封边', '左封边', '右封边'].map(k => g(k) || '0').join('|');
+    return {
+      name: g('板件名称'), L: g('成品长度'), W: g('成品宽度'), T: g('厚度') || '18', qty: g('数量') || '1',
+      material: g('材质'), color: g('颜色'), grain: g('纹理'), edge: edge,
+      note: g('板件备注'), grain_group: g('对纹组'), order_name: g('项目地址'),
+      module: g('房间'), cabinet: g('柜体'), barcode: g('板件条码'), product_no: g('板号'),
+      special: g('异形'), door: g('门板'), special_process: g('特殊工艺'), raw: raw,
+    };
+  }
+  function itemToRaw(it, hdr) {
+    const h = hdr || RAW_CSV_HEADERS, e = String(it.edge || '').split('|');
+    const m = {
+      '板号': it.product_no || it.pid || '', '项目地址': it.order_name || '', '房间': it.module || '',
+      '柜体': it.cabinet || '', '板件名称': it.name || '', '材质': it.material || '', '颜色': it.color || '',
+      '成品长度': it.L, '成品宽度': it.W, '厚度': it.T || '18', '数量': it.qty || 1,
+      '成品面积(㎡)': (parseFloat(it.L) * parseFloat(it.W) * (parseInt(it.qty, 10) || 1) / 1e6).toFixed(2),
+      '纹理': it.grain || '', '板件备注': it.note || '', '对纹组': it.grain_group || '',
+      '前封边': e[0] || '', '后封边': e[1] || '', '左封边': e[2] || '', '右封边': e[3] || '',
+      '板件条码': it.barcode || '', '异形': it.special || '', '门板': it.door || '',
+      '特殊工艺': it.special_process || '',
+    };
+    return h.map(k => m[k] == null ? '' : m[k]);
+  }
+  /* 全字段编辑弹窗：32 列全部可编辑，返回新的 32 列数组或 null */
+  function editPanelFieldsDialog(rawRow, opts) {
+    opts = opts || {};
+    const dlg = document.createElement('div');
+    dlg.className = 'modal-mask';
+    const fields = RAW_CSV_HEADERS.map((h, i) =>
+      '<div><label style="font-size:12px">' + esc(h) + '</label>' +
+      '<input data-ci="' + i + '" style="width:100%" value="' + esc(rawRow[i] == null ? '' : rawRow[i]) + '"></div>').join('');
+    dlg.innerHTML = '<div class="modal" style="min-width:760px;max-width:96vw"><h3>' + esc(opts.title || '编辑板件全字段') + '</h3>' +
+      (opts.tip ? '<p class="hint">' + esc(opts.tip) + '</p>' : '') +
+      '<div style="max-height:60vh;overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:8px 14px;padding:4px 2px">' + fields + '</div>' +
+      '<p class="err" id="pf-err"></p>' +
+      '<div class="mfoot"><button class="btn" id="pf-cancel">取消</button><button class="btn primary" id="pf-ok">保存</button></div></div>';
+    document.body.appendChild(dlg);
+    return new Promise(resolve => {
+      dlg.querySelector('#pf-cancel').onclick = () => { dlg.remove(); resolve(null); };
+      dlg.querySelector('#pf-ok').onclick = () => {
+        const out = rawRow.slice();
+        dlg.querySelectorAll('input[data-ci]').forEach(inp => { out[+inp.getAttribute('data-ci')] = inp.value.trim(); });
+        dlg.remove(); resolve(out);
+      };
+    });
+  }
+  /* 手工新板件初始 32 列（自动生成 13 位新条码） */
+  function newManualRaw(orderNo, orderName) {
+    const d = new Date();
+    const ymd = String(d.getFullYear()).slice(-2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+    const bc = '9' + ymd + String(Math.floor(Math.random() * 1e6)).padStart(6, '0').slice(-6);
+    const m = {
+      '项目地址': orderName || '', '板件名称': '', '材质': '', '颜色': '', '成品长度': '', '成品宽度': '',
+      '厚度': '18', '数量': '1', '成品面积(㎡)': '0.00', '板件条码': bc, '异形': '非异形', '订单号': orderNo || '',
+    };
+    return RAW_CSV_HEADERS.map(h => m[h] == null ? '' : m[h]);
+  }
+  /* 按 order_items 原始 32 列生成补单样表文本；项目地址统一取补单订单的「小区/地址」 */
+  async function supplementRawText(orderId, overrideAddress) {
+    const d = await api('/api/orders/' + orderId);
+    let hdr = RAW_CSV_HEADERS.slice();
+    const oldSrc = (d.files || []).find(f => f.kind === 'csv-src');
+    if (oldSrc) {
+      const rr = await fetch('/api/files/' + oldSrc.id);
+      if (rr.ok) {
+        const aoa = parseCsvAoa(decodeCsvBuf(new Uint8Array(await rr.arrayBuffer())))
+          .filter(r => r.some(x => String(x == null ? '' : x).trim() !== ''));
+        if (aoa.length) hdr = aoa[0].map(x => String(x == null ? '' : x).trim());
+      }
+    }
+    const addrIdx = hdr.indexOf('项目地址');
+    const addr = overrideAddress || (d.order && d.order.address) || '';
+    const rows = (d.items || []).map(it => {
+      let raw = null; try { raw = JSON.parse(it.raw_json || 'null'); } catch (e) { }
+      const out = Array.isArray(raw) && raw.length ? hdr.map((_, i) => raw[i] == null ? '' : raw[i]) : itemToRaw(it, hdr);
+      if (addrIdx >= 0 && addr) out[addrIdx] = addr;   // ★ 所有板件标签地址统一取补单订单地址
+      return out;
+    });
+    return { csvText: csvFromAoa([hdr].concat(rows)), order: d.order, count: rows.length, headers: hdr };
+  }
+  /* 补单统一走「清单转换」引擎（M1-60）：csv-src → 标准清单 checklist + 分流 CSV + 面积统计。
+     与正单走完全相同的转换引擎与规则，开料尺寸=成品尺寸−封边，产线规则自动生效。
+     opts.overrides：清单转换页手动改判产线后的 overrides Map(ri→catId)。 */
+  async function syncSupplementCsv(orderId, name, opts) {
+    opts = opts || {};
+    const sup = await supplementRawText(orderId, opts.address);
+    const order = sup.order;
+    const rawBytes = window.__gbkEncode ? new Uint8Array(window.__gbkEncode(sup.csvText)) : new Uint8Array(new TextEncoder().encode(sup.csvText));
+    await api('/api/orders/' + orderId + '/files?name=' + encodeURIComponent(name || (order.order_no + '_补单.csv')) + '&kind=csv-src', { method: 'POST', raw: rawBytes });
+    const CE = window.ConvertEngine;
+    if (!CE) throw new Error('清单转换引擎未加载');
+    const sd = await api('/api/convert/settings');
+    let rules = CE.defaultRules();
+    if (sd && sd.rules) { try { rules = CE.normalizeRules(JSON.parse(sd.rules)); } catch (e) { } }
+    const r = CE.run({ text: sup.csvText, rules: rules });
+    if (opts.overrides && opts.overrides.size) CE.reclassify(r, opts.overrides);
+    const wb = CE.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
+    const xlsxOut = window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+    await api('/api/orders/' + orderId + '/files?name=' + encodeURIComponent(order.order_no + '_标准清单.xlsx') + '&kind=checklist', { method: 'POST', raw: xlsxOut });
+    for (const cat of Object.keys(r.cncText || {})) {
+      const cb = window.__gbkEncode ? new Uint8Array(window.__gbkEncode(r.cncText[cat])) : new Uint8Array(new TextEncoder().encode(r.cncText[cat]));
+      await api('/api/orders/' + orderId + '/files?name=' + encodeURIComponent(order.order_no + '_' + cat + '.csv') + '&kind=cnc-csv', { method: 'POST', raw: cb });
+    }
+    const st = CE.computeAreaStats(r.fullAoa);
+    if (st && st.total.n) { try { await api('/api/orders/' + orderId + '/area-stats', { method: 'POST', json: { stats: st } }); } catch (e) { } }
+    return { result: r, count: sup.count };
+  }
+  /* 标准清单 AOA → 32 列原始样表行（仅正单无 csv-src 时的回退） */
+  function stdAoaToRawRows(aoa) {
+    const hdr = (aoa[0] || []).map(x => String(x == null ? '' : x).trim());
+    const gi = k => hdr.indexOf(k);
+    const get = (r, k) => { const i = gi(k); return i < 0 ? '' : String(r[i] == null ? '' : r[i]); };
+    return aoa.slice(1).filter(r => r && r.some(x => String(x == null ? '' : x).trim() !== '')).map(r => {
+      const L = get(r, '成品长度') || get(r, '长度');
+      const W = get(r, '成品宽度') || get(r, '宽度');
+      const qty = get(r, '数量') || '1';
+      const edge = get(r, '封边工艺(前|后|左|右)').split('|');
+      const area = (parseFloat(L) * parseFloat(W) * (parseInt(qty, 10) || 1) / 1e6).toFixed(2);
+      const out = {
+        '板号': get(r, '产品板号'), '项目地址': get(r, '订单名'), '房间': get(r, '模块名称'),
+        '柜体': get(r, '单元柜名称'), '板件名称': get(r, '板件名称'), '材质': get(r, '材质'),
+        '颜色': get(r, '颜色'), '成品长度': L, '成品宽度': W, '厚度': get(r, '厚度'),
+        '数量': qty, '成品面积(㎡)': area, '纹理': get(r, '纹理'), '板件备注': get(r, '板件备注'),
+        '前封边': edge[0] || '', '后封边': edge[1] || '', '左封边': edge[2] || '', '右封边': edge[3] || '',
+        '板件条码': get(r, '条形码') || get(r, '数字条码'), '客户': get(r, '客户名称'),
+        '订单号': get(r, '订单号'), '异形': get(r, '是否异形'),
+      };
+      return RAW_CSV_HEADERS.map(h => out[h] || '');
+    });
+  }
+  async function readOrderCsvRows(orderId) {
+    const d = await api('/api/orders/' + orderId);
+    const src = d.files.find(f => f.kind === 'csv-src') || d.files.find(f => f.kind === 'checklist');
+    if (!src) return { err: '正单没有清单附件（csv-src / checklist），请先在「清单转换」导入该正单' };
+    const rr = await fetch('/api/files/' + src.id);
+    if (!rr.ok) throw new Error('读取正单清单失败 HTTP ' + rr.status);
+    const buf = new Uint8Array(await rr.arrayBuffer());
+    if (src.kind === 'csv-src') {
+      const aoa = parseCsvAoa(decodeCsvBuf(buf)).filter(r => r.some(x => String(x == null ? '' : x).trim() !== ''));
+      if (aoa.length < 2) return { err: '正单原始清单没有板件行' };
+      return { headers: aoa[0].map(x => String(x == null ? '' : x).trim()), rawRows: aoa.slice(1), name: src.orig_name, order: d.order };
+    }
+    const wb = XLSX.read(buf, { type: 'array' });
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true });
+    return { headers: RAW_CSV_HEADERS.slice(), rawRows: stdAoaToRawRows(aoa), name: src.orig_name, order: d.order };
+  }
+
+  async function importPanelsDialog(orderId, parentOrderId, onDone) {
+    const dlg = document.createElement('div');
+    dlg.className = 'modal-mask';
+    dlg.innerHTML = '<div class="modal" style="min-width:1400px;max-width:98vw"><h3>📥 从正单勾选板件导入补单</h3>' +
+      '<p class="hint">勾选要补的板件，行内可快改<b>名称 / 长 / 宽 / 厚 / 数量</b>，点「✏️ 全字段」可编辑<b>全部 32 个字段</b>（含房间、柜体、材质、颜色、纹理、封边、备注、条码等）。<b>标签地址统一取本补单的「小区/地址」，不必逐块改</b>；从正单导入的板件条码与原板件保持一致。导入后自动跑清单转换生成标准清单（开料尺寸按封边计算、产线规则生效）。</p>' +
+      '<div class="toolbar"><label>正单</label><select id="ip-parent" style="max-width:340px"></select>' +
+      '<input id="ip-kw" placeholder="搜名称/房间/柜体/条码" style="width:200px">' +
+      '<button class="btn sm" id="ip-selall">全选筛选结果</button><button class="btn sm" id="ip-unall">取消全选</button></div>' +
+      '<div id="ip-box" style="max-height:420px;overflow:auto;white-space:nowrap"><p class="hint">加载中…</p></div>' +
+      '<p class="err" id="ip-err"></p>' +
+      '<div class="mfoot"><span class="hint" id="ip-count">已选 0 块</span><span style="flex:1"></span>' +
+      '<button class="btn" id="ip-cancel">取消</button><button class="btn primary" id="ip-ok">导入选中板件</button></div></div>';
+    document.body.appendChild(dlg);
+    const parentSel = dlg.querySelector('#ip-parent'), kwEl = dlg.querySelector('#ip-kw'),
+      box = dlg.querySelector('#ip-box'), errEl = dlg.querySelector('#ip-err'),
+      countEl = dlg.querySelector('#ip-count'), okBtn = dlg.querySelector('#ip-ok');
+    dlg.querySelector('#ip-cancel').onclick = () => dlg.remove();
+    let hdr = [], rows = [], idx = {};
+    const g = (r, k) => { const i = idx[k]; return i == null || i >= r.length ? '' : String(r[i] == null ? '' : r[i]).trim(); };
+    function rowHtml(r, ri, checked) {
+      return '<tr data-ri="' + ri + '"><td><input type="checkbox" class="ip-cb"' + (checked ? ' checked' : '') + '></td>' +
+        '<td class="mono">' + esc(g(r, '板号')) + '</td>' +
+        '<td>' + esc(g(r, '房间')) + ' / ' + esc(g(r, '柜体')) + '</td>' +
+        '<td><input class="ip-name" style="width:210px" value="' + esc(g(r, '板件名称')) + '"></td>' +
+        '<td><input type="number" class="ip-L" style="width:66px" value="' + esc(g(r, '成品长度')) + '"></td>' +
+        '<td><input type="number" class="ip-W" style="width:66px" value="' + esc(g(r, '成品宽度')) + '"></td>' +
+        '<td><input class="ip-T" style="width:44px" value="' + esc(g(r, '厚度')) + '"></td>' +
+        '<td><input type="number" class="ip-qty" style="width:48px" value="' + esc(g(r, '数量') || '1') + '"></td>' +
+        '<td>' + esc(g(r, '材质')) + '</td><td>' + esc(g(r, '颜色')) + '</td>' +
+        '<td class="mono">' + esc(g(r, '板件条码')) + '</td>' +
+        '<td><button type="button" class="btn sm ip-full">✏️ 全字段</button></td></tr>';
+    }
+    async function loadParent(pid) {
+      box.innerHTML = '<p class="hint">正在读取正单板件…</p>'; errEl.textContent = '';
+      try {
+        const res = await readOrderCsvRows(pid);
+        if (res.err) { box.innerHTML = '<p class="empty">' + esc(res.err) + '</p>'; rows = []; return; }
+        hdr = res.headers; rows = res.rawRows; idx = {};
+        hdr.forEach((h, i) => { idx[h] = i; });
+        box.innerHTML = '<table class="tbl" id="ip-tbl" style="font-size:12px;border-collapse:collapse"><thead><tr>' +
+          '<th style="min-width:32px">✓</th><th style="min-width:56px">板号</th><th style="min-width:140px">房间/柜体</th>' +
+          '<th style="min-width:220px">板件名称</th><th style="min-width:72px">成品长</th><th style="min-width:72px">成品宽</th>' +
+          '<th style="min-width:48px">厚</th><th style="min-width:52px">数量</th><th style="min-width:100px">材质</th>' +
+          '<th style="min-width:90px">颜色</th><th style="min-width:130px">条码</th><th style="min-width:76px">全字段</th>' +
+          '</tr></thead><tbody>' + rows.map((r, ri) => rowHtml(r, ri, false)).join('') + '</tbody></table>';
+        bindRows(); filterRows(); updateCount();
+      } catch (e) { box.innerHTML = '<p class="empty">读取失败：' + esc(e.message) + '</p>'; rows = []; }
+    }
+    function bindRows() {
+      box.querySelectorAll('#ip-tbl tbody tr[data-ri] input').forEach(inp => {
+        inp.onchange = () => { if (inp.classList.contains('ip-cb')) updateCount(); };
+      });
+      box.querySelectorAll('#ip-tbl tbody tr[data-ri] .ip-full').forEach(btn => {
+        btn.onclick = async () => {
+          const tr = btn.closest('tr'), ri = +tr.getAttribute('data-ri');
+          const checked = tr.querySelector('.ip-cb').checked;
+          /* 先把行内快改值同步到 rows[ri]，再打开全字段弹窗 */
+          for (const [k, sel] of [['板件名称', '.ip-name'], ['成品长度', '.ip-L'], ['成品宽度', '.ip-W'], ['厚度', '.ip-T'], ['数量', '.ip-qty']]) {
+            if (idx[k] != null && idx[k] < rows[ri].length) rows[ri][idx[k]] = tr.querySelector(sel).value.trim();
+          }
+          const nr = await editPanelFieldsDialog(rows[ri].slice(), {
+            title: '编辑板件全字段（第 ' + (ri + 1) + ' 行）',
+            tip: '从正单导入的板件条码与原板件保持一致；如需改动项目地址（标签地址行）请在此改「项目地址」列。',
+          });
+          if (nr) {
+            rows[ri] = nr;
+            tr.outerHTML = rowHtml(nr, ri, checked);
+            bindRows(); filterRows(); updateCount();
+          }
+        };
+      });
+    }
+    function updateCount() {
+      countEl.textContent = '已选 ' + box.querySelectorAll('#ip-tbl tbody .ip-cb:checked').length + ' 块';
+    }
+    function filterRows() {
+      const kw = kwEl.value.trim().toLowerCase();
+      box.querySelectorAll('#ip-tbl tbody tr[data-ri]').forEach(tr => {
+        const ri = +tr.getAttribute('data-ri'), r = rows[ri];
+        const hay = [g(r, '板件名称'), g(r, '房间'), g(r, '柜体'), g(r, '板件条码'), g(r, '材质')].join(' ').toLowerCase();
+        tr.style.display = (!kw || hay.includes(kw)) ? '' : 'none';
+      });
+      updateCount();
+    }
+    kwEl.oninput = filterRows;
+    dlg.querySelector('#ip-selall').onclick = () => {
+      box.querySelectorAll('#ip-tbl tbody tr[data-ri]').forEach(tr => {
+        if (tr.style.display !== 'none') tr.querySelector('.ip-cb').checked = true;
+      });
+      updateCount();
+    };
+    dlg.querySelector('#ip-unall').onclick = () => {
+      box.querySelectorAll('#ip-tbl tbody .ip-cb').forEach(cb => { cb.checked = false; });
+      updateCount();
+    };
+    parentSel.onchange = () => loadParent(parseInt(parentSel.value, 10));
+    okBtn.onclick = async () => {
+      const sel = [];
+      box.querySelectorAll('#ip-tbl tbody tr[data-ri]').forEach(tr => {
+        if (!tr.querySelector('.ip-cb').checked) return;
+        const r = rows[+tr.getAttribute('data-ri')];
+        const ed = {
+          name: tr.querySelector('.ip-name').value.trim(),
+          '成品长度': tr.querySelector('.ip-L').value.trim(),
+          '成品宽度': tr.querySelector('.ip-W').value.trim(),
+          '厚度': tr.querySelector('.ip-T').value.trim(),
+          '数量': tr.querySelector('.ip-qty').value.trim(),
+        };
+        const nr = r.slice();
+        for (const k of Object.keys(ed)) { if (idx[k] != null && idx[k] < nr.length) nr[idx[k]] = ed[k]; }
+        if (idx['成品面积(㎡)'] != null) {
+          nr[idx['成品面积(㎡)']] = (parseFloat(ed['成品长度']) * parseFloat(ed['成品宽度']) * (parseInt(ed['数量'], 10) || 1) / 1e6).toFixed(2);
+        }
+        /* 全字段（含地址/颜色/房间/柜体/条码等）统一从 32 列原始行映射，条码与原板件一致 */
+        sel.push(Object.assign(rawToItem(nr, hdr), { raw: nr }));
+      });
+      if (!sel.length) { errEl.textContent = '请先勾选要导入的板件'; return; }
+      okBtn.disabled = true; errEl.textContent = '';
+      try {
+        await api('/api/orders/' + orderId + '/items/import', { method: 'POST', json: { items: sel } });
+        const base = String(parentSel.options[parentSel.selectedIndex].text.split(' · ')[0] || '补单');
+        await syncSupplementCsv(orderId, base + '_补单.csv');
+        dlg.remove();
+        toast('已导入 ' + sel.length + ' 块板件，并生成标准清单（开料尺寸/产线已按规则计算）；可到「🤖 AI 工具」导出报价/生成加工单');
+        if (onDone) onDone();
+      } catch (e) { errEl.textContent = e.message; okBtn.disabled = false; }
+    };
+    /* 列出导入订单供切换正单（默认选关联正单） */
+    try {
+      const dd = await api('/api/orders?source=import');
+      const list = dd.orders || [];
+      if (parentOrderId && !list.find(o => o.id === parentOrderId)) {
+        const p = await api('/api/orders/' + parentOrderId);
+        list.unshift(p.order);
+      }
+      parentSel.innerHTML = list.map(o => '<option value="' + o.id + '">' + esc(o.order_no) + ' · ' + esc(o.customer || '') + ' · ' + esc(o.address || '') + '</option>').join('');
+      if (parentOrderId) parentSel.value = String(parentOrderId);
+    } catch (e) { errEl.textContent = '加载正单列表失败：' + e.message; }
+    if (parentSel.value) await loadParent(parseInt(parentSel.value, 10));
   }
 
   /* 订单详情：信息/状态/清单文件/补单板件 */
@@ -594,6 +948,7 @@
       '<div class="card"><h3>订单信息</h3>' +
       '<p><b>客户：</b>' + esc(o.customer) + '　<b>地址：</b>' + esc(o.address) + '　<b>设计师：</b>' + esc(o.designer) + '</p>' +
       '<p><b>备注：</b>' + esc(o.remark) + '　<b>创建：</b>' + fmtTime(o.created_at) + '（' + esc(o.created_by) + '）</p>' +
+      (d.parent ? '<p><b>关联正单：</b><a class="lnk" data-act="parent">' + esc(d.parent.order_no) + '</a>（' + esc(d.parent.customer || '') + ' ' + esc(d.parent.address || '') + '）</p>' : '') +
       '<p><b>当前状态：</b><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span>　' +
       '<select id="dt-status">' + d.statuses.map(s => '<option' + (s === o.status ? ' selected' : '') + '>' + s + '</option>').join('') + '</select>' +
       (canEdit ? ' <button class="btn sm" id="dt-edit">✏️ 编辑信息</button>' : '') +
@@ -633,22 +988,22 @@
       (isManual
         ? '<div class="card"><h3>板件明细（补单录入）</h3>' +
           (canEdit
-            ? '<div class="toolbar"><input id="it-name" placeholder="板件名称" style="width:150px">' +
-              '<input id="it-L" type="number" placeholder="长mm" style="width:90px">' +
-              '<input id="it-W" type="number" placeholder="宽mm" style="width:90px">' +
-              '<input id="it-T" type="text" placeholder="厚18" style="width:70px" value="18">' +
-              '<input id="it-qty" type="number" placeholder="数量" style="width:70px" value="1">' +
-              '<button class="btn sm primary" id="it-add">＋ 添加</button>' +
-              '<span class="hint">板号自动按顺序分配（001、002…），与电子锯全局板号对齐</span></div>'
+            ? '<div class="toolbar"><button class="btn sm primary" id="it-from-parent">📥 从正单导入板件</button>' +
+              '<button class="btn sm" id="it-add">＋ 手工添加（全字段）</button>' +
+              '<button class="btn sm" id="it-lines">⚙️ 调整产线（清单转换）</button>' +
+              '<span class="hint">标签地址统一取本订单「小区/地址」；板件明细变更后自动跑清单转换生成标准清单（开料尺寸按封边计算、分流规则生效）。从正单导入的板件条码与原板件一致，手工添加生成新条码</span></div>'
             : '') +
           (d.items.length
-            ? '<table class="tbl"><thead><tr><th>板号</th><th>名称</th><th>长×宽×厚</th><th>材质</th><th>备注</th><th></th></tr></thead><tbody>' +
+            ? '<div style="overflow:auto"><table class="tbl" style="font-size:12px;white-space:nowrap"><thead><tr>' +
+              '<th>板号</th><th>项目地址</th><th>房间/柜体</th><th>板件名称</th><th>长×宽×厚</th><th>材质</th><th>颜色</th><th>条码</th><th>备注</th><th></th></tr></thead><tbody>' +
               d.items.map(it =>
-                '<tr><td class="mono">' + esc(it.pid) + '</td><td>' + esc(it.name) + '</td>' +
-                '<td class="mono">' + it.L + '×' + it.W + '×' + esc(it.T) + '</td><td>' + esc(it.material) + '</td><td>' + esc(it.note) + '</td>' +
-                '<td>' + (canEdit ? '<a class="lnk danger" data-del="' + it.id + '">删除</a>' : '') + '</td></tr>').join('') +
-              '</tbody></table>'
-            : '<p class="empty">还没有板件 — 上面逐条添加（支持一次添加多件同规格）</p>') +
+                '<tr><td class="mono">' + esc(it.pid) + '</td><td>' + esc(it.order_name || '') + '</td>' +
+                '<td>' + esc(it.module || '') + ' / ' + esc(it.cabinet || '') + '</td><td>' + esc(it.name) + '</td>' +
+                '<td class="mono">' + it.L + '×' + it.W + '×' + esc(it.T) + '</td><td>' + esc(it.material) + '</td>' +
+                '<td>' + esc(it.color || '') + '</td><td class="mono">' + esc(it.barcode || '') + '</td><td>' + esc(it.note) + '</td>' +
+                '<td>' + (canEdit ? '<a class="lnk" data-edit="' + it.id + '">编辑</a> <a class="lnk danger" data-del="' + it.id + '">删除</a>' : '') + '</td></tr>').join('') +
+              '</tbody></table></div>'
+            : '<p class="empty">还没有板件 — 点「📥 从正单导入板件」或直接手工添加</p>') +
           '</div>'
         : '<div class="card"><h3>板件明细</h3><p class="hint">导入订单的板件以清单 Excel 为准，排版时从清单导入（M1-4 打通）。</p></div>');
 
@@ -700,37 +1055,79 @@
         rearea.disabled = false; rearea.textContent = '🔄 一键重算';
       }
     };
+    const fromParent = document.getElementById('it-from-parent');
+    if (fromParent) fromParent.onclick = () => importPanelsDialog(id, o.parent_order_id || 0, () => renderOrderDetail(main, id));
+    const linesBtn = document.getElementById('it-lines');
+    if (linesBtn) linesBtn.onclick = async () => {
+      try {
+        const sup = await supplementRawText(id);
+        if (!sup.count) { toast('补单还没有板件，先从正单导入或手工添加', 1); return; }
+        showPage('convert', { supplementOrder: {
+          id: id, order_no: o.order_no, csvText: sup.csvText, csvName: o.order_no + '_补单.csv',
+          onApplied: () => showPage('orderDetail', id),
+        } });
+      } catch (e) { toast('打开产线调整失败：' + e.message, 1); }
+    };
+    const pLink = main.querySelector('a[data-act=parent]');
+    if (pLink) pLink.onclick = () => showPage('orderDetail', o.parent_order_id);
+    const syncCsv = async () => {
+      const nm = ((d.files || []).find(f => f.kind === 'csv-src') || {}).orig_name || (o.order_no + '_补单.csv');
+      try { await syncSupplementCsv(id, nm); } catch (e) { toast('标准清单生成失败：' + e.message, 1); }
+    };
     const add = document.getElementById('it-add');
     if (add) add.onclick = async () => {
-      const body = {
-        name: document.getElementById('it-name').value,
-        L: document.getElementById('it-L').value,
-        W: document.getElementById('it-W').value,
-        T: document.getElementById('it-T').value,
-        qty: document.getElementById('it-qty').value,
-      };
+      const raw = await editPanelFieldsDialog(newManualRaw(o.order_no, o.address), {
+        title: '手工添加板件（全部字段）',
+        tip: '已自动生成新板件条码；标签「地址」统一取本补单的「小区/地址」，无需逐块填写。',
+      });
+      if (!raw) return;
+      const body = Object.assign(rawToItem(raw), { raw: raw });
       try {
         const d2 = await api('/api/orders/' + id + '/items', { method: 'POST', json: body });
-        toast('已添加板件 ' + d2.pids.join('、'));
+        await syncCsv();
+        toast('已添加板件 ' + d2.pids.join('、') + '（新条码 ' + body.barcode + '）');
         renderOrderDetail(main, id);
       } catch (err) { toast(err.message, 1); }
     };
+    main.querySelectorAll('a[data-edit]').forEach(a => {
+      a.onclick = async () => {
+        const it = d.items.find(x => x.id === parseInt(a.getAttribute('data-edit'), 10));
+        if (!it) return;
+        let raw = null; try { raw = JSON.parse(it.raw_json || 'null'); } catch (e) { }
+        if (!Array.isArray(raw) || !raw.length) raw = itemToRaw(it);
+        const edited = await editPanelFieldsDialog(raw, {
+          title: '编辑板件全字段（' + it.pid + '）',
+          tip: '改「项目地址」会同步到板件标签「地址」行与原始清单；从正单导入的板件条码与原板件保持一致。',
+        });
+        if (!edited) return;
+        try {
+          await api('/api/orders/' + id + '/items/' + it.id, { method: 'PUT', json: Object.assign(rawToItem(edited), { raw: edited }) });
+          await syncCsv();
+          toast('板件已保存并同步原始清单');
+          renderOrderDetail(main, id);
+        } catch (err) { toast(err.message, 1); }
+      };
+    });
     main.querySelectorAll('a[data-del]').forEach(a => {
       a.onclick = async () => {
         if (!confirm('删除这块板件？')) return;
-        try { await api('/api/orders/' + id + '/items/' + a.getAttribute('data-del'), { method: 'DELETE' }); renderOrderDetail(main, id); } catch (e) { toast(e.message, 1); }
+        try {
+          await api('/api/orders/' + id + '/items/' + a.getAttribute('data-del'), { method: 'DELETE' });
+          await syncCsv();
+          renderOrderDetail(main, id);
+        } catch (e) { toast(e.message, 1); }
       };
     });
   }
 
-  /* ---------------- 账号管理 ---------------- */
-  async function renderUsers(main) {
+  /* ---------------- 账号管理（M1-58 并入「⚙️ 系统设置」页，作为第三张卡） ---------------- */
+  async function renderUsersCard(container, onReload) {
     const d = await api('/api/users');
     const cat = me.catalog || [];
     const lbl = k => { const m = cat.find(x => x.key === k); return m ? m.label : k; };
-    main.innerHTML = '<h2>👥 账号管理</h2>' +
+    container.innerHTML = '<div class="card"><h3>👥 账号管理</h3>' +
       '<div class="toolbar"><button class="btn primary" id="us-new">＋ 新建账号</button><span class="hint">角色定默认模块；可为每个账号单独勾选可见模块（不勾=按角色默认）</span></div>' +
-      '<div class="card"><table class="tbl"><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>可见模块</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>' +
+      '<table class="tbl"><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>可见模块</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>' +
       d.users.map(u =>
         '<tr><td class="mono">' + esc(u.username) + '</td><td>' + esc(u.display_name) + '</td>' +
         '<td>' + esc(u.roleName || u.role) + '</td>' +
@@ -738,7 +1135,7 @@
         '<td>' + (u.active ? '<span class="st st-正常">正常</span>' : '<span class="st st-已取消">停用</span>') + '</td>' +
         '<td>' + fmtTime(u.created_at) + '</td>' +
         '<td><a class="lnk" data-act="edit" data-id="' + u.id + '">编辑</a> <a class="lnk danger" data-act="del" data-id="' + u.id + '">删除</a></td></tr>').join('') +
-      '</tbody></table></div>';
+      '</tbody></table></div></div>';
     const roles = { admin: '管理员', designer: '设计拆单', workshop: '车间', packing: '库房打包', sales: '业务' };
     const dlg = (edit) => {
       const u = edit || {};
@@ -763,7 +1160,7 @@
         const box = m.querySelector('#m-mods'), hint = m.querySelector('#m-mods-hint');
         if (role === 'admin') {
           box.innerHTML = cat.map(x => '<label class="ck" style="opacity:.55"><input type="checkbox" checked disabled> ' + x.icon + ' ' + esc(x.label) + (x.phase ? ' <i class="tag">Phase' + x.phase + '</i>' : '') + '</label>').join('');
-          hint.textContent = '管理员始终可见全部模块（含账号管理/操作日志）';
+          hint.textContent = '管理员始终可见全部模块（含系统设置/操作日志）';
           return;
         }
         let checked;
@@ -806,18 +1203,18 @@
               },
             });
           }
-          m.remove(); toast('已保存（模块权限刷新页面后生效）'); renderUsers(main);
+          m.remove(); toast('已保存（模块权限刷新页面后生效）'); if (onReload) onReload();
         } catch (e) { m.querySelector('#m-err').textContent = e.message; }
       };
     };
-    document.getElementById('us-new').onclick = () => dlg(null);
-    main.querySelectorAll('a[data-act=edit]').forEach(a => {
+    container.querySelector('#us-new').onclick = () => dlg(null);
+    container.querySelectorAll('a[data-act=edit]').forEach(a => {
       a.onclick = () => dlg(d.users.find(x => x.id === parseInt(a.getAttribute('data-id'), 10)));
     });
-    main.querySelectorAll('a[data-act=del]').forEach(a => {
+    container.querySelectorAll('a[data-act=del]').forEach(a => {
       a.onclick = async () => {
         if (!confirm('确定删除该账号？')) return;
-        try { await api('/api/users/' + a.getAttribute('data-id'), { method: 'DELETE' }); toast('已删除'); renderUsers(main); } catch (e) { toast(e.message, 1); }
+        try { await api('/api/users/' + a.getAttribute('data-id'), { method: 'DELETE' }); toast('已删除'); if (onReload) onReload(); } catch (e) { toast(e.message, 1); }
       };
     });
   }
@@ -988,6 +1385,77 @@
         } catch (e) { toast(e.message, 1); }
       };
     }
+  }
+
+  /* ---------------- 系统设置（M1-57，仅管理员） ---------------- */
+  async function renderSettings(main) {
+    main.innerHTML = '<h2>⚙️ 系统设置</h2>' +
+      '<div class="card"><h3>🔒 清单转换 · 重复导入覆盖密码</h3>' +
+      '<p class="hint">在「📄 清单转换」一键导入订单时：若目标订单状态还是<b>「已导入」</b>，看完影响面确认即可覆盖为新版本；' +
+      '只要状态不是「已导入」（排版中 / 生产中 / 开料完成 / 打包中 / 已发货等），除影响面确认外还<b>必须输入此密码</b>才能导入。' +
+      '这是全体人员共用的一个密码，由管理员设置，服务端只存加密哈希、不明文。未设置密码时，非「已导入」订单一律禁止覆盖。</p>' +
+      '<p id="st-cur" class="hint">正在读取配置…</p>' +
+      '<label>设置 / 修改覆盖密码（至少 6 位）</label><input id="st-pwd" type="password" autocomplete="new-password">' +
+      '<label>再输一遍新密码</label><input id="st-pwd2" type="password" autocomplete="new-password">' +
+      '<p class="err" id="st-err"></p>' +
+      '<div class="toolbar"><button class="btn primary" id="st-save">💾 保存密码</button>' +
+      '<button class="btn danger" id="st-clear">清除密码</button></div></div>' +
+      /* 卡2：AI 工具转换设置（原在「🤖 AI 工具」页） */
+      '<div class="card"><h3>⚙️ AI 工具 · 转换设置（生产加工单面积摘要关键字）</h3>' +
+      '<p class="hint">命中「单双面关键字」的板件计入单双面总面积，命中「异形关键字」的计入异形面积。留空则用系统默认。改动即时生效；点「存为默认」后所有人生成时都用这套（仅管理员可改）。</p>' +
+      '<div style="display:flex;gap:16px;flex-wrap:wrap">' +
+      '<div style="flex:1;min-width:280px"><label>单双面关键字（逗号分隔）</label>' +
+      '<textarea id="st-dk" rows="3" style="width:100%"></textarea></div>' +
+      '<div style="flex:1;min-width:280px"><label>异形关键字（逗号分隔）</label>' +
+      '<textarea id="st-sk" rows="3" style="width:100%"></textarea></div>' +
+      '</div>' +
+      '<p class="err" id="st-kwerr"></p>' +
+      '<div class="toolbar"><button class="btn primary" id="st-save-kws">💾 存为默认</button></div></div>' +
+      /* 卡3：账号管理（原左侧独立菜单） */
+      '<div id="st-users"></div>';
+    const cur = document.getElementById('st-cur'), errEl = document.getElementById('st-err');
+    async function load() {
+      try {
+        const d = await api('/api/settings/overwrite-password');
+        cur.innerHTML = d.configured
+          ? '当前状态：<b style="color:#389e0d">已设置覆盖密码</b>'
+          : '当前状态：<b style="color:#d4380d">未设置</b>（非「已导入」订单将被禁止覆盖）';
+      } catch (e) { cur.textContent = '读取失败：' + e.message; }
+    }
+    async function loadKws() {
+      try {
+        const d = await api('/api/aitools/settings');
+        const dk = document.getElementById('st-dk'), sk = document.getElementById('st-sk');
+        if (dk && document.activeElement !== dk) dk.value = d.double_kws || '';
+        if (sk && document.activeElement !== sk) sk.value = d.special_kws || '';
+      } catch (e) { const k = document.getElementById('st-kwerr'); if (k) k.textContent = '读取失败：' + e.message; }
+    }
+    const reloadUsers = () => renderUsersCard(main.querySelector('#st-users'), reloadUsers);
+    await Promise.all([load(), loadKws(), reloadUsers()]);
+    document.getElementById('st-save').onclick = async () => {
+      const p1 = document.getElementById('st-pwd').value, p2 = document.getElementById('st-pwd2').value;
+      errEl.textContent = '';
+      if (p1 !== p2) { errEl.textContent = '两次密码不一致'; return; }
+      if (p1.length < 6) { errEl.textContent = '密码至少 6 位'; return; }
+      try {
+        await api('/api/settings/overwrite-password', { method: 'PUT', json: { password: p1 } });
+        document.getElementById('st-pwd').value = ''; document.getElementById('st-pwd2').value = '';
+        toast('覆盖密码已保存'); await load();
+      } catch (e) { errEl.textContent = e.message; }
+    };
+    document.getElementById('st-clear').onclick = async () => {
+      if (!confirm('清除覆盖密码？清除后，状态不是「已导入」的订单将一律禁止在「清单转换」重复导入覆盖。')) return;
+      try { await api('/api/settings/overwrite-password', { method: 'PUT', json: { clear: true } }); toast('已清除覆盖密码'); await load(); }
+      catch (e) { errEl.textContent = e.message; }
+    };
+    document.getElementById('st-save-kws').onclick = async () => {
+      const dk = document.getElementById('st-dk').value, sk = document.getElementById('st-sk').value;
+      const kwErr = document.getElementById('st-kwerr'); kwErr.textContent = '';
+      try {
+        await api('/api/aitools/settings', { method: 'PUT', json: { double_kws: dk, special_kws: sk } });
+        toast('已保存为默认关键字');
+      } catch (e) { kwErr.textContent = e.message; }
+    };
   }
 
   /* ---------------- 关于 ---------------- */

@@ -427,7 +427,7 @@
     active = true; orderId = oid;
     hadProject = false; cloudVersion = 0; dirty = false; sel = null;
     state.groups = []; state.openKey = null; state.clip = []; state.orderName = '';
-    state.snapshots = []; state.routeWrites = [];
+    state.snapshots = []; state.routeWrites = []; state.checklistFileId = 0;
     state.params = { kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 };
     main.innerHTML = '<h2>🔨 开料排版</h2><div class="card">加载中…</div>';
     let d;
@@ -457,6 +457,21 @@
     } catch (e) { /* 无项目或读取失败 → 走导入 */ }
     if (!state.groups.length) autoImport(d);
     else {
+      /* M1-60 补单标准清单更新检测（仅补单，正单零影响）：
+         补单明细变更后会重新生成标准清单 checklist；若最新版本与当前排版对应的版本不同，
+         弹窗问是否重新导入（会清空当前排版），避免悄悄改掉已排好的板。 */
+      const latestCheck = (d.files || []).find(f => f.kind === 'checklist');
+      if (order.source === 'manual' && latestCheck) {
+        if (state.checklistFileId && state.checklistFileId !== latestCheck.id) {
+          if (confirm('这张补单的标准清单已更新（开料尺寸 / 开料去向可能变化）。\n是否重新导入排版？重新导入会清空当前排版结果。\n\n点「取消」继续沿用当前排版项目。')) {
+            autoImport(d);
+          }
+        } else if (!state.checklistFileId) {
+          state.checklistFileId = latestCheck.id; dirty = true; save();
+        }
+      }
+      /* 无 checklist 的老补单兜底：只并入新增明细，不动已排好的板；有 checklist 时绝不走此通道（防重复板件） */
+      if (order.source === 'manual' && !latestCheck && (d.items || []).length) mergeNewSupplementItems(d.items);
       if (sanitizeFilterRoutes()) { toast('筛选里的去向值与清单不符，已自动改为本单有效去向'); }
       updateGrainBtn(); render();
     }
@@ -482,6 +497,7 @@
     const files = (d.files || []).filter(f => f.kind === 'checklist');
     if (files.length) {
       const f = files[0];  // 列表按 id 倒序，第一个=最新版本
+      state.checklistFileId = f.id;   // M1-60：记录当前排版对应的标准清单版本
       toast('正在从清单「' + f.orig_name + '」导入板件…');
       try {
         const r = await fetch('/api/files/' + f.id);
@@ -558,18 +574,31 @@
     if (sanitizeFilterRoutes()) { toast('筛选里的去向值与清单不符，已自动改为本单有效去向'); }
     save(); render();
   }
-  /** 补单板件明细 → importer 同构 part 列表 */
+  /** 补单板件明细 → importer 同构 part 列表（M1-59：读全字段，标签地址/颜色/区域/条码不再为空） */
   function partsFromItems(items) {
+    const RAW_COLS = ['板号', '项目地址', '房间', '柜体', '板件名称', '材质', '颜色', '成品长度', '成品宽度', '厚度', '数量', '成品面积(㎡)', '纹理', '开门方向', '板件备注', '对纹组', '前封边', '后封边', '左封边', '右封边', '异形', '板件条码', '客户', '房间备注', '板件名称(不含房间柜体)', '订单备注', '孔槽数量', '门板', '铰链数据', '高光板', '特殊工艺', '订单号'];
     return items.map(function (it, i) {
+      let raw = null; try { raw = JSON.parse(it.raw_json || 'null'); } catch (e) { }
+      const g = k => {
+        if (!Array.isArray(raw)) return '';
+        const ci = RAW_COLS.indexOf(k);
+        return ci >= 0 && raw[ci] != null ? String(raw[ci]).trim() : '';
+      };
+      const bc = it.barcode || g('板件条码') || it.pid || '';
       const p = {
         id: 'p' + i + (it.pid ? '_' + it.pid : '_' + i),
-        cabinet: '', module: '', name: it.name || ('板件' + (it.pid || i + 1)),
+        cabinet: it.cabinet || g('柜体'), module: it.module || g('房间'),
+        name: it.name || g('板件名称') || ('板件' + (it.pid || i + 1)),
         L: it.L, W: it.W, T: parseFloat(it.T) || 18, qty: it.qty || 1,
-        color: '', material: it.material || '', grain: it.grain || '',
-        barcode: it.pid || '', qrcode: it.pid || '',
-        orderNo: order.order_no, orderName: order.order_no, customer: order.customer || '',
-        edgeRaw: it.edge || '', productNo: '', finishL: 0, finishW: 0, special: false,
-        note: it.note || '', cabNote: '',
+        color: it.color || g('颜色'), material: it.material || g('材质'), grain: it.grain || g('纹理'),
+        barcode: bc, qrcode: bc,
+        orderNo: order.order_no, orderName: it.order_name || g('项目地址') || order.order_no,
+        customer: order.customer || g('客户') || '',
+        edgeRaw: it.edge || ['前封边', '后封边', '左封边', '右封边'].map(k => g(k) || '0').join('|'),
+        productNo: it.product_no || g('板号') || '', finishL: 0, finishW: 0,
+        special: /异形|是/.test(String(it.special || g('异形'))),
+        note: it.note || g('板件备注'), cabNote: g('房间备注'),
+        door: it.door || g('门板'), specialProcess: it.special_process || g('特殊工艺'),
       };
       p.edge = p.edgeRaw ? String(p.edgeRaw).split(/[,，|]/).map(v => v.trim()) : [];
       while (p.edge.length < 4) p.edge.push('');
@@ -577,6 +606,38 @@
       if (gg) p.grainGroup = gg;
       return p;
     });
+  }
+  /** 补单已有云端排版项目时，只并入新增板件明细，已排好的大板一律不动（M1-59） */
+  function mergeNewSupplementItems(items) {
+    const existingPids = new Set();
+    (state.groups || []).forEach(g => (g.parts || []).forEach(p => {
+      const m = String(p.id || '').match(/_(\d{3,})$/);
+      if (m) existingPids.add(m[1]);
+    }));
+    const fresh = (items || []).filter(it => !existingPids.has(String(it.pid || '').padStart(3, '0')));
+    if (!fresh.length) return;
+    const newGroups = Importer.groupParts(partsFromItems(fresh), state.params.grouping);
+    newGroups.forEach(ng => {
+      const g = (state.groups || []).find(x => x.key === ng.key);
+      if (g) {
+        const have = new Set((g.parts || []).map(p => p.id));
+        ng.parts.forEach(p => { if (!have.has(p.id)) g.parts.push(p); });
+      } else {
+        state.groups.push(Object.assign(ng, {
+          boards: defaultBoardsFor(ng.key) || [
+            { L: 2440, W: 1220, label: '2440×1220', active: true, oversizeOnly: false },
+            { L: 2600, W: 1220, label: '2600×1220', active: true, oversizeOnly: true },
+            { L: 2745, W: 1220, label: '2745×1220', active: true, oversizeOnly: true },
+            { L: 2800, W: 1220, label: '2800×1220', active: true, oversizeOnly: true },
+            { L: 3050, W: 1220, label: '3050×1220', active: true, oversizeOnly: true },
+          ],
+          sheets: [], unplaced: [], removed: [], movedOut: [], util: 0,
+        }));
+      }
+    });
+    Importer.sortGroups(state.groups);
+    dirty = true; save();
+    toast('已自动并入 ' + fresh.length + ' 块新增补单板件（已排好的板未动）');
   }
 
   /* ---------------- 排版（同单机版） ---------------- */

@@ -482,6 +482,29 @@ route('PUT', '/api/convert/settings', { roles: ['admin'] }, async (req, res, p, 
   json(res, 200, { ok: true });
 });
 
+/* M1-57 清单转换覆盖保护密码：管理员在「⚙️ 系统设置」维护，scrypt 哈希存 settings，不明文落库。
+   GET 对所有登录用户开放但只回 configured（不泄哈希），PUT 仅 admin。 */
+route('GET', '/api/settings/overwrite-password', {}, async (req, res) => {
+  const row = DB.get().prepare("SELECT value FROM settings WHERE key = 'cv_overwrite_pwd'").get();
+  json(res, 200, { configured: !!(row && row.value) });
+});
+route('PUT', '/api/settings/overwrite-password', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const clear = body.clear === true || (typeof body.password === 'string' && body.password === '');
+  if (clear) {
+    db.prepare("DELETE FROM settings WHERE key = 'cv_overwrite_pwd'").run();
+    DB.addAudit(sess.user_id, sess.username, 'overwrite-pwd-clear', '清除清单转换覆盖保护密码');
+    return json(res, 200, { ok: true, configured: false });
+  }
+  const pwd = String(body.password || '');
+  if (pwd.length < 6) return json(res, 400, { error: '覆盖密码至少 6 位' });
+  if (pwd.length > 100) return json(res, 400, { error: '覆盖密码过长' });
+  db.prepare("INSERT INTO settings (key, value) VALUES ('cv_overwrite_pwd', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(AU.hashPassword(pwd));
+  DB.addAudit(sess.user_id, sess.username, 'overwrite-pwd-set', '设置/更新清单转换覆盖保护密码');
+  json(res, 200, { ok: true, configured: true });
+});
+
 /* 打包设置：纸皮尺寸/每捆层数/捆包标签尺寸/语音播报模板（全局，存 settings 表 pk_ 前缀；voice_template 为字符串，其余数字） */const PACK_SETTING_DEFS = { cardboard_length: '2500', cardboard_width: '1200', max_layers: '3', bundle_label_w: '100', bundle_label_h: '100', voice_template: '{柜体}，{名称}' };
 const PACK_SETTING_STR_KEYS = ['voice_template'];   // 字符串设置项（不走数字校验）
 route('GET', '/api/pack/settings', {}, async (req, res) => {
@@ -785,6 +808,41 @@ function orderNoAuto(db) {
   rows.forEach(r => { const m = r.order_no.slice(prefix.length).match(/^(\d+)/); if (m) max = Math.max(max, parseInt(m[1], 10)); });
   return prefix + String(max + 1).padStart(2, '0');
 }
+/* 覆盖影响面统计（M1-56）：供「清单转换」重复导入前展示已有排版/开料/打包/附件情况。
+   已开大板数 = orders.cut_stats.cut（M1-13 保存排版项目时算好存库，与订单列表「开料进度」同口径）；
+   老库无 cut_stats 时只读回退解析最新 projects.json，不改动任何项目数据。 */
+function orderImpact(db, o) {
+  if (!o) return null;
+  let cutStats = null;
+  try { if (o.cut_stats) cutStats = JSON.parse(o.cut_stats); } catch (e) { }
+  if (!cutStats) {
+    const p = db.prepare('SELECT json FROM projects WHERE order_id = ? ORDER BY version DESC LIMIT 1').get(o.id);
+    if (p) cutStats = computeCutStats(p.json);
+  }
+  const frows = db.prepare('SELECT kind, COUNT(*) AS n FROM order_files WHERE order_id = ? GROUP BY kind').all(o.id);
+  const fmap = {}; let fileTotal = 0;
+  for (const f of frows) { fmap[f.kind] = f.n; fileTotal += f.n; }
+  const projN = db.prepare('SELECT COUNT(*) AS n FROM projects WHERE order_id = ?').get(o.id).n;
+  const pack = db.prepare('SELECT COUNT(*) AS panels, COALESCE(SUM(qty),0) AS panels_qty, COALESCE(SUM(packed_qty),0) AS packed FROM pack_panels WHERE order_id = ?').get(o.id);
+  const bundlesN = db.prepare('SELECT COUNT(*) AS n FROM pack_bundles WHERE order_id = ? AND bundle_no > 0').get(o.id).n;
+  return {
+    order_id: o.id, order_no: o.order_no, status: o.status,
+    customer: o.customer, address: o.address, created_at: o.created_at,
+    cut_sheets: cutStats ? cutStats.cut : 0,       // ★ 已经开了几张大板
+    total_sheets: cutStats ? cutStats.total : 0,   // 排版大板总数
+    projects: projN, files: fileTotal, file_kinds: fmap, quote_files: fmap.quote || 0,
+    pack_panels: pack.panels, pack_qty: pack.panels_qty, packed_qty: pack.packed, bundles: bundlesN,
+    risky: (cutStats && cutStats.cut > 0) || projN > 0 || pack.packed > 0 || bundlesN > 0,
+  };
+}
+route('GET', '/api/orders/impact', {}, async (req, res, p, body, sess, url) => {
+  const no = String(url.searchParams.get('order_no') || '').trim();
+  const id = parseInt(url.searchParams.get('order_id') || '0', 10);
+  const db = DB.get();
+  const o = no ? db.prepare('SELECT * FROM orders WHERE order_no = ?').get(no)
+               : (id ? db.prepare('SELECT * FROM orders WHERE id = ?').get(id) : null);
+  json(res, 200, { impact: orderImpact(db, o) });
+});
 route('GET', '/api/orders', {}, async (req, res, p, body, sess, url) => {
   const q = url.searchParams;
   const where = []; const args = [];
@@ -814,10 +872,17 @@ route('POST', '/api/orders/import', {}, async (req, res, p, body, sess) => {
 route('POST', '/api/orders', {}, async (req, res, p, body, sess) => {
   const db = DB.get();
   const no = orderNoAuto(db);
-  db.prepare('INSERT INTO orders (order_no, source, customer, address, designer, remark, status, created_by) VALUES (?,?,?,?,?,?,?,?)')
-    .run(no, 'manual', esc(body.customer).trim() || '补单', esc(body.address), esc(body.designer), esc(body.remark), '已导入', sess.username);
+  const parentId = parseInt(body.parent_order_id, 10) || 0;
+  const parent = parentId ? db.prepare('SELECT * FROM orders WHERE id = ?').get(parentId) : null;
+  if (parentId && !parent) return json(res, 400, { error: '关联的正单不存在' });
+  db.prepare('INSERT INTO orders (order_no, source, customer, address, designer, remark, status, created_by, parent_order_id) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(no, 'manual',
+      esc(body.customer).trim() || (parent && parent.customer) || '补单',
+      esc(body.address).trim() || (parent && parent.address) || '',
+      esc(body.designer).trim() || (parent && parent.designer) || '',
+      esc(body.remark), '已导入', sess.username, parent ? parent.id : 0);
   const o = db.prepare('SELECT * FROM orders WHERE order_no = ?').get(no);
-  DB.addAudit(sess.user_id, sess.username, 'order-create', '创建补单 ' + no);
+  DB.addAudit(sess.user_id, sess.username, 'order-create', '创建补单 ' + no + (parent ? '（关联正单 ' + parent.order_no + '）' : ''));
   json(res, 200, { order: o });
 });
 route('GET', '/api/orders/:id', {}, async (req, res, p) => {
@@ -827,7 +892,8 @@ route('GET', '/api/orders/:id', {}, async (req, res, p) => {
   const items = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(o.id);
   const files = db.prepare('SELECT id, kind, orig_name, size, version, uploaded_by, uploaded_at FROM order_files WHERE order_id = ? ORDER BY id DESC').all(o.id);
   const proj = db.prepare('SELECT version, saved_by, saved_at FROM projects WHERE order_id = ? ORDER BY version DESC LIMIT 1').get(o.id);
-  json(res, 200, { order: o, items, files, project: proj || null, statuses: ORDER_STATUSES });
+  const parent = o.parent_order_id ? db.prepare('SELECT order_no, customer, address FROM orders WHERE id = ?').get(o.parent_order_id) : null;
+  json(res, 200, { order: o, items, files, project: proj || null, parent: parent || null, statuses: ORDER_STATUSES });
 });
 route('PUT', '/api/orders/:id', {}, async (req, res, p, body, sess) => {
   const db = DB.get();
@@ -895,7 +961,48 @@ route('DELETE', '/api/orders/:id', { roles: ['admin'] }, async (req, res, p, bod
   json(res, 200, { ok: true, stats: stats });
 });
 
-/* 补单板件明细 */
+/* 补单板件明细（M1-59 全字段：原始 32 列与 order_items 独立列双写） */
+const RAW_CSV_COLS = ['板号', '项目地址', '房间', '柜体', '板件名称', '材质', '颜色', '成品长度', '成品宽度', '厚度', '数量', '成品面积(㎡)', '纹理', '开门方向', '板件备注', '对纹组', '前封边', '后封边', '左封边', '右封边', '异形', '板件条码', '客户', '房间备注', '板件名称(不含房间柜体)', '订单备注', '孔槽数量', '门板', '铰链数据', '高光板', '特殊工艺', '订单号'];
+const ITEM_INSERT_SQL = 'INSERT INTO order_items (order_id, pid, name, L, W, T, qty, material, grain, edge, note, grain_group, order_name, module, cabinet, color, barcode, product_no, special, door, special_process, raw_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)';
+function itemFullVals(it) {
+  const raw = Array.isArray(it.raw) ? it.raw : (Array.isArray(it.raw_json) ? it.raw_json : null);
+  let rawText = '';
+  if (raw) rawText = JSON.stringify(raw);
+  else if (typeof it.raw_json === 'string') rawText = it.raw_json;
+  const g = k => { const i = RAW_CSV_COLS.indexOf(k); return i >= 0 && raw && raw[i] != null ? String(raw[i]).trim() : ''; };
+  return {
+    order_name: esc(it.order_name || g('项目地址')),
+    module: esc(it.module || g('房间')),
+    cabinet: esc(it.cabinet || g('柜体')),
+    color: esc(it.color || g('颜色')),
+    barcode: esc(it.barcode || g('板件条码')),
+    product_no: esc(it.product_no || g('板号')),
+    special: esc(it.special || g('异形')),
+    door: esc(it.door || g('门板')),
+    special_process: esc(it.special_process || g('特殊工艺')),
+    raw_json: rawText,
+  };
+}
+/* 手工录入板件生成新条码（13 位纯数字，与正单条码区分；从正单导入则保留原条码） */
+function genSupplementBarcode(db) {
+  const d = new Date();
+  const ymd = String(d.getFullYear()).slice(-2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  const chk = db.prepare('SELECT 1 FROM order_items WHERE barcode = ?');
+  for (let i = 0; i < 30; i++) {
+    const bc = '9' + ymd + String(Math.floor(Math.random() * 1e6)).padStart(6, '0').slice(-6);
+    if (!chk.get(bc)) return bc;
+  }
+  return '9' + ymd + String(Date.now()).slice(-6);
+}
+function itemInsertArgs(db, oid, pid, body) {
+  const f = itemFullVals(body);
+  return [oid, pid, esc(body.name).trim() || '板件' + pid,
+    parseInt(body.L, 10), parseInt(body.W, 10), esc(body.T) || '18',
+    Math.max(1, parseInt(body.qty || 1, 10)),
+    esc(body.material), esc(body.grain), esc(body.edge), esc(body.note), esc(body.grain_group),
+    f.order_name, f.module, f.cabinet, f.color,
+    f.barcode || genSupplementBarcode(db), f.product_no, f.special, f.door, f.special_process, f.raw_json];
+}
 route('POST', '/api/orders/:id/items', {}, async (req, res, p, body, sess) => {
   const db = DB.get();
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
@@ -904,15 +1011,90 @@ route('POST', '/api/orders/:id/items', {}, async (req, res, p, body, sess) => {
   if (!(L > 0 && W > 0)) return json(res, 400, { error: '尺寸不合法（长宽必须是正整数 mm）' });
   const qty = Math.max(1, parseInt(body.qty || 1, 10));
   const cnt = db.prepare('SELECT COUNT(*) AS n FROM order_items WHERE order_id = ?').get(o.id).n;
+  const ins = db.prepare(ITEM_INSERT_SQL);
   const items = [];
-  for (let i = 0; i < qty; i++) {
-    const pid = String(cnt + i + 1).padStart(3, '0');
-    db.prepare('INSERT INTO order_items (order_id, pid, name, L, W, T, material, grain, edge, note, grain_group) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-      .run(o.id, pid, esc(body.name).trim() || '板件' + pid, L, W, esc(body.T) || '18', esc(body.material), esc(body.grain), esc(body.edge), esc(body.note), esc(body.grain_group));
-    items.push(pid);
-  }
+  db.exec('BEGIN');
+  try {
+    for (let i = 0; i < qty; i++) {
+      const pid = String(cnt + i + 1).padStart(3, '0');
+      const args = itemInsertArgs(db, o.id, pid, Object.assign({}, body, { qty: 1 }));
+      ins.run(...args);
+      items.push(pid);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); return json(res, 500, { error: '添加失败：' + e.message }); }
   DB.addAudit(sess.user_id, sess.username, 'order-item-add', o.order_no + ' 添加板件 ×' + qty);
   json(res, 200, { ok: true, pids: items });
+});
+/* 补单板件批量导入（从正单勾选板件：raw 带原 32 列，条码与原板件保持一致） */
+route('POST', '/api/orders/:id/items/import', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!items.length) return json(res, 400, { error: '没有要导入的板件' });
+  if (items.length > 500) return json(res, 400, { error: '一次最多导入 500 块板件' });
+  for (const it of items) {
+    if (!(parseInt(it.L, 10) > 0 && parseInt(it.W, 10) > 0)) {
+      return json(res, 400, { error: '尺寸不合法（长宽必须是正整数 mm）' });
+    }
+  }
+  const insert = db.prepare(ITEM_INSERT_SQL);
+  let cnt = db.prepare('SELECT COUNT(*) AS n FROM order_items WHERE order_id = ?').get(o.id).n;
+  const pids = [];
+  db.exec('BEGIN');
+  try {
+    for (const it of items) {
+      const pid = String(++cnt).padStart(3, '0');
+      insert.run(...itemInsertArgs(db, o.id, pid, it));
+      pids.push(pid);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); return json(res, 500, { error: '导入失败：' + e.message }); }
+  DB.addAudit(sess.user_id, sess.username, 'order-items-import', o.order_no + ' 导入板件 ×' + pids.length);
+  json(res, 200, { ok: true, pids: pids, count: pids.length });
+});
+/* 编辑单块补单板件全字段（含项目地址/颜色/区域/条码/原始 32 列） */
+route('PUT', '/api/orders/:id/items/:itemId', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const it = db.prepare('SELECT * FROM order_items WHERE id = ? AND order_id = ?').get(parseInt(p.itemId, 10), o.id);
+  if (!it) return json(res, 404, { error: '板件不存在' });
+  if (body.L != null || body.W != null) {
+    const L = parseInt(body.L != null ? body.L : it.L, 10), W = parseInt(body.W != null ? body.W : it.W, 10);
+    if (!(L > 0 && W > 0)) return json(res, 400, { error: '尺寸不合法（长宽必须是正整数 mm）' });
+  }
+  const f = itemFullVals(body);
+  const merged = Object.assign({
+    name: it.name, L: it.L, W: it.W, T: it.T, qty: it.qty,
+    material: it.material, grain: it.grain, edge: it.edge, note: it.note, grain_group: it.grain_group,
+  }, body);
+  const hasRaw = !!(body.raw || body.raw_json);
+  /* 传了 raw（32 列整行）→ 基础字段与独立列均以 raw 为准（允许清空某字段） */
+  if (hasRaw) {
+    const ra = Array.isArray(body.raw) ? body.raw : (Array.isArray(body.raw_json) ? body.raw_json : []);
+    const g = k => { const i = RAW_CSV_COLS.indexOf(k); return i >= 0 && ra[i] != null ? String(ra[i]).trim() : ''; };
+    if (body.name == null) merged.name = g('板件名称') || it.name;
+    if (body.L == null) merged.L = g('成品长度') || it.L;
+    if (body.W == null) merged.W = g('成品宽度') || it.W;
+    if (body.T == null) merged.T = g('厚度') || it.T;
+    if (body.qty == null) merged.qty = g('数量') || it.qty;
+    merged.material = g('材质'); merged.grain = g('纹理');
+    merged.edge = ['前封边', '后封边', '左封边', '右封边'].map(k => g(k) || '0').join('|');
+    merged.note = g('板件备注'); merged.grain_group = g('对纹组');
+  }
+  const pick = (k, v) => hasRaw ? v : (body[k] != null ? esc(body[k]) : it[k]);
+  db.prepare('UPDATE order_items SET name=?, L=?, W=?, T=?, qty=?, material=?, grain=?, edge=?, note=?, grain_group=?, order_name=?, module=?, cabinet=?, color=?, barcode=?, product_no=?, special=?, door=?, special_process=?, raw_json=? WHERE id=?')
+    .run(esc(merged.name).trim() || it.name, parseInt(merged.L, 10), parseInt(merged.W, 10),
+      esc(merged.T) || '18', Math.max(1, parseInt(merged.qty || 1, 10)),
+      esc(merged.material), esc(merged.grain), esc(merged.edge), esc(merged.note), esc(merged.grain_group),
+      pick('order_name', f.order_name), pick('module', f.module), pick('cabinet', f.cabinet), pick('color', f.color),
+      pick('barcode', f.barcode), pick('product_no', f.product_no), pick('special', f.special),
+      pick('door', f.door), pick('special_process', f.special_process),
+      f.raw_json || it.raw_json, it.id);
+  DB.addAudit(sess.user_id, sess.username, 'order-item-edit', o.order_no + ' 编辑板件 ' + it.pid);
+  json(res, 200, { ok: true, item: db.prepare('SELECT * FROM order_items WHERE id = ?').get(it.id) });
 });
 route('DELETE', '/api/orders/:id/items/:itemId', {}, async (req, res, p, body, sess) => {
   const db = DB.get();
@@ -932,6 +1114,27 @@ route('POST', '/api/orders/:id/files', {}, async (req, res, p, body, sess, url) 
   if (!buf.length) return json(res, 400, { error: '文件内容为空' });
   const orig = path.basename(url.searchParams.get('name') || '未命名.xlsx');
   const kind = esc(url.searchParams.get('kind') || 'checklist');
+  /* 清单转换覆盖保护（M1-56/57）：来自一键导入的 checklist 覆盖，
+     ① 若已有排版/已开大板/打包数据，必须先经过前端影响面确认（confirm=1）；
+     ② 若订单状态不是「已导入」，必须输入管理员在「系统设置」设的共享覆盖密码（X-Overwrite-Password 头）；
+     其它上传路径行为不变，零波及开料排版。 */
+  if (url.searchParams.get('from') === 'convert' && kind === 'checklist') {
+    if (url.searchParams.get('confirm') !== '1') {
+      const impact = orderImpact(db, o);
+      if (impact && impact.risky) {
+        return json(res, 409, { error: '该订单已有排版/开料/打包数据，请先在「清单转换」确认影响面后再覆盖', impact: impact });
+      }
+    }
+    if (o.status !== '已导入') {
+      const row = db.prepare("SELECT value FROM settings WHERE key = 'cv_overwrite_pwd'").get();
+      if (!row || !row.value) {
+        return json(res, 403, { error: '管理员尚未设置覆盖密码，禁止覆盖「' + o.status + '」状态的订单', code: 'PWD_NOT_SET' });
+      }
+      if (!AU.verifyPassword(req.headers['x-overwrite-password'], row.value)) {
+        return json(res, 403, { error: '覆盖密码不正确', code: 'PWD_WRONG' });
+      }
+    }
+  }
   const ext = path.extname(orig) || '.bin';
   const stored = 'o' + o.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + ext;
   const dir = path.join(DB.dirs().filesDir, 'o' + o.id);
@@ -1040,7 +1243,7 @@ route('GET', '/api/aitools/settings', {}, async (req, res) => {
   const db = DB.get();
   json(res, 200, { double_kws: atKws(db, 'double'), special_kws: atKws(db, 'special') });
 });
-route('PUT', '/api/aitools/settings', { roles: ['admin', 'designer'] }, async (req, res, p, body, sess) => {
+route('PUT', '/api/aitools/settings', { roles: ['admin'] }, async (req, res, p, body, sess) => {
   const db = DB.get();
   const ups = [];
   [['double_kws', 'double'], ['special_kws', 'special']].forEach(([k, w]) => {

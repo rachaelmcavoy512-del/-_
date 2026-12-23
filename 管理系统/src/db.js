@@ -113,7 +113,8 @@ function migrate() {
     status_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     status_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    created_by TEXT NOT NULL DEFAULT ''
+    created_by TEXT NOT NULL DEFAULT '',
+    parent_order_id INTEGER NOT NULL DEFAULT 0   -- 补单关联的正单 id（0=无）
   );
   CREATE TABLE IF NOT EXISTS order_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -135,6 +136,16 @@ function migrate() {
     qty INTEGER NOT NULL DEFAULT 1,
     material TEXT NOT NULL DEFAULT '', grain TEXT NOT NULL DEFAULT '',
     edge TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', grain_group TEXT NOT NULL DEFAULT '',
+    order_name TEXT NOT NULL DEFAULT '',   -- 项目地址（补单标签「地址」行，可编辑）
+    module TEXT NOT NULL DEFAULT '',       -- 房间（标签「区域」）
+    cabinet TEXT NOT NULL DEFAULT '',      -- 柜体
+    color TEXT NOT NULL DEFAULT '',        -- 颜色（标签「颜色」）
+    barcode TEXT NOT NULL DEFAULT '',      -- 板件条码（正单带入保持一致 / 手工新生成）
+    product_no TEXT NOT NULL DEFAULT '',   -- 板号（原始 CSV「板号」）
+    special TEXT NOT NULL DEFAULT '',      -- 异形
+    door TEXT NOT NULL DEFAULT '',         -- 门板
+    special_process TEXT NOT NULL DEFAULT '', -- 特殊工艺
+    raw_json TEXT NOT NULL DEFAULT '',     -- 完整原始 32 列行 JSON（全字段编辑 + csv-src 回写单一数据源）
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   );
   CREATE TABLE IF NOT EXISTS projects (
@@ -270,6 +281,19 @@ function migrate() {
   try { db.exec("ALTER TABLE orders ADD COLUMN area_stats TEXT NOT NULL DEFAULT '';"); } catch (e) { /* 列已存在 */ }
   // 老库升级：sheet_specs 补 is_default（M1-49 规格库默认规格：勾选后新组/重新导入/重置默认自动套用，按材质匹配）
   try { db.exec("ALTER TABLE sheet_specs ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0;"); } catch (e) { /* 列已存在 */ }
+  // 老库升级：orders 补 parent_order_id（补单关联正单，便于从正单挑板件导入）
+  try { db.exec("ALTER TABLE orders ADD COLUMN parent_order_id INTEGER NOT NULL DEFAULT 0;"); } catch (e) { /* 列已存在 */ }
+  // 老库升级：order_items 补全字段列（M1-59：补单全字段编辑 / 标签地址·颜色·区域 / 条码一致）
+  const itemCols = [
+    ['order_name', "TEXT NOT NULL DEFAULT ''"], ['module', "TEXT NOT NULL DEFAULT ''"],
+    ['cabinet', "TEXT NOT NULL DEFAULT ''"], ['color', "TEXT NOT NULL DEFAULT ''"],
+    ['barcode', "TEXT NOT NULL DEFAULT ''"], ['product_no', "TEXT NOT NULL DEFAULT ''"],
+    ['special', "TEXT NOT NULL DEFAULT ''"], ['door', "TEXT NOT NULL DEFAULT ''"],
+    ['special_process', "TEXT NOT NULL DEFAULT ''"], ['raw_json', "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [col, def] of itemCols) {
+    try { db.exec('ALTER TABLE order_items ADD COLUMN ' + col + ' ' + def + ';'); } catch (e) { /* 列已存在 */ }
+  }
 
   // 首次初始化：默认管理员 + 默认大板规格库
   const u = db.prepare('SELECT COUNT(*) AS n FROM users').get();

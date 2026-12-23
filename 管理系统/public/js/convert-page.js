@@ -14,7 +14,8 @@
   const state = { csvName: '', csvText: '', result: null, rules: null, root: null, me: null,
     overrides: new Map(),          // 手动改判：ri(板件行号) → catId（与 V5 manual 同款；改规则重排后保留，换文件清空）
     filter: { route: '全部', kw: '' },
-    cols: null, colFilters: {}, _dragCol: null };
+    cols: null, colFilters: {}, _dragCol: null, _cfTimer: null,
+    supplementOrder: null };       // M1-60：为补单调整产线时 = {id, order_no, csvText, csvName, onApplied}
 
   function $(id) { return state.root ? state.root.querySelector('#' + id) : null; }
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -42,11 +43,19 @@
     return window.ConvertEngine.defaultRules();
   }
 
-  async function open(main, me) {
+  async function open(main, me, opts) {
     state.root = main;
     state.me = me || null;
-    main.innerHTML = '<h2>📄 清单转换</h2>' +
-      '<div class="card"><p class="hint">把拆单系统新导出的<b>样表 CSV</b> 转换成系统可导入的标准清单（开料长度/开料宽度自动算好），并按规则把板件分流：<b>电子锯</b>（随订单导入、开料排版出 SAW）与<b>雕刻机</b>（导出原格式 CSV 拿到雕刻机系统）。打包不受分流影响——订单导入的是全量清单。规则由管理员在此页编辑保存。</p></div>' +
+    state.supplementOrder = (opts && opts.supplementOrder) || null;
+    /* 每次进入清单转换页，清空上次残留的逐列筛选条件（不存盘、不留旧值） */
+    clearTimeout(state._cfTimer);
+    state.colFilters = {}; state.filter = { route: '全部', kw: '' };
+    main.innerHTML = '<h2>📄 清单转换' + (state.supplementOrder ? ' · 补单产线调整' : '') + '</h2>' +
+      '<div class="card"><p class="hint">' +
+      (state.supplementOrder
+        ? '正在为补单 <b>' + esc(state.supplementOrder.order_no) + '</b> 调整产线：改好去向（单块下拉 / 勾选批量改）后点「📥 应用到此补单」，即按新去向重生成标准清单与分流 CSV。之后进排版按提示重新导入即可。'
+        : '把拆单系统新导出的<b>样表 CSV</b> 转换成系统可导入的标准清单（开料长度/开料宽度自动算好），并按规则把板件分流：<b>电子锯</b>（随订单导入、开料排版出 SAW）与<b>雕刻机</b>（导出原格式 CSV 拿到雕刻机系统）。打包不受分流影响——订单导入的是全量清单。规则由管理员在此页编辑保存。') +
+      '</p></div>' +
       '<div class="card"><div class="toolbar">' +
       '<input type="file" id="cv-file" accept=".csv" style="display:none">' +
       '<button class="btn primary" id="cv-pick">⬆ 选择样表 CSV</button>' +
@@ -69,6 +78,9 @@
     main.addEventListener('drop', e => { e.preventDefault(); drop.style.borderColor = '#b8c4d0'; if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]); });
     fi.onchange = () => { if (fi.files.length) handleFile(fi.files[0]); };
     document.getElementById('cv-editrules').onclick = () => renderRuleEditor();
+    if (state.supplementOrder && state.supplementOrder.csvText) {
+      await loadCsvText(state.supplementOrder.csvText, state.supplementOrder.csvName || (state.supplementOrder.order_no + '_补单.csv'));
+    }
   }
 
   /* CSV 文本读取：UTF-8 优先，出现替换符 U+FFFD 则按 GBK 重解 */
@@ -85,13 +97,17 @@
     if (!/\.csv$/i.test(f.name)) { toast('请选择 .csv 文件（拆单系统导出的样表）', 1); return; }
     try {
       const text = await readCsvText(f);
-      state.csvName = f.name; state.csvText = text;
-      state.overrides = new Map();   // 换新文件，清空上一份的手动改判
-      state.filter = { route: '全部', kw: '' };
-      state.result = window.ConvertEngine.run({ text: text, rules: state.rules });
-      renderResult();
-      toast('转换完成：' + state.result.recs.length + ' 块板件，' + Object.entries(state.result.stats).map(([k, v]) => k + ' ' + v).join('、'));
+      await loadCsvText(text, f.name);
     } catch (e) { toast('转换失败：' + e.message, 1); }
+  }
+  async function loadCsvText(text, name) {
+    state.csvName = name; state.csvText = text;
+    clearTimeout(state._cfTimer);
+    state.overrides = new Map();   // 换新文件，清空上一份的手动改判
+    state.colFilters = {}; state.filter = { route: '全部', kw: '' };   // 换文件也清空筛选条件
+    state.result = window.ConvertEngine.run({ text: text, rules: state.rules });
+    renderResult();
+    toast('转换完成：' + state.result.recs.length + ' 块板件，' + Object.entries(state.result.stats).map(([k, v]) => k + ' ' + v).join('、'));
   }
 
   function download(name, blob) {
@@ -176,7 +192,7 @@
   /* 下载/导入按钮区（renderResult 与手动改判后 refreshStatLine 共用） */
   function buildDlBar(r) {
     return '<button class="btn primary" id="cv-dl-full">⬇ 下载标准清单（导入系统用）</button>' +
-      '<button class="btn primary" id="cv-import-order">📥 一键导入订单管理</button>' +
+      '<button class="btn primary" id="cv-import-order">' + (state.supplementOrder ? '📥 应用到此补单' : '📥 一键导入订单管理') + '</button>' +
       Object.keys(r.cncText).map(name => '<button class="btn" data-cnc="' + esc(name) + '">⬇ 下载' + esc(name) + '清单（原格式）</button>').join('');
   }
   function bindDlBar(bar, r) {
@@ -199,18 +215,41 @@
   async function importToOrders(r) {
     const first = r.recs[0];
     if (!first) { toast('没有可导入的板件', 1); return; }
+    const btn = document.getElementById('cv-import-order');
+    const label = state.supplementOrder ? '📥 应用到此补单' : '📥 一键导入订单管理';
+    /* M1-60 补单产线调整：直接挂到该补单，不新建订单、不触发覆盖密码 */
+    if (state.supplementOrder) {
+      try {
+        btn.disabled = true; btn.textContent = '⏳ 应用中…';
+        const sup = state.supplementOrder;
+        const wb = window.ConvertEngine.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
+        await rawUpload(sup.id, sup.order_no + '_标准清单.xlsx', 'checklist', window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), '', false);
+        await rawUpload(sup.id, state.csvName, 'csv-src', window.__gbkEncode ? window.__gbkEncode(state.csvText) : new TextEncoder().encode(state.csvText), '', false);
+        for (const name of Object.keys(r.cncText)) {
+          const bytes = window.__gbkEncode ? window.__gbkEncode(r.cncText[name]) : new TextEncoder().encode(r.cncText[name]);
+          await rawUpload(sup.id, sup.order_no + '_' + name + '.csv', 'cnc-csv', bytes, '', false);
+        }
+        const st = window.ConvertEngine.computeAreaStats(r.fullAoa);
+        if (st && st.total.n) { try { await api('/api/orders/' + sup.id + '/area-stats', { method: 'POST', json: { stats: st } }); } catch (e2) { } }
+        toast('✅ 已应用到补单「' + sup.order_no + '」：标准清单与分流 CSV 已更新，进排版时按提示重新导入');
+        if (sup.onApplied) sup.onApplied();
+      } catch (e) { toast('应用失败：' + e.message, 1); }
+      finally { btn.disabled = false; btn.textContent = label; }
+      return;
+    }
     const orderNo = String(first.std['订单号'] || '').trim() || baseName();
     const customer = String(first.std['客户名称'] || '').trim();
     const address = String(first.std['订单名'] || '').trim();
-    const btn = document.getElementById('cv-import-order');
+    let pwd = '';
     try {
       btn.disabled = true; btn.textContent = '⏳ 导入中…';
       const d0 = await api('/api/orders');
       const exist = (d0.orders || []).find(o => o.order_no === orderNo);
       let oid;
       if (exist) {
-        if (!confirm('订单「' + orderNo + '」已存在。\n把当前转换结果（含手动调整的开料去向）作为新版本覆盖到该订单？\n\n覆盖后开料排版重新导入即按新去向生效。')) { btn.disabled = false; btn.textContent = '📥 一键导入订单管理'; return; }
-        oid = exist.id;
+        const auth = await confirmOverwriteDialog(orderNo);
+        if (!auth) { btn.disabled = false; btn.textContent = label; return; }
+        oid = exist.id; pwd = auth.password || '';
       } else {
         const d = await api('/api/orders/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_no: orderNo, customer: customer, address: address, designer: '', remark: '清单转换一键导入' }) });
         oid = d.order.id;
@@ -218,11 +257,11 @@
       /* 附件三件套：标准清单（排版自动读取）/ 原 CSV（留档可重转换）/ 各去向原格式 CSV */
       const wb = window.ConvertEngine.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
       const xlsxOut = window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
-      await rawUpload(oid, baseName() + '_标准清单.xlsx', 'checklist', xlsxOut);
-      await rawUpload(oid, state.csvName, 'csv-src', window.__gbkEncode ? window.__gbkEncode(state.csvText) : new TextEncoder().encode(state.csvText));
+      await rawUpload(oid, baseName() + '_标准清单.xlsx', 'checklist', xlsxOut, pwd);
+      await rawUpload(oid, state.csvName, 'csv-src', window.__gbkEncode ? window.__gbkEncode(state.csvText) : new TextEncoder().encode(state.csvText), pwd);
       for (const name of Object.keys(r.cncText)) {
         const bytes = window.__gbkEncode ? window.__gbkEncode(r.cncText[name]) : new TextEncoder().encode(r.cncText[name]);
-        await rawUpload(oid, baseName() + '_' + name + '.csv', 'cnc-csv', bytes);
+        await rawUpload(oid, baseName() + '_' + name + '.csv', 'cnc-csv', bytes, pwd);
       }
       /* M1-24 材质×去向面积统计（方案A）：按最终转换结果（含手动调整）算好存到订单 */
       const st = window.ConvertEngine.computeAreaStats(r.fullAoa);
@@ -233,16 +272,66 @@
     } catch (e) {
       toast('导入失败：' + e.message, 1);
     } finally {
-      btn.disabled = false; btn.textContent = '📥 一键导入订单管理';
+      btn.disabled = false; btn.textContent = label;
     }
   }
-  function rawUpload(oid, name, kind, bytes) {
+  /* 重复导入覆盖保护（M1-56/57）：查影响面（含已开大板数）+ 按状态分级密码锁。
+     「已导入」→ 确认即可覆盖；其它状态 → 还必须输入管理员在「系统设置」设的共享覆盖密码。
+     返回 {ok:true, password} 或 null；密码由服务端最终校验，前端只做交互。 */
+  function confirmOverwriteDialog(orderNo) {
+    return (async () => {
+      let impact = null, configured = false;
+      try { const d = await api('/api/orders/impact?order_no=' + encodeURIComponent(orderNo)); impact = d.impact; } catch (e) { }
+      try { const s = await api('/api/settings/overwrite-password'); configured = !!s.configured; } catch (e) { }
+      const cut = impact ? impact.cut_sheets : 0, total = impact ? impact.total_sheets : 0;
+      const status = impact ? impact.status : '';
+      const needPwd = !!impact && status !== '已导入';
+      const dlg = document.createElement('div');
+      dlg.className = 'modal-mask';
+      dlg.innerHTML = '<div class="modal" style="min-width:520px">' +
+        '<h3 style="color:#d4380d">⚠️ 订单「' + esc(orderNo) + '」已存在 — 确认覆盖？</h3>' +
+        '<div style="margin:8px 0;font-size:13px;line-height:1.9">' +
+          (impact
+            ? '<p>当前状态：<b>' + esc(status) + '</b>　客户：' + esc(impact.customer || '—') + '　创建：' + esc(impact.created_at || '') + '</p>' +
+              '<p id="cv-impact-cut" style="font-size:15px;padding:8px 10px;border-radius:6px;background:' + (cut > 0 ? '#fff1f0' : '#f6f8fa') + ';color:' + (cut > 0 ? '#cf1322' : '#333') + '">' +
+              '🪚 <b>已经开了 ' + cut + ' 张大板</b>（排版共 ' + total + ' 张）' + (cut > 0 ? ' —— 覆盖后新旧清单可能与已开料板件不一致！' : '') + '</p>' +
+              '<p>📐 排版项目：<b>' + impact.projects + '</b> 个版本　📎 附件：<b>' + impact.files + '</b> 份（含报价/加工单 ' + impact.quote_files + ' 份）</p>' +
+              '<p>📦 打包：板件 <b>' + impact.pack_qty + '</b> 件（已打包 <b>' + impact.packed_qty + '</b> 件）、<b>' + impact.bundles + '</b> 捆</p>'
+            : '<p class="hint">影响面统计暂不可用，请谨慎确认。</p>') +
+          '<p class="hint">覆盖会把当前转换结果作为<b>新版本附件</b>挂到该订单（旧附件仍在订单详情可回看），「开料排版」重新导入后按新去向生效。已开料/已打包记录不会自动删除。</p>' +
+          (needPwd
+            ? '<div id="cv-ow-pwdbox" style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbe6;border:1px solid #ffe58f">' +
+              (configured
+                ? '<label style="font-weight:600;color:#ad6800">🔒 订单状态为「' + esc(status) + '」，需输入覆盖保护密码（管理员在「⚙️ 系统设置」维护）</label>' +
+                  '<input id="cv-ow-pwd" type="password" autocomplete="off" placeholder="输入共享覆盖密码">'
+                : '<p style="color:#cf1322;margin:0"><b>⛔ 管理员尚未设置覆盖密码，禁止覆盖「' + esc(status) + '」状态的订单。</b><br>请管理员先到「⚙️ 系统设置」设置覆盖密码。</p>') +
+              '</div>'
+            : '<p class="hint">订单状态为「已导入」，确认后直接覆盖为新版本。</p>') +
+        '</div>' +
+        '<p class="err" id="cv-ow-err"></p>' +
+        '<div class="mfoot"><button class="btn" id="cv-ow-no">取消</button>' +
+        '<button class="btn danger" id="cv-ow-yes"' + (needPwd && !configured ? ' disabled' : '') + '>确认覆盖为新版本</button></div></div>';
+      document.body.appendChild(dlg);
+      return new Promise(resolve => {
+        dlg.querySelector('#cv-ow-no').onclick = () => { dlg.remove(); resolve(null); };
+        dlg.querySelector('#cv-ow-yes').onclick = () => {
+          const p = needPwd ? (dlg.querySelector('#cv-ow-pwd') || {}).value || '' : '';
+          if (needPwd && !p.trim()) { dlg.querySelector('#cv-ow-err').textContent = '请输入覆盖保护密码'; return; }
+          dlg.remove(); resolve({ ok: true, password: p });
+        };
+      });
+    })();
+  }
+  function rawUpload(oid, name, kind, bytes, pwd, fromConvert) {
     /* ★ body 必须 Uint8Array：__gbkEncode 返回普通数字数组，fetch 会把它 String() 成
        "176,229,…" 文本存进附件（M1-23 修复的事故：下载的 cnc-csv 打开报"数据长度超出工作表外"） */
     const body = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    return fetch('/api/orders/' + oid + '/files?name=' + encodeURIComponent(name) + '&kind=' + kind, {
-      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: body,
-    }).then(rr => { if (!rr.ok) throw new Error('附件上传失败 HTTP ' + rr.status); });
+    const headers = { 'Content-Type': 'application/octet-stream' };
+    if (pwd) headers['X-Overwrite-Password'] = pwd;
+    const q = '/api/orders/' + oid + '/files?name=' + encodeURIComponent(name) + '&kind=' + kind
+      + (fromConvert === false ? '' : '&from=convert&confirm=1');   // 补单产线调整不走覆盖密码链
+    return fetch(q, { method: 'POST', headers: headers, body: body })
+      .then(rr => { if (!rr.ok) throw new Error('附件上传失败 HTTP ' + rr.status); });
   }
 
   function renderResult() {
@@ -257,7 +346,7 @@
       '<p style="margin:6px 0" id="cv-statline">' + statHtml + '　共 ' + r.recs.length + ' 块<span class="hint" id="cv-ovcount"></span></p>' +
       '<div id="cv-matstat">' + matStatHtml(r) + '</div>' +
       '<div class="toolbar" id="cv-dlbar">' + buildDlBar(r) + '</div>' +
-      '<p class="hint" style="margin:4px 0 8px">调整好开料去向直接点<b>「📥 一键导入订单管理」</b>：自动创建/覆盖订单并挂好三份附件，然后到「开料排版」进入该订单排版即可——不用下载再手动导入。也可点「⬇ 下载标准清单」拿文件到别处用。手动改过的板件改规则重排后仍然保留。表头可<b>拖动换位置</b>、拖<b>表头右缘</b>调宽度；首行每列下拉选条件（≥/&gt;/≤/&lt;/＝/包含/不含/为空/非空）再填值，列与列之间自动是「且」；值可填多个用逗号隔开=任一命中。</p>' +
+      '<p class="hint" style="margin:4px 0 8px">调整好开料去向直接点<b>「📥 一键导入订单管理」</b>：自动创建订单并挂好附件，然后到「开料排版」进入该订单排版即可——不用下载再手动导入。<b>若订单号已存在，会先显示影响面（含已开大板数、排版/打包/附件情况）；状态为「已导入」时确认即可覆盖为新版本，其它状态还需输入管理员在「⚙️ 系统设置」设置的覆盖密码</b>。也可点「⬇ 下载标准清单」拿文件到别处用。手动改过的板件改规则重排后仍然保留。表头可<b>拖动换位置</b>、拖<b>表头右缘</b>调宽度；首行每列下拉选条件（≥/&gt;/≤/&lt;/＝/包含/不含/为空/非空）再填值，列与列之间自动是「且」；值可填多个用逗号隔开=任一命中。</p>' +
       '<div class="toolbar" style="gap:8px;flex-wrap:wrap">' +
       '开料去向 <select id="cv-f-route"><option>全部</option>' + cats.map(c => '<option' + (state.filter.route === c.name ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select>' +
       '<input id="cv-f-kw" placeholder="搜：模块/板件名称/材质/条码" style="width:200px" value="' + esc(state.filter.kw) + '">' +
@@ -285,7 +374,10 @@
         if (tr.querySelector('input[type=checkbox]').checked) sel.push(+tr.getAttribute('data-ri'));
       });
       if (!sel.length) { toast('先勾选要调整的板件', 1); return; }
-      sel.forEach(ri => setOverride(ri, catId));
+      /* M1-60 性能：批量改判只更新 overrides，最后统一重算+重绘一次（原先每块一次全表重绘，919 块直接卡死） */
+      sel.forEach(ri => setOverrideOnly(ri, catId));
+      window.ConvertEngine.reclassify(state.result, state.overrides);
+      refreshStatLine(); renderRows();
       toast('已把 ' + sel.length + ' 块板改为「' + catNameById(r, catId) + '」');
     };
     document.getElementById('cv-batch-clear').onclick = () => {
@@ -362,7 +454,9 @@
         const key = inp.getAttribute('data-cfval');
         state.colFilters[key] = state.colFilters[key] || {};
         state.colFilters[key].value = inp.value;
-        renderRows();
+        /* 300ms 防抖：连续打字不重绘整表，停顿后再筛一次（919 行大单不再卡） */
+        clearTimeout(state._cfTimer);
+        state._cfTimer = setTimeout(() => { state._cfTimer = null; renderRows(); }, 300);
       };
     });
     /* 列宽拖拽（复用打包页 col-grip 交互） */
@@ -447,11 +541,15 @@
 
   function catNameById(r, id) { const c = r.rules.categories.find(x => x.id === id); return c ? c.name : id; }
 
-  function setOverride(ri, catId) {
+  /* 只改 overrides、不重算不重绘（供批量改判一次合并） */
+  function setOverrideOnly(ri, catId) {
     const rec = state.result.recs.find(x => x.ri === ri);
     if (!rec) return;
     if (rec.catId === catId) state.overrides.delete(String(ri));   // 改回自动结果 = 取消手动标记
     else state.overrides.set(String(ri), catId);
+  }
+  function setOverride(ri, catId) {
+    setOverrideOnly(ri, catId);
     window.ConvertEngine.reclassify(state.result, state.overrides);
     refreshStatLine(); renderRows();
   }
@@ -766,7 +864,7 @@
     };
   }
 
-  const apiObj = { open, _matchOp: matchOp, _matGroup: matGroup };
+  const apiObj = { open, _matchOp: matchOp, _matGroup: matGroup, _confirmOverwrite: confirmOverwriteDialog, _importToOrders: importToOrders };
   if (typeof window !== 'undefined') window.ConvertPage = apiObj;
   /* Node 下供测试引用（浏览器无影响） */
   if (typeof module !== 'undefined' && module.exports) module.exports = apiObj;

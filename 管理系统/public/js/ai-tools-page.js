@@ -4,7 +4,7 @@
  *   料单转换（数据源 = 订单的 csv-src 原始样表）：
  *     🏭 生成生产加工单（converter_v2：按 免漆/木皮/混油+颜色 拆 sheet，内置逐格对账）
  *     💰 生成报价单（convert_quote：油漆/免漆/汇总/免漆板材种类，内置逐格对账）
- *   转换设置：单双面/异形面积关键字（可改、可存默认，存服务端 settings）
+ *   转换设置（单双面/异形面积关键字）已收拢到「⚙️ 系统设置」页，本页只用服务端存好的默认关键字
  *   产物历史：kind=quote 附件列表，点击下载
  *   AI 助手：占位卡（下期接入 API 问订单状态）
  * 名称列规则（用户 2026-12-16 定）：板件名称删房间前缀、柜体保留；
@@ -14,7 +14,6 @@
   'use strict';
   let main = null, me = null, active = false;
   let orders = [], selId = null, kwTimer = null;
-  let kws = { double_kws: '', special_kws: '' };
   const FEV = (typeof window !== 'undefined' && window.FMS_FE_VERSION) || '200m72';
 
   /* ---------------- 基础工具 ---------------- */
@@ -47,7 +46,7 @@
   async function open(container, ctx) {
     main = container; me = ctx; active = true;
     render();
-    await Promise.all([loadSettings(), loadOrders()]);
+    await loadOrders();
   }
 
   function render() {
@@ -59,18 +58,7 @@
       '<div class="card"><b>🤖 AI 助手</b> <i class="tag">即将上线</i>' +
       '<p class="hint">下期接入大模型 API：直接用自然语言询问订单状态、进度、材质统计等。本卡为功能预留入口。</p></div>' +
 
-      /* 转换设置 */
-      '<div class="card"><b>⚙️ 转换设置（生产加工单面积摘要关键字）</b>' +
-      '<p class="hint">命中「单双面关键字」的板件计入单双面总面积，命中「异形关键字」的计入异形面积。留空则用系统默认。改动即时生效；点「存为默认」后所有人生成时都用这套。</p>' +
-      '<div style="display:flex;gap:16px;flex-wrap:wrap">' +
-      '<div style="flex:1;min-width:280px"><label>单双面关键字（逗号分隔）</label>' +
-      '<textarea id="at-dk" rows="3" style="width:100%">' + esc(kws.double_kws) + '</textarea></div>' +
-      '<div style="flex:1;min-width:280px"><label>异形关键字（逗号分隔）</label>' +
-      '<textarea id="at-sk" rows="3" style="width:100%">' + esc(kws.special_kws) + '</textarea></div>' +
-      '</div>' +
-      '<div class="toolbar"><button id="at-save-kws" class="btn">💾 存为默认</button></div></div>' +
-
-      /* 订单选择 */
+      /* 订单选择（转换关键字在「⚙️ 系统设置」统一维护） */
       '<div class="card"><b>📄 选择订单（数据源 = 清单转换导入的原始样表）</b>' +
       '<div class="toolbar"><input id="at-kw" placeholder="搜订单号/订单名/客户/设计师" style="width:260px"></div>' +
       '<div style="max-height:260px;overflow:auto"><table class="tbl" id="at-tbl"><thead><tr>' +
@@ -119,32 +107,9 @@
         tr.onclick = function () { selId = parseInt(tr.getAttribute('data-id'), 10); render(); };
       });
     }
-    const sv = $('at-save-kws');
-    if (sv) sv.onclick = saveKws;
     const bp = $('at-prod'), bq = $('at-quote');
     if (bp) bp.onclick = function () { doConvert('prod'); };
     if (bq) bq.onclick = function () { doConvert('quote'); };
-  }
-
-  async function loadSettings() {
-    try {
-      const d = await api('/api/aitools/settings');
-      if (!active) return;
-      kws.double_kws = d.double_kws || '';
-      kws.special_kws = d.special_kws || '';
-      const dk = $('at-dk'), sk = $('at-sk');
-      if (dk && document.activeElement !== dk) dk.value = kws.double_kws;
-      if (sk && document.activeElement !== sk) sk.value = kws.special_kws;
-    } catch (e) { /* 设置加载失败不阻塞页面 */ }
-  }
-
-  async function saveKws() {
-    const dk = $('at-dk'), sk = $('at-sk');
-    try {
-      await api('/api/aitools/settings', { method: 'PUT', json: { double_kws: dk.value, special_kws: sk.value } });
-      kws.double_kws = dk.value; kws.special_kws = sk.value;
-      toast('已保存为默认关键字');
-    } catch (e) { toast('保存失败：' + e.message, true); }
   }
 
   async function loadOrders() {
@@ -174,11 +139,10 @@
     if (bp) bp.disabled = true;
     if (bq) bq.disabled = true;
     try {
-      const dk = $('at-dk') ? $('at-dk').value.trim() : '';
-      const sk = $('at-sk') ? $('at-sk').value.trim() : '';
+      /* 不传关键字 → 服务端使用「系统设置」里存好的默认关键字 */
       const d = await api('/api/aitools/convert', {
         method: 'POST',
-        json: { order_id: sel.id, tool: tool, double_kws: dk, special_kws: sk },
+        json: { order_id: sel.id, tool: tool },
       });
       if (msg) msg.innerHTML = '<p style="color:#0a7d32">✅ 已生成 <b>' + esc(d.file_name) + '</b>（' + d.rows + ' 板件，对账通过）　<a href="/api/files/' + d.file_id + '">⬇️ 点击下载</a></p>';
       toast('生成完成：' + d.file_name);
