@@ -114,7 +114,13 @@ function migrate() {
     status_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     created_by TEXT NOT NULL DEFAULT '',
-    parent_order_id INTEGER NOT NULL DEFAULT 0   -- 补单关联的正单 id（0=无）
+    parent_order_id INTEGER NOT NULL DEFAULT 0,  -- 补单关联的正单 id（0=无）
+    cnc_cut INTEGER NOT NULL DEFAULT 0,          -- 雕刻机已开料（整单人工打勾，需密码）
+    cnc_cut_at TEXT NOT NULL DEFAULT '',
+    cnc_cut_by TEXT NOT NULL DEFAULT '',
+    saw_done INTEGER NOT NULL DEFAULT 0,         -- 电子锯指定完成（整单人工打勾，需独立密码）
+    saw_done_at TEXT NOT NULL DEFAULT '',
+    saw_done_by TEXT NOT NULL DEFAULT ''
   );
   CREATE TABLE IF NOT EXISTS order_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -283,6 +289,14 @@ function migrate() {
   try { db.exec("ALTER TABLE sheet_specs ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0;"); } catch (e) { /* 列已存在 */ }
   // 老库升级：orders 补 parent_order_id（补单关联正单，便于从正单挑板件导入）
   try { db.exec("ALTER TABLE orders ADD COLUMN parent_order_id INTEGER NOT NULL DEFAULT 0;"); } catch (e) { /* 列已存在 */ }
+  // 老库升级：orders 补 cnc_cut_*（M1-61 雕刻机开料人工打勾，需密码）
+  for (const [col, def] of [['cnc_cut', 'INTEGER NOT NULL DEFAULT 0'], ['cnc_cut_at', "TEXT NOT NULL DEFAULT ''"], ['cnc_cut_by', "TEXT NOT NULL DEFAULT ''"]]) {
+    try { db.exec('ALTER TABLE orders ADD COLUMN ' + col + ' ' + def + ';'); } catch (e) { /* 列已存在 */ }
+  }
+  // 老库升级：orders 补 saw_done_*（M1-63 电子锯指定完成，独立密码防误点）
+  for (const [col, def] of [['saw_done', 'INTEGER NOT NULL DEFAULT 0'], ['saw_done_at', "TEXT NOT NULL DEFAULT ''"], ['saw_done_by', "TEXT NOT NULL DEFAULT ''"]]) {
+    try { db.exec('ALTER TABLE orders ADD COLUMN ' + col + ' ' + def + ';'); } catch (e) { /* 列已存在 */ }
+  }
   // 老库升级：order_items 补全字段列（M1-59：补单全字段编辑 / 标签地址·颜色·区域 / 条码一致）
   const itemCols = [
     ['order_name', "TEXT NOT NULL DEFAULT ''"], ['module', "TEXT NOT NULL DEFAULT ''"],

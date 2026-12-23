@@ -504,6 +504,72 @@ route('PUT', '/api/settings/overwrite-password', { roles: ['admin'] }, async (re
   DB.addAudit(sess.user_id, sess.username, 'overwrite-pwd-set', '设置/更新清单转换覆盖保护密码');
   json(res, 200, { ok: true, configured: true });
 });
+/* M1-61 雕刻机开料确认密码：管理员在「⚙️ 系统设置」维护，scrypt 哈希存 settings；
+   所有人（含管理员）打勾/取消雕刻机已开料都必须输此密码，避免误勾导致开错料。 */
+route('GET', '/api/settings/cnc-cut-password', {}, async (req, res) => {
+  const row = DB.get().prepare("SELECT value FROM settings WHERE key = 'cnc_cut_pwd'").get();
+  json(res, 200, { configured: !!(row && row.value) });
+});
+route('PUT', '/api/settings/cnc-cut-password', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const clear = body.clear === true || (typeof body.password === 'string' && body.password === '');
+  if (clear) {
+    db.prepare("DELETE FROM settings WHERE key = 'cnc_cut_pwd'").run();
+    DB.addAudit(sess.user_id, sess.username, 'cnc-cut-pwd-clear', '清除雕刻机开料确认密码');
+    return json(res, 200, { ok: true, configured: false });
+  }
+  const pwd = String(body.password || '');
+  if (pwd.length < 6) return json(res, 400, { error: '雕刻机开料密码至少 6 位' });
+  if (pwd.length > 100) return json(res, 400, { error: '雕刻机开料密码过长' });
+  db.prepare("INSERT INTO settings (key, value) VALUES ('cnc_cut_pwd', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(AU.hashPassword(pwd));
+  DB.addAudit(sess.user_id, sess.username, 'cnc-cut-pwd-set', '设置/更新雕刻机开料确认密码');
+  json(res, 200, { ok: true, configured: true });
+});
+/* M1-62 允许在订单列表直接修改「设计师」的角色：管理员在「⚙️ 系统设置」勾选，存 settings；
+   默认 admin + designer，以后要增减谁可改，管理员在页面上勾一勾即可，无需改代码。 */
+const DESIGNER_EDIT_ROLES = ['admin', 'designer', 'sales', 'workshop', 'packing'];
+function designerRoles(db) {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'od_designer_roles'").get();
+  let arr = null;
+  try { arr = row ? JSON.parse(row.value) : null; } catch (e) { }
+  if (!Array.isArray(arr) || !arr.length) return ['admin', 'designer'];
+  return arr.filter(r => DESIGNER_EDIT_ROLES.includes(r));
+}
+route('GET', '/api/settings/designer-roles', {}, async (req, res) => {
+  json(res, 200, { roles: designerRoles(DB.get()), all: DESIGNER_EDIT_ROLES });
+});
+route('PUT', '/api/settings/designer-roles', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const roles = Array.isArray(body.roles) ? body.roles.filter(r => DESIGNER_EDIT_ROLES.includes(r)) : [];
+  if (!roles.length) return json(res, 400, { error: '至少保留一个可修改设计师的角色' });
+  const clean = DESIGNER_EDIT_ROLES.filter(r => roles.includes(r));
+  DB.get().prepare("INSERT INTO settings (key, value) VALUES ('od_designer_roles', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(JSON.stringify(clean));
+  DB.addAudit(sess.user_id, sess.username, 'designer-roles-set', '允许修改设计师的角色设为：' + clean.join('、'));
+  json(res, 200, { ok: true, roles: clean });
+});
+/* M1-63 电子锯指定完成密码：与雕刻机密码相互独立，防止同一界面误点对方按钮。
+   管理员在「⚙️ 系统设置」维护，scrypt 哈希存 settings.saw_done_pwd，不明文落库。 */
+route('GET', '/api/settings/saw-done-password', {}, async (req, res) => {
+  const row = DB.get().prepare("SELECT value FROM settings WHERE key = 'saw_done_pwd'").get();
+  json(res, 200, { configured: !!(row && row.value) });
+});
+route('PUT', '/api/settings/saw-done-password', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const clear = body.clear === true || (typeof body.password === 'string' && body.password === '');
+  if (clear) {
+    db.prepare("DELETE FROM settings WHERE key = 'saw_done_pwd'").run();
+    DB.addAudit(sess.user_id, sess.username, 'saw-done-pwd-clear', '清除电子锯指定完成密码');
+    return json(res, 200, { ok: true, configured: false });
+  }
+  const pwd = String(body.password || '');
+  if (pwd.length < 6) return json(res, 400, { error: '电子锯完成密码至少 6 位' });
+  if (pwd.length > 100) return json(res, 400, { error: '电子锯完成密码过长' });
+  db.prepare("INSERT INTO settings (key, value) VALUES ('saw_done_pwd', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(AU.hashPassword(pwd));
+  DB.addAudit(sess.user_id, sess.username, 'saw-done-pwd-set', '设置/更新电子锯指定完成密码');
+  json(res, 200, { ok: true, configured: true });
+});
 
 /* 打包设置：纸皮尺寸/每捆层数/捆包标签尺寸/语音播报模板（全局，存 settings 表 pk_ 前缀；voice_template 为字符串，其余数字） */const PACK_SETTING_DEFS = { cardboard_length: '2500', cardboard_width: '1200', max_layers: '3', bundle_label_w: '100', bundle_label_h: '100', voice_template: '{柜体}，{名称}' };
 const PACK_SETTING_STR_KEYS = ['voice_template'];   // 字符串设置项（不走数字校验）
@@ -849,7 +915,7 @@ route('GET', '/api/orders', {}, async (req, res, p, body, sess, url) => {
   const status = q.get('status'); if (status) { where.push('o.status = ?'); args.push(status); }
   const source = q.get('source'); if (source) { where.push('o.source = ?'); args.push(source); }
   const kw = q.get('kw');
-  if (kw) { where.push('(o.order_no LIKE ? OR o.customer LIKE ? OR o.address LIKE ?)'); args.push('%' + kw + '%', '%' + kw + '%', '%' + kw + '%'); }
+  if (kw) { where.push('(o.order_no LIKE ? OR o.customer LIKE ? OR o.address LIKE ? OR o.designer LIKE ?)'); args.push('%' + kw + '%', '%' + kw + '%', '%' + kw + '%', '%' + kw + '%'); }
   /* order_name_src = 清单订单名（打包导入清单时写入 pack_meta），订单列表/排版选单直接显示 */
   const sql = 'SELECT o.*, (SELECT order_name_src FROM pack_meta WHERE order_id = o.id) AS order_name_src FROM orders o ' + (where.length ? 'WHERE ' + where.join(' AND ') : '') + ' ORDER BY o.id DESC LIMIT 500';
   const rows = DB.get().prepare(sql).all(...args);
@@ -900,6 +966,9 @@ route('PUT', '/api/orders/:id', {}, async (req, res, p, body, sess) => {
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
   if (!o) return json(res, 404, { error: '订单不存在' });
   const sets = []; const args = [];
+  if (body.designer != null && !designerRoles(db).includes(sess.role)) {
+    return json(res, 403, { error: '当前角色无权修改设计师，请联系管理员在「⚙️ 系统设置」调整' });
+  }
   for (const f of ['customer', 'address', 'designer', 'remark']) {
     if (body[f] != null) { sets.push(f + ' = ?'); args.push(esc(body[f])); }
   }
@@ -908,6 +977,20 @@ route('PUT', '/api/orders/:id', {}, async (req, res, p, body, sess) => {
   db.prepare('UPDATE orders SET ' + sets.join(', ') + ' WHERE id = ?').run(...args);
   DB.addAudit(sess.user_id, sess.username, 'order-update', '编辑订单 ' + o.order_no);
   json(res, 200, { ok: true });
+});
+/* M1-62 订单列表直接改设计师：按管理员在「⚙️ 系统设置」勾选的角色白名单校验 */
+route('POST', '/api/orders/:id/designer', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  if (!designerRoles(db).includes(sess.role)) {
+    return json(res, 403, { error: '当前角色无权修改设计师，请联系管理员在「⚙️ 系统设置」调整' });
+  }
+  const val = esc(body.designer).trim();
+  if (val.length > 60) return json(res, 400, { error: '设计师姓名过长' });
+  db.prepare('UPDATE orders SET designer = ? WHERE id = ?').run(val, o.id);
+  DB.addAudit(sess.user_id, sess.username, 'order-designer', o.order_no + ' 设计师改为「' + (val || '空') + '」');
+  json(res, 200, { ok: true, designer: val });
 });
 /* M1-24 材质×去向面积统计（方案A）：导入/一键重算时前端按标准清单算好存 orders.area_stats，
    订单列表 o.* 直读总面积；引擎同款纯函数 ConvertEngine.computeAreaStats 保证两端口径一致 */
@@ -925,7 +1008,47 @@ route('POST', '/api/orders/:id/area-stats', {}, async (req, res, p, body, sess) 
   DB.addAudit(sess.user_id, sess.username, 'area-stats', o.order_no + ' 更新材质面积统计（' + s.total.n + ' 块 · ' + Number(s.total.area).toFixed(2) + ' ㎡）');
   json(res, 200, { ok: true });
 });
-route('POST', '/api/orders/:id/status', {}, async (req, res, p, body, sess) => {
+/* M1-61 雕刻机已开料：整单人工打勾，所有角色（含管理员）都必须输入雕刻机开料确认密码 */
+route('POST', '/api/orders/:id/cnc-cut', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'cnc_cut_pwd'").get();
+  if (!row || !row.value) {
+    return json(res, 403, { error: '管理员尚未设置雕刻机开料确认密码，暂不能打勾', code: 'CNC_PWD_NOT_SET' });
+  }
+  if (!AU.verifyPassword(body.password, row.value)) {
+    return json(res, 403, { error: '雕刻机开料密码不正确', code: 'CNC_PWD_WRONG' });
+  }
+  const done = body.done ? 1 : 0;
+  db.prepare("UPDATE orders SET cnc_cut = ?, cnc_cut_at = datetime('now','localtime'), cnc_cut_by = ? WHERE id = ?")
+    .run(done, sess.username, o.id);
+  DB.addAudit(sess.user_id, sess.username, done ? 'cnc-cut-set' : 'cnc-cut-clear',
+    o.order_no + ' 雕刻机开料标记设为「' + (done ? '已开料' : '未开料') + '」');
+  const fresh = db.prepare('SELECT cnc_cut, cnc_cut_at, cnc_cut_by FROM orders WHERE id = ?').get(o.id);
+  json(res, 200, { ok: true, cnc_cut: fresh.cnc_cut, cnc_cut_at: fresh.cnc_cut_at, cnc_cut_by: fresh.cnc_cut_by });
+});
+/* M1-63 电子锯指定完成：整单人工打勾，与雕刻机密码相互独立，必须输电子锯密码 */
+route('POST', '/api/orders/:id/saw-done', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'saw_done_pwd'").get();
+  if (!row || !row.value) {
+    return json(res, 403, { error: '管理员尚未设置电子锯指定完成密码，暂不能标记', code: 'SAW_PWD_NOT_SET' });
+  }
+  if (!AU.verifyPassword(body.password, row.value)) {
+    return json(res, 403, { error: '电子锯指定完成密码不正确', code: 'SAW_PWD_WRONG' });
+  }
+  const done = body.done ? 1 : 0;
+  db.prepare("UPDATE orders SET saw_done = ?, saw_done_at = datetime('now','localtime'), saw_done_by = ? WHERE id = ?")
+    .run(done, sess.username, o.id);
+  DB.addAudit(sess.user_id, sess.username, done ? 'saw-done-set' : 'saw-done-clear',
+    o.order_no + ' 电子锯指定完成标记设为「' + (done ? '已完成' : '未完成') + '」');
+  const fresh = db.prepare('SELECT saw_done, saw_done_at, saw_done_by FROM orders WHERE id = ?').get(o.id);
+  json(res, 200, { ok: true, saw_done: fresh.saw_done, saw_done_at: fresh.saw_done_at, saw_done_by: fresh.saw_done_by });
+});
+route('POST', '/api/orders/:id/status', { roles: ['admin', 'designer'] }, async (req, res, p, body, sess) => {
   const db = DB.get();
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
   if (!o) return json(res, 404, { error: '订单不存在' });
