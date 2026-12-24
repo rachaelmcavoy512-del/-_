@@ -164,15 +164,17 @@ function xOrder(sh) { return sh.parts.slice().sort((a, b) => a.y - b.y || a.x - 
   const n2 = Nesting.normalizeSawOrder(sh2, 4.5, { trim: 5 }, 'locked');
   ok(n2 === 0 && sh2.parts[0].x === 5, "renestSheet 路径（anchorField='locked'）：锚定件所在行带不归一");
 }
-// 1e7. 组合块子件的内部 locked 标记（expandClusters 自动加）不阻止归一：
-//      新排版对纹带必须照常归一（M1-38 核心功能）；但 renestSheet 路径（anchorField='locked'）下保护
+// 1e7. 组合块子件的内部 locked 标记（expandClusters/一键排版后对纹件默认打 locked）——
+//      M1-53g（用户 2026-12-24 定）：locked 带也冻结归一（对纹件排好后的顺序就是用户要的视觉序，
+//      归一不许再动）。口径演变：M1-38 不阻止 → M1-52 只认 ulock → M1-53g locked 也冻结。
+//      renestSheet 路径（anchorField='locked'）语义不变（一直冻结）。
 {
   const sh = { L: 2440, W: 1220, parts: [
     { id: 'a', x: 5, y: 5, w: 138, h: 600, locked: true }, { id: 'b', x: 147.5, y: 5, w: 148, h: 600, locked: true },
   ] };
   const n = Nesting.normalizeSawOrder(sh, 4.5, { trim: 5 });
   const got = sh.parts.slice().sort((a, b) => a.x - b.x).map(p => p.w).join(',');
-  ok(n === 1 && got === '148,138', '组合块子件（仅 locked 无 ulock）照常归一：138,148 → 148,138（得到 ' + got + '）');
+  ok(n === 0 && got === '138,148', '组合块子件（仅 locked 无 ulock）带冻结不归一：138,148 保持原状（M1-53g 新口径，得到 ' + got + '，n=' + n + '）');
   const sh2 = { L: 2440, W: 1220, parts: [
     { id: 'a', x: 5, y: 5, w: 138, h: 600, locked: true }, { id: 'b', x: 147.5, y: 5, w: 148, h: 600, locked: true },
   ] };
@@ -357,16 +359,17 @@ console.log('\n========== M1-52 新口径：ulock 用户锁定带整带不归一
     '无锁定的带2 正常归一（位置重摆）');
   ok(pos1.N4[0] === 5 && Math.abs(pos1.N2[0] - 709.5) < 0.01 && Math.abs(pos1.N3[0] - 1114) < 0.01,
     '带2 按锯台序重排：rest 长降序（N4,N2）→ deep 垫底带尾（N3）');
-  /* 场景2：组合块内部 locked 标记（无 ulock）不得阻止归一——M1-38 字段分离防回归 */
+  /* 场景2：组合块内部 locked 标记（无 ulock）也冻结归一——M1-53g 用户 2026-12-24 定
+     （一键排版后对纹件默认 locked，用户要求归一不动它们；M1-38 口径已被 M1-52/M1-53g 两次修订） */
   const sh2 = { id: 'T2', L: 2440, W: 1220, parts: [
     { pid: 'G1', id: 'G1', name: '组块件1', x: 1200, y: 5, w: 500, h: 400, rot: false, L: 500, W: 400, locked: true },
     { pid: 'G2', id: 'G2', name: '组块件2', x: 5, y: 5, w: 600, h: 400, rot: false, L: 600, W: 400, locked: true },
   ], free: [] };
-  Nesting.normalizeSawOrder(sh2, P.kerf, P);
+  const n2f = Nesting.normalizeSawOrder(sh2, P.kerf, P);
   const g = {};
   sh2.parts.forEach(p => g[p.pid] = [p.x, p.y]);
-  ok(g.G2[0] === 5 && Math.abs(g.G1[0] - 609.5) < 0.01,
-    '组合块 locked（无 ulock）不阻止归一：带内按 w 降序锯台序重摆（M1-38 防回归）');
+  ok(n2f === 0 && g.G2[0] === 5 && g.G1[0] === 1200,
+    '组合块 locked（无 ulock）带冻结不归一：坐标原样保留（M1-53g 新口径）');
   /* 场景3：renestSheet 路径（anchorField='locked'）语义不变——locked 带仍锚定 */
   const sh3 = { id: 'T3', L: 2440, W: 1220, parts: [
     { pid: 'K1', id: 'K1', name: '锁件', x: 500, y: 5, w: 500, h: 400, rot: false, L: 500, W: 400, locked: true },

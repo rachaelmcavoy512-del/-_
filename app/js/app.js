@@ -1039,7 +1039,8 @@
           '<div class="sh-foot">' +
           (() => {
             const effDir = sh.grainDir || state.params.sheetGrain || 'long';
-            return '<button class="btn sm" data-act="sheetGrain" data-key="' + esc(g.key) + '" data-si="' + si + '" title="本板纹理方向（影响此板重排/粘贴时的对纹与竖纹件摆放）。点击切换；整组重排用参数设置里的全局方向">纹:沿' + (effDir === 'short' ? '1220' : '2440') + '</button>';
+            return '<button class="btn sm" data-act="sheetGrain" data-key="' + esc(g.key) + '" data-si="' + si + '" title="本板纹理方向（影响此板重排/粘贴时的对纹与竖纹件摆放）。点击切换；整组重排用参数设置里的全局方向">纹:沿' + (effDir === 'short' ? sh.W : sh.L) + '</button>' +
+              '<input class="btn sm sh-tag-in" data-key="' + esc(g.key) + '" data-si="' + si + '" value="' + esc(sh.sheetTag || '') + '" placeholder="对纹组" title="本板对纹组/采购备注（手动输入，随项目保存；导出锯切清单汇总「对纹组」列）" style="width:92px;padding:2px 4px">';
           })() +
           '<button class="btn sm" data-act="renest" data-key="' + esc(g.key) + '" data-si="' + si + '">重排本板</button>' +
           '<button class="btn sm" data-act="sheetLock" data-key="' + esc(g.key) + '" data-si="' + si + '">' + (sh.locked ? '解锁' : '锁定') + '</button>' +
@@ -1330,6 +1331,22 @@
     e.target.value = '';
   };
   $('btnNestAll').onclick = nestAll;
+  /* M1-53f 整体排版图一键锁定（用户 2026-12-24）：排完版调好后锁住全部板上件，防误点打乱布局。
+     全部已锁定时再点=全部解锁（confirm 确认）。 */
+  $('btnLockAll').onclick = function () {
+    let total = 0, un = 0;
+    state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { total++; if (!p.locked) un++; })));
+    if (!total) { toast('还没有已排版的板件（先排版再锁定）'); return; }
+    if (un) {
+      state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = true; p.ulock = true; })));
+      dirty = true; saveNow(); render();
+      toast('🔒 已锁定全部 ' + total + ' 块已排版板件：重排/一键排版/锯台序归一都不会再动它们；需要解锁再点一次本按钮');
+    } else if (confirm('全部 ' + total + ' 块板件已处于锁定状态。\n\n要全部解锁吗？（解锁后重排/一键排版会重新分配它们的位置）')) {
+      state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = false; delete p.ulock; })));
+      dirty = true; saveNow(); render();
+      toast('🔓 已解锁全部 ' + total + ' 块板件');
+    }
+  };
   $('btnSawOrder').onclick = function () {
     // M1-38 锯台序归一：所有未锁定板的行带内顺序按锯台切割规则重排（显示=锯台实际切割位置）
     // 2026-12-14 用户反馈：①归一要确认（防止误点覆盖手动调整）②锁定板不碰（锁定=保护手工排版）
@@ -1471,6 +1488,7 @@
     $('pRot').checked = state.params.rotatable;
     $('pGrainCluster').checked = !!state.params.grainCluster;
     $('pLockFill').checked = !!state.params.lockFill;
+    $('pAvoid').checked = state.params.avoidMove !== false;   /* M1-53g：避让开关，默认开启 */
     $('pGrainDir').value = state.params.sheetGrain === 'short' ? 'short' : 'long';
     $('pGroup').value = state.params.grouping;
     $('paramModal').className = 'modal show';
@@ -1483,6 +1501,7 @@
     state.params.rotatable = $('pRot').checked;
     state.params.grainCluster = $('pGrainCluster').checked;
     state.params.lockFill = $('pLockFill').checked;
+    state.params.avoidMove = $('pAvoid').checked;
     state.params.sheetGrain = $('pGrainDir').value === 'short' ? 'short' : 'long';
     updateGrainBtn();
     const newGrouping = $('pGroup').value;
@@ -1510,7 +1529,7 @@
 
   $('btnExportExcel').onclick = function () {
     if (!state.groups.some(g => (g.sheets || []).length)) { toast('还没有排版结果'); return; }
-    PrintView.exportExcel(state.groups, state.orderName);
+    PrintView.exportExcel(state.groups, state.orderName, { defaultGrainDir: state.params.sheetGrain });
   };
   $('btnPrintLayout').onclick = function () { $('layoutModal').className = 'modal show'; };
   $('lyCancel').onclick = function () { $('layoutModal').className = 'modal'; };
@@ -1524,7 +1543,7 @@
         // 标签用全局编号（与电子锯样图 1..N 一致），打印页可直接对照
         // M1-38：手动序板在排版图标题上标注，车间据此在锯台手动调整切割顺序
         const mm = (sh.parts || []).length > 1 ? Nesting.sawOrderMismatch(sh, state.params.kerf) : 0;
-        sheets.push({ label: '第' + nos.map[g.key + '|' + si] + '张/共' + nos.totals[nos.devOf[g.key + '|' + si]] + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W });
+        sheets.push({ label: '第' + nos.map[g.key + '|' + si] + '张/共' + nos.totals[nos.devOf[g.key + '|' + si]] + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W, grainText: '纹:沿' + ((sh.grainDir || state.params.sheetGrain || 'long') === 'short' ? sh.W : sh.L) + (sh.sheetTag ? '｜' + sh.sheetTag : '') });
       });
     });
     if (!sheets.length) { toast('没有可打印的排版图'); return; }
@@ -1759,7 +1778,7 @@
       // 1) Excel 字节
       setOverall(4, '生成锯切清单 Excel…');
       let xlsxData;
-      try { xlsxData = XLSX.write(PrintView.buildWorkbook(exportGroups, state.orderName), { bookType: 'xlsx', type: 'array' }); }
+      try { xlsxData = XLSX.write(PrintView.buildWorkbook(exportGroups, state.orderName, { defaultGrainDir: state.params.sheetGrain }), { bookType: 'xlsx', type: 'array' }); }
       catch (e) { throw new Error('锯切清单 Excel 生成失败：' + e.message); }
       // 2) 项目文件
       const jsonData = JSON.stringify(state);
@@ -1841,6 +1860,15 @@
   };
 
   /* 侧栏与板件卡片（事件委托） */
+  document.body.addEventListener('change', function (e) {
+    const inp = e.target.closest('.sh-tag-in');
+    if (!inp) return;
+    const g = state.groups.find(x => x.key === inp.getAttribute('data-key'));
+    const sh = g && g.sheets[parseInt(inp.getAttribute('data-si'), 10)];
+    if (!sh) return;
+    sh.sheetTag = inp.value.trim();
+    dirty = true; save();
+  });
   document.body.addEventListener('click', function (e) {
     const t = e.target;
     // 分组头
@@ -2322,7 +2350,14 @@
     const hit = dragOverlap(d.sh, d.p, nx, ny);
     if (hit) {
       /* M1-40 拖动自动避让（用户 2026-12-15 需求）：落点有板件时不再直接弹回——
-         拖动件锚定在新位置，其它未锁定板件整板重排自动让位；锁定件不让位也不许压。 */
+         拖动件锚定在新位置，其它未锁定板件整板重排自动让位；锁定件不让位也不许压。
+         M1-53g：避让可开关（参数「移动板件时自动避让」）——关闭=落点有件直接弹回不让位。 */
+      if (state.params.avoidMove === false) {
+        d.p.x = d.origX; d.p.y = d.origY;
+        toast('未开启自动避让：落点有板件放不下，已弹回原位（需要避让可在参数设置里开启）');
+        refreshSheetCard(d.g, d.si);
+        return;
+      }
       const prevLocked = d.p.locked;
       d.p.x = nx; d.p.y = ny;
       d.p.locked = true;
@@ -2336,14 +2371,18 @@
         refreshSheetCard(d.g, d.si);
         return;
       }
+      /* M1-53g（用户 2026-12-24 定）：让位后有件放不下 = 避让失败 → 整次移动回滚（板恢复拖动前
+         原样，目标件弹回、被挤件归位），不再退回未排清单，直接提醒。 */
+      const evicted = (tmp.unplaced || []).map(u => u.item);
+      if (evicted.length) {
+        d.p.x = d.origX; d.p.y = d.origY;
+        toast('避让失败：「' + evicted.map(x => x.name).join('、') + '」让位后放不下，已恢复拖动前原位（可先挪开挡位的板件再移）', true);
+        refreshSheetCard(d.g, d.si);
+        return;
+      }
       d.sh.parts = tmp.parts; d.sh.free = tmp.free; d.sh.remnants = tmp.remnants;
       d.sh.util = tmp.util; d.sh.usedArea = tmp.usedArea; d.sh.waste = tmp.waste;
       d.p.moved = true;
-      /* M1-40 板件守恒：让位后实在放不下的件退回未排清单（不丢件，点「排版此组」补排） */
-      const evicted = (tmp.unplaced || []).map(u => u.item);
-      evicted.forEach(function (it) {
-        d.g.unplaced.push({ item: { id: it.id, pid: it.pid, name: it.name, L: it.L, W: it.W, grain: it.grain, grainGroup: it.grainGroup || '', data: it.data }, reason: '「' + d.p.name + '」避让让位后放不下，已退回未排' });
-      });
       refreshSheetMetrics(d.sh);
       refreshSheetCard(d.g, d.si);
       save();

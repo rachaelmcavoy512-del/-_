@@ -436,13 +436,15 @@ async function main() {
   const wbT = w.PrintView.buildWorkbook([{ key: '18mm|X|电子锯', route: '电子锯', thickness: 18,
     parts: [{ id: 'a' }, { id: 'b' }],
     sheets: [
-      { L: 2440, W: 1220, label: '第1张', util: 0.953, parts: [{ name: '件1', grainGroup: '对纹1' }, { name: '件2', grainGroup: '对纹2' }] },
-      { L: 2440, W: 1220, label: '第2张', util: 0.7, parts: [{ name: '件3', grainGroup: '' }] },
-    ] }], 'T1');
+      { L: 2440, W: 1220, label: '第1张', util: 0.953, parts: [{ name: '件1', grainGroup: '对纹1' }, { name: '件2', grainGroup: '对纹2' }], sheetTag: 'A组横纹' },
+      { L: 2440, W: 1220, label: '第2张', util: 0.7, parts: [{ name: '件3', grainGroup: '' }], grainDir: 'short' },
+    ] }], 'T1', { defaultGrainDir: 'long' });
   const sumA = XLSX.utils.sheet_to_json(wbT.Sheets['汇总'], { header: 1, raw: true });
-  ok(JSON.stringify(sumA[0]) === JSON.stringify(['分组', '产线', '第几张', '板长', '板宽', '厚度', '利用率', '需购张数', '对纹标识']), '汇总表头=参考格式 9 列');
-  ok(sumA[1][2] === '第1张' && sumA[1][6] === '95.30%' && sumA[1][7] === 2 && sumA[1][8] === '对纹1、对纹2', '汇总第1行：全局板号/利用率/需购张数(组首行=2)/对纹标识');
-  ok(sumA[2][2] === '第2张' && sumA[2][7] === '' && sumA[2][8] === '', '汇总第2行：需购张数留空（仅组首行）/无对纹');
+  /* M1-53g 新汇总格式（用户 2026-12-24 定）：12 列——删需购张数，加数量/纹路标识/对纹组/备注 */
+  ok(JSON.stringify(sumA[0]) === JSON.stringify(['分组', '产线', '第几张', '板长', '板宽', '厚度', '利用率', '数量', '纹路标识', '对纹标识', '对纹组', '备注']), '汇总表头=新格式 12 列（删需购张数，加数量/纹路标识/对纹组/备注）');
+  ok(sumA[1][2] === '第1张' && sumA[1][6] === '95.30%' && sumA[1][7] === 1 && sumA[1][8] === '沿2440' && sumA[1][9] === '对纹1、对纹2' && sumA[1][10] === 'A组横纹' && sumA[1][11] === '',
+    '汇总第1行：板号/利用率/数量1/纹路标识沿2440（默认long→沿板长）/对纹标识/手动对纹组/备注空（非横贴）');
+  ok(sumA[2][2] === '第2张' && sumA[2][8] === '沿1220' && sumA[2][11] === '横贴', '汇总第2行：grainDir=short→纹路标识沿1220+备注横贴');
   const buyA = XLSX.utils.sheet_to_json(wbT.Sheets['采购用板清单'], { header: 1, raw: true });
   ok(JSON.stringify(buyA[0]) === JSON.stringify(['分组', '产线', '板长', '板宽', '厚度', '需购张数', '平均利用率', '对纹板数']), '采购表头新增 平均利用率/对纹板数');
   ok(buyA[1][5] === 2 && buyA[1][6] === '82.65%' && buyA[1][7] === 1, '采购行：需购 2 张/平均利用率 82.65%/对纹板 1 张');

@@ -544,7 +544,10 @@
     }
     // 锚定带判定（M1-52 新口径）：renestSheet 路径（anchorField='locked'）认 p.locked 带；
     // 锯台序归一按钮（默认）认 p.ulock 用户锁定带——整带不归一，锁定件绝对不动
-    const isAnchorBand = g => anchorField === 'locked' ? g.some(p => p.locked) : g.some(p => p.ulock);
+    /* M1-53g（用户 2026-12-24 定）：归一锚定带 = ulock 用户锁定 OR locked 引擎锚定（一键排版后
+       对纹件默认打 locked——用户要求默认锁定的对纹件归一也不许动）。renestSheet 路径
+       （anchorField='locked'）语义不变；按钮路径（默认参数）ulock+locked 都冻结。 */
+    const isAnchorBand = g => anchorField === 'locked' ? g.some(p => p.locked) : g.some(p => p.ulock || p.locked);
     // 2) 每条行带生成锯台序（锚定带不动；单件带无需排序但参与堆叠）
     const plans = groups.map(function (g) {
       if (isAnchorBand(g)) return { band: g, seq: null, anchor: true };

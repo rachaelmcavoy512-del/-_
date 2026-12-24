@@ -75,6 +75,7 @@
       body += '<div class="pg">' +
         '<div class="pg-head"><b>' + esc(orderName || '') + '</b>　' + esc(groupName || '') +
         '　|　<b>' + esc(sh.label) + '</b>' + (sh.specText ? '（' + esc(sh.specText) + '）' : '') +
+        (sh.grainText ? '　|　<b style="color:#1a5276">' + esc(sh.grainText) + '</b>' : '') +
         '　|　板件 ' + (sh.parts ? sh.parts.length : 0) + ' 块　|　利用率 <b>' + (sh.util * 100).toFixed(1) + '%</b></div>' +
         '<div class="pg-svg">' + sheetSvg(sh, 0.28) + '</div>' +
         '<table class="pg-tbl"><tr><th>#</th><th>板件名称</th><th>X起点</th><th>Y起点</th><th>切长</th><th>切宽</th><th>旋转</th></tr>';
@@ -101,12 +102,15 @@
     const m = /\|(电子锯|雕刻机)$/.exec(String(g.key));
     return m ? m[1] : (g.route || '');
   }
-  function buildWorkbook(groups, orderName) {
+  function buildWorkbook(groups, orderName, opts) {
+    opts = opts || {};
     const wb = XLSX.utils.book_new();
 
-    // Sheet1 汇总（每张板一行——用户 2026-12-17 定格式：分组/产线/第几张/板长/板宽/厚度/利用率/需购张数/对纹标识）
-    // 第几张 = 全局连续编号（与界面「第X张/共N张」一致）；需购张数 = 本组总板数，标在组内第一行；对纹标识 = 该板对纹组号列表
-    const sum = [['分组', '产线', '第几张', '板长', '板宽', '厚度', '利用率', '需购张数', '对纹标识']];
+    // Sheet1 汇总（每张板一行——M1-53g 用户 2026-12-24 定格式：分组/产线/第几张/板长/板宽/厚度/利用率/数量/纹路标识/对纹标识/对纹组/备注）
+    // 第几张 = 产线分段编号（与界面一致）；纹路标识 = 本板纹向沿长边/短边（与卡片按钮同式「沿2440/沿1220」，
+    //   值=板实际长/宽，采购据此区分板型）；对纹标识 = 引擎对纹组号（自动）；对纹组 = 卡片输入框手动输入（sh.sheetTag）；
+    //   备注 = 纹沿短边（横贴大板）自动标「横贴」。需购张数列删除（用户 2026-12-24 定）。
+    const sum = [['分组', '产线', '第几张', '板长', '板宽', '厚度', '利用率', '数量', '纹路标识', '对纹标识', '对纹组', '备注']];
     let gn = 0;
     groups.forEach(function (g) {
       const sheets = g.sheets || [];
@@ -115,8 +119,11 @@
         gn++;
         const grains = [];
         (sh.parts || []).forEach(function (p) { if (p.grainGroup && grains.indexOf(p.grainGroup) < 0) grains.push(p.grainGroup); });
+        const gd = sh.grainDir || opts.defaultGrainDir || 'long';
         sum.push([g.key, route, '第' + gn + '张', sh.L, sh.W, g.thickness || '',
-          ((isFinite(sh.util) ? sh.util : 0) * 100).toFixed(2) + '%', si === 0 ? sheets.length : '', grains.sort().join('、')]);
+          ((isFinite(sh.util) ? sh.util : 0) * 100).toFixed(2) + '%', 1,
+          '沿' + (gd === 'short' ? sh.W : sh.L), grains.sort().join('、'), sh.sheetTag || '',
+          gd === 'short' ? '横贴' : '']);
       });
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), '汇总');
@@ -163,8 +170,8 @@
     return wb;
   }
 
-  function exportExcel(groups, orderName) {
-    XLSX.writeFile(buildWorkbook(groups, orderName), (orderName || '开料') + '_锯切清单.xlsx');
+  function exportExcel(groups, orderName, opts) {
+    XLSX.writeFile(buildWorkbook(groups, orderName, opts), (orderName || '开料') + '_锯切清单.xlsx');
   }
 
   root.PrintView = { sheetSvg, buildLayoutDoc, buildWorkbook, exportExcel };

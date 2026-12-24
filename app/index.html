@@ -11,6 +11,7 @@
   <input type="file" id="fileInput" accept=".xls,.xlsx" style="display:none">
   <button class="btn pri" id="btnImport">导入开料清单</button>
   <button class="btn" id="btnNestAll">一键排版全部</button>
+  <button class="btn" id="btnLockAll" title="锁定全部已排版板件：重排/一键排版/锯台序归一都不会再动它们（防误点打乱已调好的布局）。全部已锁定时再点一次=全部解锁">🔒 一键锁定全部板件</button>
   <button class="btn" id="btnSawOrder" title="M1-38 锯台序归一：把每张板行带内的顺序按锯台切割规则重排（深度最大垫底/长度降序/同长高度升序）。锯台导入后会自行重排行带内顺序，归一后系统排版图=锯台样图">⇄ 锯台序归一</button>
   <button class="btn" id="btnFilter" title="只排部分板件：符合条件才参与排版（SAW/标签/统计联动），已排好的板不受影响">🎯 筛选板件</button>
   <input id="npSearch" placeholder="🔍 件名/编号，回车定位" title="按板件名称或编号搜索，回车跳到所在大板并高亮；再按回车跳下一个命中" style="width:170px;padding:5px 8px;border:1px solid #d9dfe6;border-radius:5px;font-size:13px">
@@ -67,6 +68,7 @@
     <label><input type="checkbox" id="pRot"> 无纹理板件允许旋转（按清单「纹理」字段：竖纹永不转；横纹仅可长宽对调；空白或"无纹理"受此开关控制；单件可手动例外）</label>
     <label><input type="checkbox" id="pGrainCluster"> 启用对纹排版（备注含「对纹N」的组自动同板相邻；也可用工具栏「对纹排版」按钮随时开关）</label>
     <label><input type="checkbox" id="pLockFill"> 锁定板补排（重排时把未排件和小板件回填进「锁定件所在板」的剩余空隙，提高利用率；关闭=锁定件所在板只保留锁定件）</label>
+    <label><input type="checkbox" id="pAvoid"> 移动板件时自动避让（其它板件自动让位腾出空间；关闭=落点有板件时直接弹回，不让其它件挪位）</label>
     <label>大板纹理方向
       <select id="pGrainDir">
         <option value="long">沿长边 2440 方向（木皮大板常规）</option>
