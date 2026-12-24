@@ -1470,6 +1470,10 @@
     $('ppPos').textContent = sheetNoStr(sel.gKey, sel.sheetIdx) + '（本组第' + (sel.sheetIdx + 1) + '张） @ X:' + p.x + ' Y:' + p.y;
     $('ppCode').textContent = src.qrcode || src.barcode || '-';
     $('ppMat').textContent = (src.material || '-') + ' / ' + (src.color || '-');
+    /* M1-53f：厚度/区域/板号与板件标签同源同值（标签渲染 thickness=g.thickness||row.T、区域=src.module||src.cabinet、板号=src.productNo） */
+    $('ppThk').textContent = (g.thickness != null && g.thickness !== '' ? g.thickness + 'mm' : '') || (src.T ? src.T + 'mm' : '-') || '-';
+    $('ppZone').textContent = src.module || src.cabinet || '-';
+    $('ppPno').textContent = src.productNo || '-';
     $('ppNote').textContent = (src.note || '-') + (src.grain ? '｜纹理:' + src.grain : '') + (p.grainGroup || src.grainGroup ? '｜⚠对纹组:' + (p.grainGroup || src.grainGroup) : '') + (src.allowRot ? '｜已允许旋转' : '');
     /* M1-40 去向显示与切换按钮 */
     const curRoute = groupRoute(g);
@@ -1715,6 +1719,9 @@
       '<div class="row">位置：<b id="ppPos"></b></div>' +
       '<div class="row">条码：<b id="ppCode"></b></div>' +
       '<div class="row">材质/颜色：<b id="ppMat"></b></div>' +
+      '<div class="row">厚度：<b id="ppThk"></b></div>' +
+      '<div class="row">区域：<b id="ppZone"></b></div>' +
+      '<div class="row">板号：<b id="ppPno"></b></div>' +
       '<div class="row">备注：<b id="ppNote"></b></div>' +
       '<div class="row">去向：<b id="ppRouteNow"></b> <button class="np-btn sm" id="ppRoute" title="M1-40：把这件板件改到另一类设备（电子锯⇄雕刻机）——它会进目标组的待排版清单，点该组排版即排入新板；同时回写清单转换结果">去向⇄</button></div>' +
       '<div class="acts">' +
@@ -1741,7 +1748,7 @@
       '</div></div>' +
 
       '<div class="np-modal" id="npLabelModal"><div class="box"><h2>打印标签（佳博 GP-3120TU · 74×45mm）</h2>' +
-      '<label>打印范围<select id="lbScope"><option value="all">全部板件</option><option value="placed">仅已排版件</option><option value="group">仅当前选中分组</option></select></label>' +
+      '<label>打印范围<select id="lbScope"><option value="all">全部板件</option><option value="placed">仅已排版件</option><option value="group">仅当前选中分组</option><option value="sel">当前板件（先点击选中）</option></select></label>' +
       '<div style="color:#6b7a8d;font-size:12px">打印对话框中：选择 GP-3120TU 驱动，纸张 74×45mm，缩放 100%，边距无。打印机接哪台电脑就在哪台打印。</div>' +
       '<div class="foot"><button class="np-btn" id="lbCancel">取消</button><button class="np-btn pri" id="lbOk">打印</button></div>' +
       '</div></div>' +
@@ -2260,10 +2267,14 @@
       });
       const jobs = [];
       const exclAll = excludedSet();
+      /* M1-53f：「当前板件」范围=当前点击选中的那一件（面板选中的板件 id=清单行 id） */
+      const selPid = scope === 'sel' ? (sel ? sel.partId : null) : null;
+      if (scope === 'sel' && !selPid) { toast('请先点击排版图上要打印的板件，再选「当前板件」打印'); return; }
       state.groups.forEach(function (g) {
         const removed = new Set(g.removed || []);
         g.parts.forEach(function (row) {
           if (removed.has(row.id) || exclAll.has(row.id)) return;
+          if (scope === 'sel' && row.id !== selPid) return;
           const placed = placedMap[row.id];
           if (scope === 'placed' && !placed) return;
           const og = placedOwner[row.id] || g;
