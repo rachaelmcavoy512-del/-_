@@ -125,10 +125,23 @@
   function routeRank(r) { return r === '雕刻机' ? 1 : 0; }
 
   /** 就地按「材质优先级→厚度→材质名」排序：云端项目/项目文件等老数据加载后调用，同样享受新排序 */
+  /* M1-53c 木皮种类聚拢（用户 2026-12-24 定）：材质含「木皮N」时，木皮类内部先按种类号
+     聚拢（木皮1 全部挨着→木皮2→…，同木皮的采购/开料集中统计），种类内再按厚度升序（原规则）；
+     无编号的木皮排所有编号木皮之后。混油/免漆/其它类排序不受影响。 */
+  function woodSkinNo(m) {
+    const m2 = /木皮(\d+)/.exec(String(m || ''));
+    return m2 ? +m2[1] : Infinity;
+  }
   function sortGroups(groups) {
     (groups || []).sort(function (a, b) {
       const mc = String(a.material || '') < String(b.material || '') ? -1 : String(a.material || '') > String(b.material || '') ? 1 : 0;
-      return materialRank(a.material) - materialRank(b.material) || ((+a.thickness || 0) - (+b.thickness || 0)) ||
+      const mr = materialRank(a.material) - materialRank(b.material);
+      if (mr) return mr;
+      if (materialRank(a.material) === 1) {   /* 木皮类：先按木皮种类聚拢 */
+        const wn = woodSkinNo(a.material) - woodSkinNo(b.material);
+        if (wn) return wn;
+      }
+      return ((+a.thickness || 0) - (+b.thickness || 0)) ||
         mc || routeRank(a.route) - routeRank(b.route);
     });
     return groups;

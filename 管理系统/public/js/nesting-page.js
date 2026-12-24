@@ -1109,19 +1109,31 @@
     sel = null; save(); render();
     toast('已放回 ' + okN + ' 件' + (failPids.length ? '；' + failPids.length + ' 件放不回（' + failNames.join('') + '）仍在剪切列表，可粘贴到其它板' : '，剪贴板已清空'));
   }
+  /* M1-53c 产线分段编号（用户 2026-12-24 定）：电子锯/雕刻机各自从 1 编号，
+     界面序号=导入电子锯的板序（SAW 树序=组排序×组内排版序），锯台与界面直接对上。
+     实时计算——换线/删板/重排后自动刷新。 */
   function sheetNos() {
-    const map = {};
-    let n = 0;
+    const map = {}, devOf = {};
+    const totals = { saw: 0, cnc: 0 };
     state.groups.forEach(function (g) {
+      const dev = groupRoute(g) === '雕刻机' ? 'cnc' : 'saw';
+      totals[dev] += (g.sheets || []).length;   /* 先统计总数——编号时要用最终值（单遍历累加会取到中间值） */
+    });
+    const seq = { saw: 0, cnc: 0 };
+    state.groups.forEach(function (g) {
+      const dev = groupRoute(g) === '雕刻机' ? 'cnc' : 'saw';
       (g.sheets || []).forEach(function (sh, si) {
-        map[g.key + '|' + si] = ++n;
+        const k = g.key + '|' + si;
+        map[k] = ++seq[dev];
+        devOf[k] = dev;
       });
     });
-    return { map: map, total: n };
+    return { map: map, devOf: devOf, totals: totals, total: totals.saw + totals.cnc };
   }
   function sheetNoStr(gKey, si) {
     const nos = sheetNos();
-    return '第' + nos.map[gKey + '|' + si] + '张/共' + nos.total + '张';
+    const k = gKey + '|' + si;
+    return '第' + nos.map[k] + '张/共' + nos.totals[nos.devOf[k]] + '张';
   }
   /* M1-40 设备归属改组级：分组键带「开料去向」后缀（电子锯/雕刻机各自成组、各自排版），
      大板的设备=所在组的去向。SAW 只导出「锯」组，雕刻机清单只出「雕刻机」组。
@@ -2202,7 +2214,7 @@
         (g.sheets || []).forEach(function (sh, si) {
           // M1-38：手动序板在排版图标题上标注，车间据此在锯台手动调整切割顺序
           const mm = (sh.parts || []).length > 1 ? Nesting.sawOrderMismatch(sh, state.params.kerf) : 0;
-          sheets.push({ label: '第' + nos.map[g.key + '|' + si] + '张/共' + nos.total + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W });
+          sheets.push({ label: '第' + nos.map[g.key + '|' + si] + '张/共' + nos.totals[nos.devOf[g.key + '|' + si]] + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W });
         });
       });
       if (!sheets.length) { toast('没有可打印的排版图'); return; }
@@ -2605,7 +2617,7 @@
           (g.sheets || []).forEach(function (sh, si) {
             // M1-38：手动序板在 PDF 排版图标题上标注
             const mm = (sh.parts || []).length > 1 ? Nesting.sawOrderMismatch(sh, state.params.kerf) : 0;
-            sheets.push({ label: '第' + nosPdf.map[g.key + '|' + si] + '张/共' + nosPdf.total + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W });
+            sheets.push({ label: '第' + nosPdf.map[g.key + '|' + si] + '张/共' + nosPdf.totals.saw + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W });
           });
         });
         setOverall(4, '生成锯切清单 Excel…');
@@ -2739,7 +2751,7 @@
           '<table class="tbl" style="font-size:12px"><thead><tr><th>位置</th><th>组内序号</th><th>板件</th><th>坐标 (mm)</th><th></th></tr></thead><tbody>' +
           items.map(function (it) {
             const pos = it.placed
-              ? '第 ' + it.sheetNo + ' 张 / 共 ' + nos.total + ' 张'
+              ? '第 ' + it.sheetNo + ' 张 / 共 ' + (nos.totals[nos.devOf[it.gKey + '|' + it.si]] || nos.total) + ' 张'
               : '<span style="color:#d4380d">未排版' + (it.reason ? ' — ' + esc(it.reason) : '') + '</span>';
             const sq = it.seq ? '对' + it.seq : '—';
             const jump = it.placed
@@ -3499,6 +3511,7 @@
         boards: JSON.parse(JSON.stringify(srcG.boards || [])),
       });
       state.groups.splice(state.groups.indexOf(srcG) + 1, 0, tg);
+    Importer.sortGroups(state.groups);   /* M1-53c：换线新组按材质/木皮规则归位（排序自动更新） */
     }
     /* 目标组必须有这块板的规格（缺就带上，仅超尺按面积口径标） */
     if (!(tg.boards || []).some(b => b.active && b.L === srcSh.L && b.W === srcSh.W)) {

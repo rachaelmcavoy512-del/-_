@@ -120,7 +120,14 @@ async function main() {
   ok(!!mainEl.querySelector('#shc-0-0'), '再次筛选（全排除）：有件板仍显示（既有行为不变）');
   ok(!!mainEl.querySelector('#shc-0-1'), '再次筛选：空板仍显示（fix1 稳定）');
 
-  console.log('\n==== 结果: ' + pass.length + ' 过 / ' + fail.length + ' 挂 ====');
+    /* M1-53c 编号守恒回归：卡片「第X张/共Y张」必须 X ≤ Y——产线分段编号（sheetNos 两遍遍历）的
+     不变式。单遍历累加版 bug（total 取中间值）靠这条锁死 */
+  [...document.querySelectorAll('.sh-head .ttl')].forEach(function (t) {
+    const m2 = t.textContent.match(/第(\d+)张\/共(\d+)张/);
+    if (m2) ok(+m2[1] <= +m2[2], '编号守恒：' + m2[0] + ' ≤ 总数 ✓');
+  });
+
+console.log('\n==== 结果: ' + pass.length + ' 过 / ' + fail.length + ' 挂 ====');
   if (fail.length) { console.log('失败项:', fail); process.exit(1); }
 }
 
