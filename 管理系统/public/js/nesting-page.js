@@ -1417,7 +1417,11 @@
           '<div class="sh-foot">' +
           (() => {
             const effDir = sh.grainDir || state.params.sheetGrain || 'long';
-            return '<button class="np-btn sm" data-act="sheetGrain" data-key="' + esc(g.key) + '" data-si="' + si + '" title="本板纹理方向（影响此板重排/粘贴时的对纹与竖纹件摆放）。点击切换；整组重排用参数设置里的全局方向">纹:沿' + (effDir === 'short' ? '1220' : '2440') + '</button>';
+            /* M1-53g：纹向文案动态化（用户 2026-12-24）——「沿{板长/板宽}」用实际大板尺寸，
+               2745×1600 等非常规大板显示 沿2745/沿1600，不再硬编码 2440/1220；
+               加对纹组输入框（手动输入随项目保存，导出锯切清单汇总「对纹组」列）。 */
+            return '<button class="np-btn sm" data-act="sheetGrain" data-key="' + esc(g.key) + '" data-si="' + si + '" title="本板纹理方向（影响此板重排/粘贴时的对纹与竖纹件摆放）。点击切换；整组重排用参数设置里的全局方向">纹:沿' + (effDir === 'short' ? sh.W : sh.L) + '</button>' +
+              '<input class="np-btn sm sh-tag-in" data-key="' + esc(g.key) + '" data-si="' + si + '" value="' + esc(sh.sheetTag || '') + '" placeholder="对纹组" title="本板对纹组/采购备注（手动输入，随项目保存；导出锯切清单汇总「对纹组」列）" style="width:92px;padding:2px 4px">';
           })() +
           '<button class="np-btn sm" data-act="renest" data-key="' + esc(g.key) + '" data-si="' + si + '">重排本板</button>' +
           '<button class="np-btn sm" data-act="sheetLock" data-key="' + esc(g.key) + '" data-si="' + si + '">' + (sh.locked ? '解锁' : '锁定') + '</button>' +
@@ -1686,6 +1690,7 @@
       '<span class="st st-' + esc(order.status) + '">' + esc(order.status) + '</span>' +
       '<button class="np-btn" id="npBtnImport">' + (isManual ? '⬇ 重载板件明细' : '⬆ 导入清单') + '</button>' +
       '<button class="np-btn pri" id="npBtnNestAll">一键排版全部</button>' +
+      '<button class="np-btn" id="npBtnLockAll" title="M1-53g 锁定全部已排版板件：重排/一键排版/锯台序归一都不会再动它们（防误点打乱已调好的布局）。全部已锁定时再点一次=全部解锁">🔒 一键锁定全部板件</button>' +
       '<button class="np-btn" id="npBtnSawOrder" title="M1-38 锯台序归一：把每张板行带内的顺序按锯台切割规则重排（深度最大垫底/长度降序/同长高度降序）。锯台导入后会自行重排行带内顺序，归一后系统排版图=锯台样图">⇄ 锯台序归一</button>' +
       '<button class="np-btn" id="npBtnGrain" title="板件备注含「对纹N」的板件组自动排到同一张板上相邻排列；点击随时开关">🎯 对纹排版：开</button>' +
       '<button class="np-btn" id="npBtnGrainChk" title="列出全部对纹组板件的数量与位置，人工检查有无遗漏、排错">✅ 对纹检查</button>' +
@@ -1742,6 +1747,7 @@
       '<label><input type="checkbox" id="pRot"> 无纹理板件允许旋转（按清单「纹理」字段：竖纹永不转；横纹仅可长宽对调；空白或"无纹理"受此开关控制；单件可手动例外）</label>' +
       '<label><input type="checkbox" id="pGrainCluster"> 启用对纹排版（备注含「对纹N」的组自动同板相邻；也可用工具栏「对纹排版」按钮随时开关）</label>' +
       '<label><input type="checkbox" id="pLockFill"> 锁定板补排（重排时把未排件和小板件回填进「锁定件所在板」的剩余空隙，提高利用率；关闭=锁定件所在板只保留锁定件）</label>' +
+      '<label><input type="checkbox" id="pAvoid"> 移动板件时自动避让（其它板件自动让位腾出空间；关闭=落点有板件时直接弹回，不让其它件挪位）</label>' +
       '<label>大板纹理方向<select id="pGrainDir"><option value="long">沿长边 2440 方向（木皮大板常规）</option><option value="short">沿短边 1220 方向</option></select> 对纹组的排列方向与竖纹板件的摆放跟随此设置</label>' +
       '<label>分组方式<select id="pGroup"><option value="material">厚度 + 材质（推荐）</option><option value="thickness">仅按厚度</option></select></label>' +
       '<div class="foot"><button class="np-btn" id="pCancel">取消</button><button class="np-btn pri" id="pOk">保存并重新排版</button></div>' +
@@ -1760,6 +1766,7 @@
 
       '<div class="np-modal" id="npGrainModal"><div class="box"><h2>✅ 对纹板件检查</h2>' +
       '<div class="np-toolbar" style="margin:0 0 8px"><button class="np-btn pri" id="gcLockAll" title="锁定全部对纹板件（含未编号对纹件）：重排/一键排版时它们原位不动，其它板件自由重排">🔒 一键锁定全部对纹板件</button>' +
+      '<button class="np-btn" id="gcUnlockAll" title="M1-53g 解锁全部对纹板件（锁定+用户锁一起清）：一键排版/锯台序归一会重新分配它们的位置">🔓 一键解锁全部对纹板件</button>' +
       '<span class="hint" style="font-size:12px">锁定的是板件不是大板：重排时锁定件原位不动，其它板件自由重排；单个解锁用点板件后的「锁定/解锁」</span></div>' +
       '<div id="npGrainBody" style="max-height:62vh;overflow:auto;font-size:13px"></div>' +
       '<div class="foot"><button class="np-btn" id="gcClose">关闭</button></div>' +
@@ -2041,6 +2048,23 @@
       } catch (e) { toast('清单读取失败：' + e.message, 1); }
     };
     $('npBtnNestAll').onclick = nestAll;
+    /* M1-53g 整体排版图一键锁定（用户 2026-12-24）：排完版调好后锁住全部板上件，防误点打乱布局。
+       全部已锁定时再点=全部解锁（confirm 确认）。ulock+locked 双标记：归一冻结口径（ulock||locked）与
+       一键排版锁定带都认这组标记，锁定优先级最高。 */
+    $('npBtnLockAll').onclick = function () {
+      let total = 0, un = 0;
+      state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { total++; if (!p.locked) un++; })));
+      if (!total) { toast('还没有已排版的板件（先排版再锁定）'); return; }
+      if (un) {
+        state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = true; p.ulock = true; })));
+        dirty = true; saveNow(); render();
+        toast('🔒 已锁定全部 ' + total + ' 块已排版板件：重排/一键排版/锯台序归一都不会再动它们；需要解锁再点一次本按钮');
+      } else if (confirm('全部 ' + total + ' 块板件已处于锁定状态。\n\n要全部解锁吗？（解锁后重排/一键排版会重新分配它们的位置）')) {
+        state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = false; delete p.ulock; })));
+        dirty = true; saveNow(); render();
+        toast('🔓 已解锁全部 ' + total + ' 块板件');
+      }
+    };
     $('npBtnSawOrder').onclick = function () {
       // M1-38 锯台序归一：所有未锁定板的行带内顺序按锯台切割规则重排（显示=锯台实际切割位置）
       // 2026-12-14 用户反馈：①归一要确认（防止误点覆盖手动调整）②锁定板不碰（锁定=保护手工排版）
@@ -2185,6 +2209,24 @@
       $('npGrainModal').className = 'np-modal';   // 锁完关掉弹窗，直接看排版图上的 🔒
       toast('已锁定全部 ' + total + ' 件对纹板件' + (n ? '（本次新锁 ' + n + ' 件）' : '（原本已全部锁定）') + '：重排时它们原位不动，其它板件自由重排');
     };
+    /* M1-53g 一键解锁全部对纹板件（用户 2026-12-24）：对纹检查里配对补齐的解锁入口——
+       一键排版后默认锁定的对纹件（ulock+locked 双标记）也一并清掉，重新排版能自由分配。 */
+    $('gcUnlockAll').onclick = function () {
+      let total = 0, n = 0;
+      state.groups.forEach(function (g) {
+        (g.sheets || []).forEach(function (sh) {
+          (sh.parts || []).forEach(function (p) {
+            if (!(p.grainGroup || grainTagOf(p))) return;
+            total++;
+            if (p.locked || p.ulock) { p.locked = false; delete p.ulock; n++; }
+          });
+        });
+      });
+      if (!total) { toast('当前排版里没有对纹板件'); return; }
+      dirty = true; saveNow(); render();
+      $('npGrainModal').className = 'np-modal';
+      toast('已解锁对纹板件 ' + total + ' 件' + (n ? '（本次清掉 ' + n + ' 件锁定标记）' : '（原本就没有锁定的）') + '：一键排版/锯台序归一会重新分配它们');
+    };
 
     $('npBtnParams').onclick = function () {
       $('pKerf').value = state.params.kerf;
@@ -2193,6 +2235,7 @@
       $('pRot').checked = state.params.rotatable;
       $('pGrainCluster').checked = !!state.params.grainCluster;
       $('pLockFill').checked = !!state.params.lockFill;
+      $('pAvoid').checked = state.params.avoidMove !== false;   /* M1-53g：避让开关，默认开启 */
       $('pGrainDir').value = state.params.sheetGrain === 'short' ? 'short' : 'long';
       $('pGroup').value = state.params.grouping;
       $('npParamModal').className = 'np-modal show';
@@ -2205,6 +2248,7 @@
       state.params.rotatable = $('pRot').checked;
       state.params.grainCluster = $('pGrainCluster').checked;
       state.params.lockFill = $('pLockFill').checked;
+      state.params.avoidMove = $('pAvoid').checked;
       state.params.sheetGrain = $('pGrainDir').value === 'short' ? 'short' : 'long';
       updateGrainBtn();
       const newGrouping = $('pGroup').value;
@@ -2245,7 +2289,9 @@
         (g.sheets || []).forEach(function (sh, si) {
           // M1-38：手动序板在排版图标题上标注，车间据此在锯台手动调整切割顺序
           const mm = (sh.parts || []).length > 1 ? Nesting.sawOrderMismatch(sh, state.params.kerf) : 0;
-          sheets.push({ label: '第' + nos.map[g.key + '|' + si] + '张/共' + nos.totals[nos.devOf[g.key + '|' + si]] + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W });
+          /* M1-53g：排版图页眉加纹向+对纹组（与卡片按钮同式「沿{板长/板宽}」，手动输入的
+             对纹组标识一并印上，车间对照/采购核对用；与单机版逐字一致） */
+          sheets.push({ label: '第' + nos.map[g.key + '|' + si] + '张/共' + nos.totals[nos.devOf[g.key + '|' + si]] + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W, grainText: '纹:沿' + ((sh.grainDir || state.params.sheetGrain || 'long') === 'short' ? sh.W : sh.L) + (sh.sheetTag ? '｜' + sh.sheetTag : '') });
         });
       });
       if (!sheets.length) { toast('没有可打印的排版图'); return; }
@@ -2876,6 +2922,17 @@
 
   /* ---------------- 事件委托（绑定在页面根元素，切页自动销毁） ---------------- */
   function bindDelegated() {
+    /* M1-53g 对纹组输入框（事件委托）：卡片「对纹组」手动输入随项目保存（sh.sheetTag），
+       导出锯切清单汇总「对纹组」列 / 排版图页眉消费。change 在失焦/回车时触发不干扰输入。 */
+    root.addEventListener('change', function (e) {
+      const inp = e.target.closest('.sh-tag-in');
+      if (!inp) return;
+      const g = state.groups.find(x => x.key === inp.getAttribute('data-key'));
+      const sh = g && g.sheets[parseInt(inp.getAttribute('data-si'), 10)];
+      if (!sh) return;
+      sh.sheetTag = inp.value.trim();
+      dirty = true; save();
+    });
     root.addEventListener('click', function (e) {
       const t = e.target;
       const grpH = t.closest('.grp-h');
@@ -3395,7 +3452,14 @@
       if (hit) {
         /* M1-40 拖动自动避让（用户 2026-12-15 需求）：落点有板件时不再直接弹回——
            拖动件锚定在新位置，其它未锁定板件整板重排自动让位；锁定件不让位也不许压。
-           实现=临时把拖动件标记 locked（renestSheet 的锚定语义：锚定件原位、其余件避让）。 */
+           实现=临时把拖动件标记 locked（renestSheet 的锚定语义：锚定件原位、其余件避让）。
+           M1-53g：避让可开关（参数「移动板件时自动避让」）——关闭=落点有件直接弹回不让位。 */
+        if (state.params.avoidMove === false) {
+          d.p.x = d.origX; d.p.y = d.origY;
+          toast('未开启自动避让：落点有板件放不下，已弹回原位（需要避让可在参数设置里开启）');
+          refreshSheetCard(d.g, d.si);
+          return;
+        }
         const prevLocked = d.p.locked;
         d.p.x = nx; d.p.y = ny;
         d.p.locked = true;
@@ -3409,20 +3473,24 @@
           refreshSheetCard(d.g, d.si);
           return;
         }
+        /* M1-53g（用户 2026-12-24 定）：让位后有件放不下 = 避让失败 → 整次移动回滚（板恢复拖动前
+           原样，目标件弹回、被挤件归位），不再退回未排清单，直接提醒（防误以为缺件去补排）。
+           ★ 安全顺序：先检查回滚条件，通过后才覆盖 d.sh（先覆盖后判会让板残留避让中间态）。 */
+        const evicted = (tmp.unplaced || []).map(u => u.item);
+        if (evicted.length) {
+          d.p.x = d.origX; d.p.y = d.origY;
+          toast('避让失败：「' + evicted.map(x => x.name).join('、') + '」让位后放不下，已恢复拖动前原位（可先挪开挡位的板件再移）', true);
+          refreshSheetCard(d.g, d.si);
+          return;
+        }
         d.sh.parts = tmp.parts; d.sh.free = tmp.free; d.sh.remnants = tmp.remnants;
         d.sh.util = tmp.util; d.sh.usedArea = tmp.usedArea; d.sh.waste = tmp.waste;
         d.p.moved = true;
-        /* M1-40 板件守恒：让位后实在放不下的件退回未排清单（不丢件，点「排版此组」补排） */
-        const evicted = (tmp.unplaced || []).map(u => u.item);
-        evicted.forEach(function (it) {
-          d.g.unplaced.push({ item: { id: it.id, pid: it.pid, name: it.name, L: it.L, W: it.W, grain: it.grain, grainGroup: it.grainGroup || '', data: it.data }, reason: '「' + d.p.name + '」避让让位后放不下，已退回未排' });
-        });
         refreshSheetMetrics(d.sh);
         refreshSheetCard(d.g, d.si);
         save();
         const mm = Nesting.sawOrderMismatch(d.sh, state.params.kerf);
         toast('已挪到 X:' + nx + ' Y:' + ny + '，其它板件已自动避让' +
-          (evicted.length ? '；「' + evicted.map(x => x.name).join('、') + '」让位后放不下，已退回未排清单（点「排版此组」补排）' : '') +
           (mm ? '。⚠ 本板有 ' + mm + ' 条行带与锯台自动排序不一致（卡片已标「⚠手动序」）' : ''));
         return;
       }
