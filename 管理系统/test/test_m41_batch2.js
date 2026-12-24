@@ -525,6 +525,36 @@ async function main() {
     ok(runCalled, '⑧ 点「一键排版全部」后自动触发回写管线（附件更新流程启动）');
   }
 
+  /* ⑩ M1-53d 回写收口：移动对话框跨组换产线（原 4 条漏回写路径的代表）→ movePartOwnership
+     内部统一入队 → 黄条立即出现。收口后任何调用路径（拖拽/移动/粘贴/并入）自动覆盖，不可能再漏。 */
+  {
+    const rect10 = document.querySelector('.sh-part-rect');
+    ok(!!rect10, '⑩ 页面有可选中板件');
+    rect10.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 50));
+    const selEl = document.getElementById('ppMoveSel');
+    ok(!!selEl && selEl.options.length > 0, '⑩ 移动对话框目标列表已渲染（' + (selEl ? selEl.options.length : 0) + ' 个目标）');
+    /* 选「雕刻机组里余量最大」的目标板（保证放得下，且与选中件跨组） */
+    let bestIdx = -1, bestArea = -1;
+    [...selEl.options].forEach((op, i) => {
+      if (op.textContent.indexOf('|雕刻机') < 0) return;
+      const m2 = op.textContent.match(/余\s*([\d.]+)㎡/);
+      const a2 = m2 ? parseFloat(m2[1]) : 0;
+      if (a2 > bestArea) { bestArea = a2; bestIdx = i; }
+    });
+    ok(bestIdx >= 0, '⑩ 目标列表含雕刻机组板（跨组目标存在）');
+    selEl.value = String(bestIdx);
+    document.getElementById('ppMove').click();
+    await new Promise(r => setTimeout(r, 100));
+    const banner10 = document.getElementById('npRouteBanner');
+    ok(banner10 && banner10.style.display !== 'none' && banner10.textContent.indexOf('1 处') >= 0,
+      '⑩ 移动对话框跨组换产线 → movePartOwnership 内部入队，黄条显示「1 处」（原漏路径收口生效）');
+    /* 清场：点立即回写，避免影响⑨的离开拦截计数 */
+    const fb10 = document.getElementById('npBtnFlushRoute');
+    if (fb10) fb10.click();
+    await new Promise(r => setTimeout(r, 800));
+  }
+
   /* ⑨ M1-53 离开拦截：未回写时切换订单 → confirm 弹窗（确定=先回写再走） */
   {
     const confirmCalls = [];

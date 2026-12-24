@@ -369,10 +369,29 @@
         if (cat) ov[String(rec.ri)] = cat.id;
       });
       const rebuilt = ConvertEngine.reclassify(result, ov);   // 内部已重建 fullAoa/cncText（含手动改判保留逻辑）
-      /* 4. 上传三份附件（同名新版本）：标准清单 + 各去向 CSV（GBK 编码，与导入时一致） */
-      const wb = ConvertEngine.buildWorkbook(XLSX, rebuilt.fullAoa, result.rules);
-      const xlsxOut = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
-      await api('/api/orders/' + orderId + '/files?name=' + encodeURIComponent(cf.orig_name) + '&kind=checklist', { method: 'POST', raw: new Uint8Array(xlsxOut) });
+      /* 4. 上传附件（同名新版本）：标准清单 + 各去向 CSV（GBK 编码，与导入时一致）。
+         M1-53d（用户 2026-12-24 严肃要求）：标准清单若与线上逐格一致（净变化为零，如改过去又改回来）
+         则跳过上传不升版本——清单版本号必须真实反映内容变化，避免「明明没变还涨版本」干扰核对。 */
+      function aoaSame(a, b) {
+        if (!a || !b || a.length !== b.length) return false;
+        for (let r = 0; r < a.length; r++) {
+          const ra = a[r] || [], rb = b[r] || [];
+          const n = Math.max(ra.length, rb.length);
+          for (let c = 0; c < n; c++) {
+            const va = ra[c], vb = rb[c];
+            if (va == null && vb == null) continue;
+            if (typeof va === 'number' || typeof vb === 'number') { if (Number(va) !== Number(vb)) return false; }
+            else if (String(va == null ? '' : va).trim() !== String(vb == null ? '' : vb).trim()) return false;
+          }
+        }
+        return true;
+      }
+      const checklistSame = aoaSame(rebuilt.fullAoa, aoa);
+      if (!checklistSame) {
+        const wb = ConvertEngine.buildWorkbook(XLSX, rebuilt.fullAoa, result.rules);
+        const xlsxOut = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+        await api('/api/orders/' + orderId + '/files?name=' + encodeURIComponent(cf.orig_name) + '&kind=checklist', { method: 'POST', raw: new Uint8Array(xlsxOut) });
+      }
       const csvNames = {};
       files.filter(x => x.kind === 'cnc-csv').forEach(x => {
         const m = /^(.*)_(电子锯|雕刻机)\.csv$/.exec(x.orig_name || '');
@@ -390,7 +409,7 @@
       }
       state.routeWrites = (state.routeWrites || []).filter(x => !writes.some(w => w.barcode === x.barcode));
       renderRouteBanner();
-      toast('✅ 去向改动已回写：' + changed + ' 件 → 标准清单/电子锯CSV/雕刻机CSV 已更新为新版本' + (stats && stats.total ? '，面积统计已同步' : '') + '（「⬇ 雕刻机清单」导出的即最新分配）');
+      toast('✅ 去向改动已回写：' + changed + ' 件 → ' + (checklistSame ? '标准清单内容无变化未升版本；' : '标准清单已更新为新版本；') + '电子锯CSV/雕刻机CSV 已更新' + (stats && stats.total ? '，面积统计已同步' : '') + '（「⬇ 雕刻机清单」导出的即最新分配）');
     } catch (e) {
       toast('去向回写失败（改动已保留，下次保存时自动重试）：' + e.message, 1);
       clearTimeout(routeWriteTimer);
@@ -939,6 +958,11 @@
     if (idx < 0) return;
     const part = from.parts.splice(idx, 1)[0];
     if (!(toG.parts || []).some(p => p.id === pid)) (toG.parts = toG.parts || []).push(part);
+    /* M1-53d 回写收口（用户 2026-12-24 定为严肃红线）：板件真实换组（产线变更）必须进回写队列。
+       统一收口在函数内部而非调用点——历史上 6 条调用路径有 4 条散写遗漏（拖拽/移动/粘贴/整板并入），
+       清单「开料去向」列与排版脱节 → 车间按旧清单多开料。今后新增任何调用路径自动覆盖，不可能再漏。 */
+    const bc = String(pid || '').split('_')[1];
+    queueRouteWrite(bc, part.name, toG.route || String(toG.key).split('|')[2] || '');
   }
   /* M1-45 旧台账迁移（打开项目/恢复快照后跑一次，幂等）：把 movedOut 里登记的件按物理位置
      （任一组板上 / 任一组 pending）把清单行搬到实际所在组，并销台账、消费 pending——
@@ -3454,10 +3478,7 @@
       movePartOwnership(ctx.p.pid, tg);   /* M1-45：清单行搬家（不再走 pending——件在 parts 里，下次排版自然排上，不会双重落位） */
       ctx.sh.parts = ctx.sh.parts.filter(x => x.id !== ctx.p.id);
       renestSheetAt(ctx.g, ctx.si);
-      /* M1-40 第二批：去向改动立即回写清单转换结果（标准清单「开料去向」列 + 电子锯/雕刻机 CSV 分流
-         + 面积统计），按数字条码定位清单行；1.2s 内多次改动合并成一批。 */
-      const bc = String(ctx.p.pid || '').split('_')[1];
-      queueRouteWrite(bc, ctx.p.name, target);
+      /* M1-40 第二批 + M1-53d：回写队列由 movePartOwnership 内部统一入队（原此处散写入队已收口） */
       sel = null; save(); render();
       toast('「' + ctx.p.name + '」去向已改为「' + target + '」（清单行已搬家）— 点该组「排版此组」或「一键排版全部」排入新板');
     };
@@ -3519,19 +3540,15 @@
       const minA = Math.min.apply(null, areas);
       tg.boards = (tg.boards || []).concat([{ L: srcSh.L, W: srcSh.W, label: srcSh.L + '×' + srcSh.W, active: true, oversizeOnly: srcSh.L * srcSh.W > minA }]);
     }
-    let missBc = 0;
     srcSh.parts.forEach(p => {
-      movePartOwnership(p.pid, tg);   /* M1-45：整板换线=清单行逐件搬家（回老家组自动销账） */
-      const bc = String(p.pid || '').split('_')[1];
-      if (bc) queueRouteWrite(bc, p.name, target); else missBc++;
+      movePartOwnership(p.pid, tg);   /* M1-45：整板换线=清单行逐件搬家（回老家组自动销账；M1-53d 内部统一入队） */
     });
     srcG.sheets.splice(srcSi, 1);
     srcG.sheets.forEach((s2, i2) => { s2.label = '第' + (i2 + 1) + '张'; });
     tg.sheets.push(srcSh);
     tg.sheets.forEach((s2, i2) => { s2.label = '第' + (i2 + 1) + '张'; });
     sel = null; save(); render();
-    toast('✅ 整板已换到「' + target + '」：' + srcSh.parts.length + ' 件布局原样保留' +
-      (missBc ? '；⚠ ' + missBc + ' 件没有条码，去向只存在排版项目里未回写清单' : '，清单/CSV/统计回写中'));
+    toast('✅ 整板已换到「' + target + '」：' + srcSh.parts.length + ' 件布局原样保留，清单/CSV/统计回写中');
   }
 
   /* 键盘快捷键：全局注册一次，页面激活才响应 */
