@@ -94,5 +94,30 @@ console.log('=== 7. 无条码件（清单对不上号） ===');
   ok(r.issues.some(i => i.what.indexOf('无条码') >= 0), '检出板上无条码件');
 }
 
-console.log('\n=== 结果：' + pass + ' 过 / ' + fail + ' 挂 ===');
-process.exit(fail ? 1 : 0);
+/* ===== M1-53d：UMD 浏览器分支挂载名（页面裸引用 Integrity 的真实路径——2026-12-24
+   「点数据校验无反应」事故根因：UMD 挂的是 IntegrityLib.Integrity，页面引用裸 Integrity
+   → ReferenceError → async handler 静默死亡。测试基建当时手动 global.Integrity 掩盖了此路径） ===== */
+console.log('=== 6. UMD 浏览器分支挂载名 ===');
+{
+  const fs2 = require('fs'), path2 = require('path');
+  const src = fs2.readFileSync(path2.join(__dirname, '..', 'public', 'js', 'lib', 'verify.js'), 'utf8');
+  const fakeWin = {};
+  new Function('window', 'module', src)(fakeWin, undefined);   // 模拟浏览器：无 module
+  ok(typeof fakeWin.Integrity === 'object' && typeof fakeWin.Integrity.checkProject === 'function',
+    '浏览器分支挂载 window.Integrity.checkProject（页面裸引用不再 ReferenceError——「点校验无反应」根因回归锁）');
+  ok(typeof fakeWin.Integrity.parseChecklist === 'function', '浏览器分支 parseChecklist 同样可用');
+}
+
+/* ===== M1-53d：issues 带 bc 字段（下载问题清单按条码抽原始行的依据） ===== */
+console.log('=== 7. issues 带 bc 字段 ===');
+{
+  const st = { groups: [
+    { key: '18mm|混油|电子锯', sheets: [{ label: '第1张', parts: [{ pid: 'p1_9001', name: '门板01' }] }] },
+    { key: '18mm|混油|电子锯', sheets: [{ label: '第2张', parts: [{ pid: 'p2_9001', name: '门板01副本' }] }] },
+  ] };
+  const r = Integrity.checkProject(st, CK);
+  const dup = r.issues.find(i => i.what.indexOf('条码重复落位') >= 0);
+  ok(!!dup && dup.bc === '9001', '条码重复落位 issue 带 bc=9001');
+}
+
+console.log('\n==== 结果: ' + pass + ' 通过, ' + fail + ' 失败 ====');

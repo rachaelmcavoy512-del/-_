@@ -2508,36 +2508,98 @@
 
     $('npBtnSave').onclick = function () { dirty = true; saveNow(); };
     /* M1-53 数据完整性校验：拉最新标准清单 → 只读对账 → 结果弹窗（绝不改数据） */
+    /* M1-53d 增强（用户 2026-12-24）：①无论有无问题都显示「校验了哪些内容」五项清单+结果
+       ②有问题时提供「下载问题板件清单」（问题条码对应的原始清单行+问题说明列，幽灵件用排版数据补行）
+       ③整体 try/catch——此前 checkProject 渲染段无保护，任何异常=toast 后静默无反应（verify.js UMD
+         挂载名不一致正是这样漏到线上的：页面裸引用 Integrity，UMD 挂的是 IntegrityLib.Integrity） */
     $('npBtnVerify').onclick = async function () {
       toast('正在校验数据完整性…');
-      let aoa = null;
       try {
-        const d = await api('/api/orders/' + orderId);
-        const cf = (d.files || []).filter(f => f.kind === 'checklist').sort((a, b) => b.id - a.id)[0];
-        if (cf) {
-          const buf = new Uint8Array(await (await fetch('/api/files/' + cf.id)).arrayBuffer());
-          const wb = XLSX.read(buf, { type: 'array' });
-          aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true });
-        }
-      } catch (e) { toast('读取标准清单失败：' + e.message + '（只校验系统内部）', 1); }
-      const r = Integrity.checkProject(state, aoa);
-      const s = r.summary;
-      const rows = r.issues.map(i => '<tr><td style="color:' + (i.sev === 'error' ? '#d4380d' : '#d48806') + ';font-weight:bold;white-space:nowrap">' +
-        (i.sev === 'error' ? '🔴 错误' : '🟡 提醒') + '</td><td style="font-weight:bold;white-space:nowrap">' + esc(i.what) + '</td><td style="font-size:12.5px">' + esc(i.detail) + '</td></tr>').join('');
-      const dlg = document.createElement('div');
-      dlg.className = 'modal-mask';
-      dlg.innerHTML = '<div class="modal" style="min-width:720px;max-width:94vw;max-height:86vh;overflow:auto">' +
-        '<h3 style="color:' + (r.ok && !s.warnN ? '#389e0d' : '#d4380d') + '">' + (r.ok && !s.warnN ? '✅ 数据校验通过' : (r.ok ? '⚠ 有提醒（无硬错误）' : '❌ 数据校验发现 ' + s.errN + ' 个错误')) + '</h3>' +
-        '<div style="display:flex;gap:18px;font-size:14px;margin:8px 0 12px;flex-wrap:wrap">' +
-        '<span>清单板件 <b>' + s.checklistN + '</b> 件</span><span>排版落位 <b>' + s.sheetPartN + '</b> 件</span>' +
-        '<span>大板 <b>' + s.groups + '</b> 张</span><span>错误 <b style="color:' + (s.errN ? '#d4380d' : '#389e0d') + '">' + s.errN + '</b></span><span>提醒 <b style="color:' + (s.warnN ? '#d48806' : '#999') + '">' + s.warnN + '</b></span></div>' +
-        (r.issues.length ? '<table class="tbl" style="width:100%"><thead><tr><th>级别</th><th>问题</th><th>明细</th></tr></thead><tbody>' + rows + '</tbody></table>'
-          : '<p style="font-size:14px">条码唯一 ✓　板件守恒 ✓　无幽灵件 ✓　清单行无丢失 ✓　去向一致 ✓</p>') +
-        (s.warnN && !s.errN ? '<p class="hint" style="margin-top:8px">🟡 提醒多为「改判后清单未回写」——点顶部黄条「立即回写」后再校验即可消除。</p>' : '') +
-        '<div style="text-align:right;margin-top:14px"><button class="btn" id="verifyClose">关闭</button></div></div>';
-      document.body.appendChild(dlg);
-      dlg.querySelector('#verifyClose').onclick = () => dlg.remove();
-      dlg.onclick = e => { if (e.target === dlg) dlg.remove(); };
+        let aoa = null;
+        try {
+          const d = await api('/api/orders/' + orderId);
+          const cf = (d.files || []).filter(f => f.kind === 'checklist').sort((a, b) => b.id - a.id)[0];
+          if (cf) {
+            const buf = new Uint8Array(await (await fetch('/api/files/' + cf.id)).arrayBuffer());
+            const wb = XLSX.read(buf, { type: 'array' });
+            aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true });
+          }
+        } catch (e) { toast('读取标准清单失败：' + e.message + '（只校验系统内部）', 1); }
+        const r = Integrity.checkProject(state, aoa);
+        const s = r.summary;
+        /* 五项校验清单：每项=本次校验内容+结果（不管有没有问题都显示） */
+        const nOf = re => r.issues.filter(i => re.test(i.what)).length;
+        const items = [
+          ['条码唯一（同一板件不重复落位）', '条码重复落位|板上件无条码', s.sheetPartN + ' 个落位'],
+          ['板件守恒（清单行=板上+未排+待排+排除）', '板件双重落位|清单板件丢失', '清单 ' + s.checklistN + ' 件 / 落位 ' + s.sheetPartN + ' 件'],
+          ['幽灵件（板上没有清单行的件）', '幽灵件（清单无此条码）', '逐件对清单条码'],
+          ['清单行无丢失（清单每行都能找到件）', '清单板件丢失', '清单 ' + s.checklistN + ' 行'],
+          ['去向一致（清单「开料去向」=实际排版产线）', '清单去向与实际排版不一致|未做清单对账', aoa ? '对照最新标准清单' : '未对清单（附件缺失）'],
+        ];
+        const chkRows = items.map(it => {
+          const n = nOf(new RegExp(it[1]));
+          const mark = n ? '<span style="color:#d4380d;font-weight:bold">❌ ' + n + ' 个问题</span>' : '<span style="color:#389e0d;font-weight:bold">✓ 通过</span>';
+          return '<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed #eee;font-size:13.5px"><span>' + esc(it[0]) + ' <span class="hint" style="font-size:11.5px">（' + esc(it[2]) + '）</span></span>' + mark + '</div>';
+        }).join('');
+        const rows = r.issues.map(i => '<tr><td style="color:' + (i.sev === 'error' ? '#d4380d' : '#d48806') + ';font-weight:bold;white-space:nowrap">' +
+          (i.sev === 'error' ? '🔴 错误' : '🟡 提醒') + '</td><td style="font-weight:bold;white-space:nowrap">' + esc(i.what) + '</td><td style="font-size:12.5px">' + esc(i.detail) + '</td></tr>').join('');
+        /* 问题条码 → 下载问题板件原始清单行（幽灵件清单无行，用排版数据补行并标注） */
+        const badBcs = {};
+        r.issues.forEach(i => { if (i.bc) (badBcs[i.bc] = badBcs[i.bc] || []).push((i.sev === 'error' ? '[错误]' : '[提醒]') + i.what + '：' + i.detail); });
+        const dlg = document.createElement('div');
+        dlg.className = 'modal-mask';
+        dlg.innerHTML = '<div class="modal" style="min-width:720px;max-width:94vw;max-height:86vh;overflow:auto">' +
+          '<h3 style="color:' + (r.ok && !s.warnN ? '#389e0d' : '#d4380d') + '">' + (r.ok && !s.warnN ? '✅ 数据校验通过' : (r.ok ? '⚠ 有提醒（无硬错误）' : '❌ 数据校验发现 ' + s.errN + ' 个错误')) + '</h3>' +
+          '<div style="display:flex;gap:18px;font-size:14px;margin:8px 0 12px;flex-wrap:wrap">' +
+          '<span>清单板件 <b>' + s.checklistN + '</b> 件</span><span>排版落位 <b>' + s.sheetPartN + '</b> 件</span>' +
+          '<span>大板 <b>' + s.groups + '</b> 张</span><span>错误 <b style="color:' + (s.errN ? '#d4380d' : '#389e0d') + '">' + s.errN + '</b></span><span>提醒 <b style="color:' + (s.warnN ? '#d48806' : '#999') + '">' + s.warnN + '</b></span></div>' +
+          '<div style="margin:6px 0 10px"><b style="font-size:13.5px">本次校验内容：</b>' + chkRows + '</div>' +
+          (r.issues.length ? '<table class="tbl" style="width:100%"><thead><tr><th>级别</th><th>问题</th><th>明细</th></tr></thead><tbody>' + rows + '</tbody></table>' : '') +
+          (s.warnN && !s.errN ? '<p class="hint" style="margin-top:8px">🟡 提醒多为「改判后清单未回写」——点顶部黄条「立即回写」后再校验即可消除。</p>' : '') +
+          '<div style="text-align:right;margin-top:14px;display:flex;gap:8px;justify-content:flex-end">' +
+          (Object.keys(badBcs).length ? '<button class="np-btn" id="verifyDownload">⬇ 下载问题板件清单（' + Object.keys(badBcs).length + ' 件）</button>' : '') +
+          '<button class="btn" id="verifyClose">关闭</button></div></div>';
+        document.body.appendChild(dlg);
+        dlg.querySelector('#verifyClose').onclick = () => dlg.remove();
+        const dlBtn = dlg.querySelector('#verifyDownload');
+        if (dlBtn) dlBtn.onclick = function () {
+          /* 表头+问题行（标准清单原始行+「校验问题」列）；幽灵件补排版数据行 */
+          const iBc = aoa ? aoa[0].findIndex(h => String(h).indexOf('条码') >= 0) : -1;
+          const head = aoa ? aoa[0].slice() : ['数字条码', '板件名称', '尺寸'];
+          const out = [head.concat(['校验问题'])];
+          const used = {};
+          if (aoa && iBc >= 0) {
+            for (let ri = 1; ri < aoa.length; ri++) {
+              const row = aoa[ri] || [];
+              const bc = String(row[iBc] == null ? '' : row[iBc]).trim();
+              if (bc && badBcs[bc]) { out.push(row.concat(['【' + badBcs[bc].join('；') + '】'])); used[bc] = 1; }
+            }
+          }
+          Object.keys(badBcs).forEach(bc => {
+            if (used[bc]) return;   // 清单有行的已加
+            /* 幽灵件：清单无行——从排版取件信息造行 */
+            let name = '', size = '', where = '';
+            state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => {
+              if (String(p.pid || '').split('_')[1] === bc && !name) { name = p.name || ''; size = (p.L || '') + '×' + (p.W || ''); where = g.key; }
+            })));
+            out.push([bc, name || '（未知板件）', size, '【' + badBcs[bc].join('；') + '】' + (where ? '；位于 ' + where : '')]);
+          });
+          const ws = XLSX.utils.aoa_to_sheet(out);
+          const wbOut = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wbOut, ws, '问题板件');
+          const xlsxOut = XLSX.write(wbOut, { type: 'array', bookType: 'xlsx' });
+          const blob = new Blob([xlsxOut], { type: 'application/octet-stream' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = (state.orderName || '订单') + '_校验问题板件_' + new Date().toISOString().slice(0, 10) + '.xlsx';
+          a.click();
+          URL.revokeObjectURL(a.href);
+          toast('问题板件清单已下载：' + (out.length - 1) + ' 行（含原始清单数据+问题说明）');
+        };
+        dlg.onclick = e => { if (e.target === dlg) dlg.remove(); };
+      } catch (e) {
+        toast('数据校验失败：' + e.message + ' —— 请截图此提示联系排查', 1);
+      }
     };
 
     /* M1-40 第二批：恢复布局快照（恢复前当前状态也自动存一帧，可再退回来） */

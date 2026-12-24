@@ -38,7 +38,7 @@
   /* 主校验：state = 排版项目状态对象；checklistAoa = 最新标准清单二维表（可空=跳过清单对账） */
   function checkProject(state, checklistAoa) {
     const issues = [];
-    const push = (sev, what, detail) => issues.push({ sev: sev, what: what, detail: detail || '' });
+    const push = (sev, what, detail, bc) => issues.push({ sev: sev, what: what, detail: detail || '', bc: bc || '' });
     const groups = state.groups || [];
     const ck = parseChecklist(checklistAoa);
 
@@ -74,7 +74,7 @@
     for (const bc of Object.keys(dup)) {
       if (dup[bc] > 1) {
         const locs = (onSheet[bc] || []).map(x => x.gKey + ' ' + x.shLabel).join('；');
-        push('error', '条码重复落位 ×' + dup[bc], '条码 ' + bc + ' 同时出现在：' + locs);
+        push('error', '条码重复落位 ×' + dup[bc], '条码 ' + bc + ' 同时出现在：' + locs, bc);
       }
     }
     /* 2. 幽灵件：板上件在清单里找不到 */
@@ -82,14 +82,14 @@
       for (const bc of Object.keys(onSheet)) {
         if (!ck[bc]) {
           ghostN++;
-          push('error', '幽灵件（清单无此条码）', '条码 ' + bc + '「' + (onSheet[bc][0] && onSheet[bc][0].name || '') + '」在 ' + onSheet[bc][0].gKey);
+          push('error', '幽灵件（清单无此条码）', '条码 ' + bc + '「' + (onSheet[bc][0] && onSheet[bc][0].name || '') + '」在 ' + onSheet[bc][0].gKey, bc);
           continue;   /* 幽灵件没有清单行，无从对去向 */
         }
         /* 4. 去向一致（警告级） */
         const loc = onSheet[bc][0];
         const ckRoute = ck[bc].route;
         if (loc && ckRoute && loc.route && !loc.route.includes(ckRoute) && !ckRoute.includes(loc.route)) {
-          push('warn', '清单去向与实际排版不一致', '条码 ' + bc + '「' + (loc.name || '') + '」清单=' + ckRoute + ' 实际=' + loc.route + '（改判后未回写清单？）');
+          push('warn', '清单去向与实际排版不一致', '条码 ' + bc + '「' + (loc.name || '') + '」清单=' + ckRoute + ' 实际=' + loc.route + '（改判后未回写清单？）', bc);
         }
       }
     } else {
@@ -108,7 +108,7 @@
       const onBd = {};
       for (const sh of (g.sheets || [])) for (const p of (sh.parts || [])) onBd[p.pid] = true;
       for (const u of (g.unplaced || [])) {
-        if (u.item && onBd[u.item.pid]) push('error', '板件双重落位', '「' + (u.item.name || '') + '」既在板上又在未排清单（' + g.key + '）');
+        if (u.item && onBd[u.item.pid]) push('error', '板件双重落位', '「' + (u.item.name || '') + '」既在板上又在未排清单（' + g.key + '）', barcodeOf(u.item.pid));
       }
     }
 
@@ -128,4 +128,4 @@
   }
 
   self.Integrity = { checkProject: checkProject, parseChecklist: parseChecklist, barcodeOf: barcodeOf };
-})(typeof module !== 'undefined' && module.exports ? module.exports : (window.IntegrityLib = window.IntegrityLib || {}));
+})(typeof module !== 'undefined' && module.exports ? module.exports : window);   /* 浏览器分支：self=window → window.Integrity=功能对象，页面裸引用 Integrity.checkProject 直接可用 */
