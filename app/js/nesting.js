@@ -18,6 +18,7 @@
     grainCluster: true,  // 对纹排版总开关（板件备注「对纹N」的组自动同板相邻）
     sheetGrain: 'long',  // 大板纹理方向：'long'=沿长边2440（木皮大板常规）| 'short'=沿短边1220
     trim: 0,          // M1-29 大板四边修边 mm（每边各修掉此宽度；页面默认 5，引擎默认 0 兼容既有调用）
+    fillFull: false,  // M1-62 满板优先（默认关，参数设置开启）：末板利用率<50%时把末板件逐件回迁前板，压低末板/撤空板——「先排满一张再开下一张」
   };
 
   /** 生成板件的唯一实例（数量展开） */
@@ -268,11 +269,23 @@
     }
     // 组合件拆回独立板件，重算利用率/余料（组合件内部锯缝不算可用面积）
     expandClusters(best, packed.map, kerf, packed.short);
+    /* M1-62 满板优先（用户 2026-12-24 确认立项，默认关）：末板利用率低时把末板件逐件回迁前板，
+       压低末板利用率/撤掉空板——「先排满一张再开下一张」。回填在 expandClusters 之后、
+       统一归一/finalize 之前：迁移目标板由 renestSheet 重排（内部已归一），未动板随后统一归一。
+       锯台还原安全：nestParts 产物 sheets 全部无锁定件 → 迁移全走 6 策略整板重排行带结构；
+       renestSheet 内部 nestParts 只传单板（sheets.length>=2 条件不满足）→ 天然无递归。 */
+    if (params.fillFull && !params._noFill && best.sheets.length >= 2) fillFrontSheets(best.sheets, params);
     /* M1-38 锯台序归一（V3 锯台实测定案的规则）：锯台还原 SAW 时会自行重排行带内板件顺序，
        系统必须产出同一顺序才能「系统排版图 = 锯台样图」。只动带内排列、不动带组成
        （剩余宽判断与次序无关），张数与利用率不变。归一含 free 重算，之后 finalize 用新 free */
     best.sheets.forEach(function (sh) { normalizeSawOrder(sh, kerf, params); });
     finalize(best.sheets, params);
+    /* M1-62：回填可能撤板/改变各板占用——score（总利用率）按最终 sheets 重算 */
+    {
+      let used = 0, area = 0;
+      best.sheets.forEach(function (sh) { used += sh.usedArea || 0; area += sh.L * sh.W; });
+      best.score = area > 0 ? used / area : 0;
+    }
     best.grainNotes = packed.notes || [];
     return best;
   }
@@ -675,6 +688,60 @@
       sh.waste = sh.L * sh.W - used - sh.remnants.reduce((s, r) => s + r.w * r.h, 0);
     }
   }
+
+  /* ---------- M1-62 满板优先回填（默认关，params.fillFull 开启） ---------- */
+  /**
+   * 末板利用率 < 0.5 时，把末板件逐件（面积升序，小件先迁易成功）试迁前板：
+   * 每件对每张前板 renestSheet 试算（nestParts 产物板全部无锁定件 → 全走 6 策略整板
+   * 重排，行带结构锯台可还原）；迁走一件 = 前板接受重排结果、末板移除该件并重算指标。
+   * 末板搬空 → 撤销该板（少开一张）；一轮无进展 → 停止（防死循环）。
+   * 只改 best.sheets 内部分配，不新增/丢失板件（守恒由迁移试算 unplaced 空保证）。
+   */
+  function fillFrontSheets(sheets, params) {
+    const kerf = Math.max(0, +params.kerf || 0);
+    const tr = Math.max(0, Math.min(200, +params.trim || 0));
+    // 末板移除件后重算 free（从修边后可用区挖除剩余板件，与 normalizeSawOrder 同法）
+    const rebuildFree = function (sh) {
+      let free = [{ x: tr, y: tr, w: sh.L - 2 * tr, h: sh.W - 2 * tr }];
+      for (const p of sh.parts) {
+        const next = [];
+        for (const fr of free) next.push.apply(next, subtractRect(fr, p, kerf));
+        free = next.filter(r => r.w > 0 && r.h > 0);
+      }
+      sh.free = mergeFreeRects(free, kerf);
+    };
+    for (let round = 0; round < sheets.length + 1; round++) {
+      const last = sheets[sheets.length - 1];
+      if (!last || sheets.length < 2 || !(last.parts || []).length) break;
+      if ((last.util || 0) >= 0.5) break;   // 末板利用率达标 → 不再回填
+      let moved = 0;
+      const candidates = last.parts.slice().sort((a, b) => a.w * a.h - b.w * b.h);
+      for (const item of candidates) {
+        if (!last.parts.some(p => p.id === item.id)) continue;   // 已在前面迭代中迁走
+        for (let ti = 0; ti < sheets.length - 1; ti++) {
+          const front = sheets[ti];
+          const trial = renestSheet(front, [{
+            id: item.id, pid: item.pid, name: item.name, L: item.L, W: item.W,
+            grain: item.grain, grainGroup: item.grainGroup || '', excl: item.excl || '',
+            route: item.route || '', data: item.data || {},
+          }], Object.assign({}, params, { _noFill: true }));   // ★ 防递归：迁移试算内禁止再触发回填
+          if ((trial.unplaced || []).length || !(trial.parts || []).length) continue;   // 装不下 → 换下一张前板
+          // 迁移成功：前板应用整板重排结果（renestSheet 内部已归一+finalize）
+          front.parts = trial.parts; front.free = trial.free;
+          front.util = trial.util; front.usedArea = trial.usedArea; front.waste = trial.waste; front.remnants = trial.remnants;
+          last.parts = last.parts.filter(p => p.id !== item.id);
+          rebuildFree(last);
+          moved++;
+          break;
+        }
+      }
+      finalize(sheets, params);
+      if (!(last.parts || []).length) { sheets.pop(); continue; }   // 末板搬空 → 撤销，继续压新末板
+      if (!moved) break;                                            // 一件都迁不走 → 停止
+      if ((sheets[sheets.length - 1].util || 0) >= 0.5) break;      // 新末板达标 → 停止
+    }
+  }
+
 
   /* ---------- 手动调整支持 ---------- */
 

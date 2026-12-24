@@ -713,7 +713,7 @@
       if (!lps.length) return;
       lps.forEach(p => lockedPids.add(p.pid));
       strippedOrig.add(sh);
-      const keep = { L: sh.L, W: sh.W, label: sh.label, parts: lps, cut: !!sh.cut, locked: false, remnants: [] };
+      const keep = { L: sh.L, W: sh.W, label: sh.label, parts: lps, cut: !!sh.cut, locked: false, remnants: [], grainDir: sh.grainDir };
       keep.free = sheetFreeRects(keep, state.params.kerf);
       strippedSheets.push(keep);
     });
@@ -775,8 +775,15 @@
     res.sheets.forEach(function (sh, i) { sh.label = '第' + (i + 1) + '张'; });
     // 开料记录跨重排保留：参与重排的旧板（非整板锁定、非裁板保留）的勾选按顺序带回新板（数量变了以能带的为准）
     const oldCut = (g.sheets || []).filter(sh => !sh.locked && !strippedOrig.has(sh)).map(sh => !!sh.cut);
+    /* M1-62（用户 2026-12-24 定）：手动切换的单板纹向跨重排保留——用户手动调整的大板纹路
+       不能跟着重排变回全局默认（沿2440）。旧板 grainDir 与 oldCut 同源同序带回新板。 */
+    const oldGrain = (g.sheets || []).filter(sh => !sh.locked && !strippedOrig.has(sh)).map(sh => sh.grainDir || null);
     let ci = 0;
-    res.sheets.forEach(sh => { sh.cut = oldCut[ci++] || false; });
+    res.sheets.forEach(function (sh, i) {
+      sh.label = '第' + (i + 1) + '张';
+      sh.cut = oldCut[ci++] || false;
+      if (oldGrain[i]) sh.grainDir = oldGrain[i];
+    });
     // 保留板（整板锁定 + 裁板保留）放最前面，其后是重排的新板，全组统一重新编号
     g.sheets = lockedSheets.concat(strippedSheets).concat(res.sheets);
     g.sheets.forEach(function (sh, i) { sh.label = '第' + (i + 1) + '张'; });
@@ -791,7 +798,7 @@
     g.grainNotes = res.grainNotes || [];
     foreign.forEach(function (f) {
       for (const sh of g.sheets) {
-        const trial = Nesting.renestSheet(sh, [f], state.params);
+        const trial = Nesting.renestSheet(sh, [f], paramsForSheet(sh));   // M1-62：遵循各板纹向
         if (!(trial.unplaced || []).length) {
           sh.parts = trial.parts; sh.free = trial.free; sh.remnants = trial.remnants;
           sh.util = trial.util; sh.usedArea = trial.usedArea; sh.waste = trial.waste;
@@ -1524,6 +1531,11 @@
   }
   function cutSelected() {
     const ctx = findSel(); if (!ctx) { toast('请先选中一块小板'); return; }
+    /* M1-62：锁定件剪切拦截——布局冻结语义（剪切=把件从板上拿走，同样会改变布局） */
+    if (ctx.p.locked) {
+      toast('板件已锁定（🔒 一键锁定全部板件生效中）：排版图已冻结不能剪切——再点一次「🔒 一键锁定全部板件」解锁后调整', true);
+      return;
+    }
     const owner = ownerGroupOf(ctx.p.pid, ctx.g);
     const clips = clipList();
     if (clips.some(c => c.pid === ctx.p.pid)) { toast('「' + ctx.p.name + '」已在剪切列表里'); return; }
@@ -1748,6 +1760,7 @@
       '<label><input type="checkbox" id="pGrainCluster"> 启用对纹排版（备注含「对纹N」的组自动同板相邻；也可用工具栏「对纹排版」按钮随时开关）</label>' +
       '<label><input type="checkbox" id="pLockFill"> 锁定板补排（重排时把未排件和小板件回填进「锁定件所在板」的剩余空隙，提高利用率；关闭=锁定件所在板只保留锁定件）</label>' +
       '<label><input type="checkbox" id="pAvoid"> 移动板件时自动避让（其它板件自动让位腾出空间；关闭=落点有板件时直接弹回，不让其它件挪位）</label>' +
+      '<label><input type="checkbox" id="pFillFull"> 满板优先（M1-62 试验功能，默认关）：排版后若最后一张板利用率低于 50%，自动把末板板件逐件回迁到前面的板装满，撤掉能省下的大板——目标是「先排满一张再开下一张」。开启后每次重排的布局都会更紧凑，但可能与手动调整的习惯不同</label>' +
       '<label>大板纹理方向<select id="pGrainDir"><option value="long">沿长边 2440 方向（木皮大板常规）</option><option value="short">沿短边 1220 方向</option></select> 对纹组的排列方向与竖纹板件的摆放跟随此设置</label>' +
       '<label>分组方式<select id="pGroup"><option value="material">厚度 + 材质（推荐）</option><option value="thickness">仅按厚度</option></select></label>' +
       '<div class="foot"><button class="np-btn" id="pCancel">取消</button><button class="np-btn pri" id="pOk">保存并重新排版</button></div>' +
@@ -2236,6 +2249,7 @@
       $('pGrainCluster').checked = !!state.params.grainCluster;
       $('pLockFill').checked = !!state.params.lockFill;
       $('pAvoid').checked = state.params.avoidMove !== false;   /* M1-53g：避让开关，默认开启 */
+      $('pFillFull').checked = !!state.params.fillFull;   /* M1-62：满板优先，默认关 */
       $('pGrainDir').value = state.params.sheetGrain === 'short' ? 'short' : 'long';
       $('pGroup').value = state.params.grouping;
       $('npParamModal').className = 'np-modal show';
@@ -2249,6 +2263,7 @@
       state.params.grainCluster = $('pGrainCluster').checked;
       state.params.lockFill = $('pLockFill').checked;
       state.params.avoidMove = $('pAvoid').checked;
+      state.params.fillFull = $('pFillFull').checked;   /* M1-62：满板优先 */
       state.params.sheetGrain = $('pGrainDir').value === 'short' ? 'short' : 'long';
       updateGrainBtn();
       const newGrouping = $('pGroup').value;
@@ -3181,6 +3196,12 @@
       if (!sh) return;
       const p = sh.parts.find(x => x.id === r.getAttribute('data-id'));
       if (!p) return;
+      /* M1-62（用户 2026-12-24 定）：一键锁定=布局彻底冻结——锁定件不允许拖起（含拖到空位）。
+         想调整布局先再点一次「🔒 一键锁定全部板件」全部解锁，改完再锁。 */
+      if (p.locked) {
+        toast('板件已锁定（🔒 一键锁定全部板件生效中）：排版图已冻结不能拖动——再点一次「🔒 一键锁定全部板件」解锁后调整', true);
+        return;
+      }
       drag = {
         g, si, sh, p, gEl: r.parentNode,
         startX: e.clientX, startY: e.clientY,
@@ -3520,6 +3541,11 @@
       if (!sh) return;
       const p = sh.parts.find(x => x.id === r.getAttribute('data-id'));
       if (!p) return;
+      /* M1-62：锁定件双击旋转也拦截——布局冻结语义 */
+      if (p.locked) {
+        toast('板件已锁定（🔒 一键锁定全部板件生效中）：排版图已冻结不能旋转——再点一次「🔒 一键锁定全部板件」解锁后调整', true);
+        return;
+      }
       if (rotatePartAt(g, si, p)) {
         refreshSheetMetrics(sh);
         sel = { gKey: g.key, sheetIdx: si, partId: p.id };
@@ -3532,6 +3558,11 @@
     $('ppClose').onclick = function () { sel = null; refreshSelection(); };
     $('ppRotNow').onclick = function () {
       const ctx = findSel(); if (!ctx) return;
+      /* M1-62：锁定件旋转拦截——布局冻结语义 */
+      if (ctx.p.locked) {
+        toast('板件已锁定（🔒 一键锁定全部板件生效中）：排版图已冻结不能旋转——再点一次「🔒 一键锁定全部板件」解锁后调整', true);
+        return;
+      }
       if (rotatePartAt(ctx.g, ctx.si, ctx.p)) {
         refreshSheetMetrics(ctx.sh);
         refreshSheetCard(ctx.g, ctx.si);
@@ -3564,6 +3595,11 @@
     };
     $('ppMove').onclick = function () {
       const ctx = findSel(); if (!ctx) return;
+      /* M1-62：锁定件移动拦截——布局冻结语义 */
+      if (ctx.p.locked) {
+        toast('板件已锁定（🔒 一键锁定全部板件生效中）：排版图已冻结不能移动——再点一次「🔒 一键锁定全部板件」解锁后调整', true);
+        return;
+      }
       const t = moveTargets[parseInt($('ppMoveSel').value, 10)];
       if (!t) return;
       if (ctx.p.grainGroup && !confirm('「' + ctx.p.name + '」属于对纹组「' + ctx.p.grainGroup + '」。\n移动后它将离开对纹组的位置，纹路不再连续（系统排版通常已保证对纹板相邻）。\n\n确定移动？')) return;

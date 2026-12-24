@@ -69,6 +69,7 @@
     <label><input type="checkbox" id="pGrainCluster"> 启用对纹排版（备注含「对纹N」的组自动同板相邻；也可用工具栏「对纹排版」按钮随时开关）</label>
     <label><input type="checkbox" id="pLockFill"> 锁定板补排（重排时把未排件和小板件回填进「锁定件所在板」的剩余空隙，提高利用率；关闭=锁定件所在板只保留锁定件）</label>
     <label><input type="checkbox" id="pAvoid"> 移动板件时自动避让（其它板件自动让位腾出空间；关闭=落点有板件时直接弹回，不让其它件挪位）</label>
+    <label><input type="checkbox" id="pFillFull"> 满板优先（M1-62 试验功能，默认关）：排版后若最后一张板利用率低于 50%，自动把末板板件逐件回迁到前面的板装满，撤掉能省下的大板——目标是「先排满一张再开下一张」。开启后每次重排的布局都会更紧凑，但可能与手动调整的习惯不同</label>
     <label>大板纹理方向
       <select id="pGrainDir">
         <option value="long">沿长边 2440 方向（木皮大板常规）</option>
