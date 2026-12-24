@@ -1093,6 +1093,10 @@
     $('ppPos').textContent = sheetNoStr(sel.gKey, sel.sheetIdx) + '（本组第' + (sel.sheetIdx + 1) + '张） @ X:' + p.x + ' Y:' + p.y;
     $('ppCode').textContent = src.qrcode || src.barcode || '-';
     $('ppMat').textContent = (src.material || '-') + ' / ' + (src.color || '-');
+    /* M1-53f：厚度/区域/板号与板件标签同源同值（标签 thickness=g.thickness||row.T、区域=src.module||src.cabinet、板号=src.productNo） */
+    $('ppThk').textContent = (g.thickness != null && g.thickness !== '' ? g.thickness + 'mm' : '') || (src.T ? src.T + 'mm' : '-') || '-';
+    $('ppZone').textContent = src.module || src.cabinet || '-';
+    $('ppPno').textContent = src.productNo || '-';
     $('ppNote').textContent = (src.note || '-') + (src.grain ? '｜纹理:' + src.grain : '') + (p.grainGroup || src.grainGroup ? '｜⚠对纹组:' + (p.grainGroup || src.grainGroup) : '') + (src.allowRot ? '｜已允许旋转' : '');
     /* M1-40 去向显示与切换按钮 */
     const curRoute = groupRoute(g);
@@ -1544,11 +1548,15 @@
     });
     const jobs = [];
     const exclAll = excludedSet();
+    /* M1-53f：「当前板件」范围=当前点击选中的那一件（面板选中的板件 id=清单行 id） */
+    const selPid = scope === 'sel' ? (sel ? sel.partId : null) : null;
+    if (scope === 'sel' && !selPid) { toast('请先点击排版图上要打印的板件，再选「当前板件」打印'); return; }
     state.groups.forEach(function (g) {
       const removed = new Set(g.removed || []);
       g.parts.forEach(function (row) {
         if (removed.has(row.id)) return; // 手动移出的不出标签
         if (exclAll.has(row.id)) return; // 被筛选排除的件不出标签（与排版/SAW口径一致）
+        if (scope === 'sel' && row.id !== selPid) return;
         const placed = placedMap[row.id];
         if (scope === 'placed' && !placed) return;
         const og = placedOwner[row.id] || g; // 跨组移入件：材质/厚度取它所在板的组（与 SAW 导出一致）
