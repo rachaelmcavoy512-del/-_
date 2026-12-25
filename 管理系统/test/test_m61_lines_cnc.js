@@ -159,7 +159,7 @@ async function pagePart() {
         modules: ['orders', 'convert', 'nesting'], catalog: [{ key: 'orders', icon: '📋', label: '订单管理' }],
       } }) };
       if (u === '/api/health') return { ok: true, json: async () => ({ version: 'V2.0.0-M1-56' }) };
-      if (u.indexOf('/api/orders?') === 0) return { ok: true, json: async () => ({ orders, statuses: ['已导入'] }) };
+      if (u === '/api/orders' || u.indexOf('/api/orders?') === 0) return { ok: true, json: async () => ({ orders, statuses: ['已导入'] }) };
       if (u.indexOf('/api/orders/1') === 0) return { ok: true, json: async () => ({ order: orders[0], items: [], files: [], project: null, statuses: ['已导入', '生产中'] }) };
       if (u.indexOf('/api/settings/cnc-cut-password') === 0) return { ok: true, json: async () => ({ configured: true }) };
       if (u.indexOf('/api/settings/overwrite-password') === 0) return { ok: true, json: async () => ({ configured: false }) };

@@ -152,7 +152,7 @@ async function pagePart() {
         catalog: [{ key: 'orders', icon: '📋', label: '订单管理' }, { key: 'settings', icon: '⚙️', label: '系统设置' }],
       } }) };
       if (u === '/api/health') return { ok: true, json: async () => ({ version: 'V2.0.0-M1-56' }) };
-      if (u.indexOf('/api/orders?') === 0) return { ok: true, json: async () => ({ orders, statuses: ['已导入'] }) };
+      if (u === '/api/orders' || u.indexOf('/api/orders?') === 0) return { ok: true, json: async () => ({ orders, statuses: ['已导入'] }) };
       if (u.indexOf('/api/orders/1/designer') === 0) return { ok: true, json: async () => ({ ok: true }) };
       if (u.indexOf('/api/orders/1/cnc-cut') === 0) return { ok: true, json: async () => ({ ok: true, cnc_cut: 1 }) };
       if (u === '/api/settings/designer-roles' && init && init.method === 'PUT') {
