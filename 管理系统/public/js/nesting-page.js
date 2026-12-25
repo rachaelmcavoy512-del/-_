@@ -688,6 +688,17 @@
   }
 
   /* ---------------- 排版（同单机版） ---------------- */
+  /* M1-68：同一分组内大板按规格从小到大聚拢（面积升序 → 长升序 → 宽升序，稳定排序）。
+     整张板对象一起移动：板属性/已开料勾选/纹向/板内小板件位置全部随板走；
+     锁定板也参与顺序调整（锁定只冻结板内布局，不锁大板顺序）。
+     排版图/SAW/电子锯导入顺序同源，三者仍完全一致。 */
+  function sortSheetsBySpec(sheets) {
+    return (sheets || []).map(function (sh, i) { return { sh: sh, i: i }; })
+      .sort(function (a, b) {
+        const A = a.sh, B = b.sh;
+        return ((+A.L * +A.W) - (+B.L * +B.W)) || ((+A.L) - (+B.L)) || ((+A.W) - (+B.W)) || (a.i - b.i);
+      }).map(function (x) { return x.sh; });
+  }
   function nestGroup(g) {
     // 锁定板整体保留（M1-4.3）+ 锁定板件单独保留（M1-27：锁「件」不锁「板」——
     // 锁定件原位不动，其所在板裁掉其它件后保留，其它板件全部自由重排）
@@ -787,8 +798,8 @@
       sh.cut = oldCut[ci++] || false;
       if (oldGrain[i]) sh.grainDir = oldGrain[i];
     });
-    // 保留板（整板锁定 + 裁板保留）放最前面，其后是重排的新板，全组统一重新编号
-    g.sheets = lockedSheets.concat(strippedSheets).concat(res.sheets);
+    // M1-68：锁定板/裁板保留板与重排新板一起按规格从小到大聚拢，全组统一重新编号
+    g.sheets = sortSheetsBySpec(lockedSheets.concat(strippedSheets).concat(res.sheets));
     g.sheets.forEach(function (sh, i) { sh.label = '第' + (i + 1) + '张'; });
     g.unplaced = res.unplaced || [];
     /* M1-40 pending 清理：已排进板的待排版件移出 pending */
@@ -912,7 +923,7 @@
         }
         res.sheets.forEach(refresh);
         strippedSheets.forEach(refresh);
-        g.sheets = lockedSheets.concat(strippedSheets).concat(res.sheets);
+        g.sheets = sortSheetsBySpec(lockedSheets.concat(strippedSheets).concat(res.sheets));
         g.sheets.forEach(function (sh, i) { sh.label = '第' + (i + 1) + '张'; });
         let uA = 0, bA = 0;
         g.sheets.forEach(sh => { uA += sh.usedArea || 0; bA += sh.L * sh.W; });
@@ -922,7 +933,7 @@
     if (lockedSheets.length || strippedSheets.length) {
       toast('「' + g.key + '」已重排：' + lockedSheets.length + ' 张整板锁定 + ' + strippedSheets.length + ' 张含锁定件裁板保留' +
         (filledN ? '，补排回填 ' + filledN + ' 件' : '') +
-        '（锁定件 ' + lockedPids.size + ' 件原位不动，其余板件已重排）');
+        '（锁定件 ' + lockedPids.size + ' 件原位不动，其余板件已重排；大板按规格从小到大聚拢，锁定板仅锁板内布局）');
     }
     /* M1-39 锯台可还原保证（用户 2026-12-14 定：装不下的板一开始就不该排在一起）：
        排版收尾对每张板做超界自愈——行带总高超可用区时，从最底部的行带整带退回未排清单。
@@ -1705,7 +1716,7 @@
       '<span class="st st-' + esc(order.status) + '">' + esc(order.status) + '</span>' +
       '<button class="np-btn" id="npBtnImport">' + (isManual ? '⬇ 重载板件明细' : '⬆ 导入清单') + '</button>' +
       '<button class="np-btn pri" id="npBtnNestAll">一键排版全部</button>' +
-      '<button class="np-btn" id="npBtnLockAll" title="M1-53g 锁定全部已排版板件：重排/一键排版/锯台序归一都不会再动它们（防误点打乱已调好的布局）。全部已锁定时再点一次=全部解锁">🔒 一键锁定全部板件</button>' +
+      '<button class="np-btn" id="npBtnLockAll" title="M1-68 锁定全部已排版板件的板内布局：重排/一键排版/锯台序归一不会改动板内小板件位置与板属性；大板顺序仍按规格从小到大聚拢。全部已锁定时再点一次=全部解锁">🔒 一键锁定全部板件</button>' +
       '<button class="np-btn" id="npBtnSawOrder" title="M1-38 锯台序归一：把每张板行带内的顺序按锯台切割规则重排（深度最大垫底/长度降序/同长高度降序）。锯台导入后会自行重排行带内顺序，归一后系统排版图=锯台样图">⇄ 锯台序归一</button>' +
       '<button class="np-btn" id="npBtnGrain" title="板件备注含「对纹N」的板件组自动排到同一张板上相邻排列；点击随时开关">🎯 对纹排版：开</button>' +
       '<button class="np-btn" id="npBtnGrainChk" title="列出全部对纹组板件的数量与位置，人工检查有无遗漏、排错">✅ 对纹检查</button>' +
@@ -2074,7 +2085,7 @@
       if (un) {
         state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = true; p.ulock = true; })));
         dirty = true; saveNow(); render();
-        toast('🔒 已锁定全部 ' + total + ' 块已排版板件：重排/一键排版/锯台序归一都不会再动它们；需要解锁再点一次本按钮');
+        toast('🔒 已锁定全部 ' + total + ' 块已排版板件的板内布局：重排/一键排版/锯台序归一不会改动板内位置；大板顺序仍按规格从小到大聚拢；需要解锁再点一次本按钮');
       } else if (confirm('全部 ' + total + ' 块板件已处于锁定状态。\n\n要全部解锁吗？（解锁后重排/一键排版会重新分配它们的位置）')) {
         state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = false; delete p.ulock; })));
         dirty = true; saveNow(); render();
