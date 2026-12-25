@@ -869,7 +869,44 @@ function computeCutStats(text) {
       route: rtMap[k].route, total: rtMap[k].total, cut: rtMap[k].cut,
       areaCut: Math.round(rtMap[k].areaCut / 1e6 * 100) / 100, areaTotal: Math.round(rtMap[k].areaTotal / 1e6 * 100) / 100,
     }));
-    return { total: total, cut: cut, groups: gs, routes: routes };
+    /* M1-66 明细行：材质/厚度 + 长 + 宽 + 纹路标识 + 产线 都相同才合并；
+       小板件面积 = Σ(p.w×p.h) 开料尺寸（与引擎 usedArea 同源）；利用率 = 小板件总面积 ÷ 大板总面积。
+       四列口径与 printview.js 锯切清单汇总 sheet 完全一致，原 groups/routes/total/cut 不动。 */
+    const dMap = {};
+    const uniqPush = (arr, v) => { if (v && arr.indexOf(v) < 0) arr.push(v); };
+    for (const g of groups) {
+      const sheets = g.sheets || [];
+      if (!sheets.length) continue;
+      const route = String((g.key || '').split('|')[2] || g.route || '').trim() || '未指定';
+      const mat = g.material || '', thk = g.thickness || '';
+      for (const sh of sheets) {
+        if (!sh || !sh.L || !sh.W) continue;
+        const gd = sh.grainDir || 'long';
+        const grainMark = '沿' + (gd === 'short' ? sh.W : sh.L);
+        const key = [route, mat, thk, sh.L, sh.W, grainMark].join('|');
+        const d = dMap[key] || (dMap[key] = {
+          key: key, route: route, mat: mat, thk: thk, L: sh.L, W: sh.W, grainMark: grainMark,
+          total: 0, cut: 0, partArea: 0, boardArea: 0, grainTags: [], sheetTags: [], notes: [],
+        });
+        d.total++;
+        if (sh.cut) d.cut++;
+        d.boardArea += sh.L * sh.W;
+        for (const p of (sh.parts || [])) {
+          if (p && p.w && p.h) d.partArea += p.w * p.h;
+          if (p && p.grainGroup) uniqPush(d.grainTags, p.grainGroup);
+        }
+        if (sh.sheetTag) uniqPush(d.sheetTags, sh.sheetTag);
+        if (gd === 'short') uniqPush(d.notes, '横贴');
+      }
+    }
+    const details = Object.keys(dMap).map(k => {
+      const d = dMap[k];
+      return Object.assign({}, d, {
+        partArea: Math.round(d.partArea), boardArea: Math.round(d.boardArea),
+        util: d.boardArea > 0 ? Math.round(d.partArea / d.boardArea * 10000) / 10000 : 0,
+      });
+    });
+    return { total: total, cut: cut, groups: gs, routes: routes, details: details };
   } catch (e) { return null; }  // 项目数据异常不阻塞保存
 }
 /* M1-13 开料状态联动：有勾选→生产中；全部勾选→开料完成；全部取消勾选→退回排版中。

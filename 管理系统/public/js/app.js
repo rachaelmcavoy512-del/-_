@@ -80,42 +80,144 @@
   function cutCellCompact(o) {
     return cutCell(o);
   }
-  /* M1-53 大字明细弹窗：电子锯/雕刻机分块，每行大字（材质|厚度 · 共N · 已开M · 已开面积/板面积） */
+  /* M1-66 明细弹窗：按「材质/厚度 + 长 + 宽 + 纹路标识」分行，小板件开料面积 + 利用率；
+     列顺序/宽度可拖拽并自动保存（本机），可按当前列顺序导出 Excel。 */
+  const CD_COLS_KEY = 'fms_cutdetail_cols';
+  const CD_COLS = [
+    { k: 'mat', t: '材质｜厚度', w: 190 }, { k: 'L', t: '长', w: 80 }, { k: 'W', t: '宽', w: 80 },
+    { k: 'grainMark', t: '纹路标识', w: 100 }, { k: 'grainTags', t: '对纹标识', w: 95 },
+    { k: 'sheetTags', t: '对纹组', w: 85 }, { k: 'notes', t: '备注', w: 70 },
+    { k: 'total', t: '共', w: 60 }, { k: 'cut', t: '已开', w: 60 },
+    { k: 'partArea', t: '小板件总面积', w: 130 }, { k: 'util', t: '板材利用率', w: 110 },
+  ];
+  function cdLoadCols() {
+    let cfg = null;
+    try { cfg = JSON.parse(localStorage.getItem(CD_COLS_KEY) || 'null'); } catch (e) { }
+    const all = CD_COLS.map(c => c.k);
+    if (!cfg || !Array.isArray(cfg.order)) cfg = { order: all.slice(), widths: {} };
+    cfg.order = cfg.order.filter(k => all.includes(k));
+    all.forEach(k => { if (!cfg.order.includes(k)) cfg.order.push(k); });
+    if (!cfg.widths || typeof cfg.widths !== 'object') cfg.widths = {};
+    CD_COLS.forEach(c => { if (!cfg.widths[c.k]) cfg.widths[c.k] = c.w; });
+    return cfg;
+  }
+  function cdTitle(k) { const c = CD_COLS.find(x => x.k === k); return c ? c.t : k; }
+  function cdVal(d, k, routeKey, done) {
+    if (k === 'mat') return (d.thk ? d.thk + 'mm｜' : '') + (d.mat || '未指定');
+    if (k === 'grainTags') return (d.grainTags || []).join('、');
+    if (k === 'sheetTags') return (d.sheetTags || []).join('、');
+    if (k === 'notes') return (d.notes || []).join('、');
+    if (k === 'cut') return String(routeKey.includes('雕刻机') ? (done ? d.total : 0) : (d.cut || 0));
+    if (k === 'partArea') return (Number(d.partArea || 0) / 1e6).toFixed(2) + ' ㎡';
+    if (k === 'util') return d.boardArea > 0 ? (Number(d.partArea || 0) / d.boardArea * 100).toFixed(2) + '%' : '—';
+    return d[k] == null ? '' : String(d[k]);
+  }
   function cutDetailModal(o) {
     const cs = parseCutStats(o);
     if (!cs) { toast('该订单还没有排版数据'); return; }
+    const details = Array.isArray(cs.details) ? cs.details : null;
     const rs = cutRoutes(cs, o);
-    const gs = (cs.groups || []).slice();
-    const block = (title, routeKey, done) => {
-      const rows = gs.filter(g => String(g.route || (g.key || '').split('|')[2] || '').includes(routeKey));
-      const r = rs.find(x => String(x.route).includes(routeKey));
-      if (!rows.length && !r) return '';
-      const rowHtml = rows.map(g => {
-        const isCnc = String(routeKey).includes('雕刻机');
-        const cutN = isCnc ? (done ? g.total : 0) : (g.cut || 0);
-        const aCut = isCnc ? (done ? (g.areaTotal || 0) : 0) : (g.areaCut || 0);
-        const aTot = g.areaTotal || 0;
-        return '<tr><td style="font-size:14px">' + esc((g.thk ? g.thk + 'mm｜' : '') + (g.mat || '未指定')) + '</td>' +
-          '<td style="font-size:15px;font-weight:bold;text-align:center">' + g.total + '</td>' +
-          '<td style="font-size:15px;font-weight:bold;text-align:center;color:' + (cutN >= g.total ? '#389e0d' : cutN > 0 ? '#d48806' : '#999') + '">' + cutN + '</td>' +
-          '<td style="font-size:14px;text-align:center">' + (aTot / 1e6).toFixed(2) + ' ㎡</td>' +
-          '<td style="font-size:14px;text-align:center;color:#389e0d">' + (aCut / 1e6).toFixed(2) + ' ㎡</td></tr>';
-      }).join('');
-      const head = r ? '<div style="font-size:16px;font-weight:bold;margin:10px 0 6px;color:' +
-        (r.cut >= r.total ? '#389e0d' : r.cut > 0 ? '#d48806' : '#666') + '">' +
-        (routeKey.includes('电子锯') ? '🪚 电子锯' : '🪛 雕刻机') + '　共 ' + r.total + ' 张　·　已开 <span style="font-size:19px">' + r.cut + '</span> 张　·　已开面积 <span style="font-size:19px">' + Number(r.areaCut || 0).toFixed(2) + '</span> / ' + Number(r.areaTotal || 0).toFixed(2) + ' ㎡</div>' : '';
-      return head + (rows.length ? '<table class="tbl" style="width:100%"><thead><tr>' +
-        '<th style="text-align:left">材质｜厚度</th><th>共</th><th>已开</th><th>板面积</th><th>已开面积</th></tr></thead><tbody>' + rowHtml + '</tbody></table>' : '');
-    };
+    const done = !!o.cnc_cut;
+    const cfg = cdLoadCols();
+    const saveCfg = () => { try { localStorage.setItem(CD_COLS_KEY, JSON.stringify(cfg)); } catch (e) { } };
     const dlg = document.createElement('div');
     dlg.className = 'modal-mask';
-    dlg.innerHTML = '<div class="modal" style="min-width:640px;max-width:92vw;max-height:86vh;overflow:auto">' +
+    dlg.innerHTML = '<div class="modal" style="min-width:900px;max-width:95vw;max-height:88vh;overflow:auto">' +
       '<h3>📐 开料进度明细 — ' + esc(o.order_no || '') + '</h3>' +
-      '<p class="hint" style="font-size:12px;margin:0 0 6px">电子锯按大板逐张勾选计已开；雕刻机点「雕刻机完成」= 整单雕刻机组全部已开。面积 = 大板长×宽合计。</p>' +
-      block('电子锯', '电子锯') + block('雕刻机', '雕刻机') +
+      '<p class="hint" style="font-size:12px;margin:0 0 6px">按「材质/厚度 + 长 + 宽 + 纹路标识」分行；板件面积按开料尺寸计，利用率 = 小板件总面积 ÷ 大板总面积。表头可拖动换位置、右缘拖拽调宽（自动保存）。</p>' +
+      '<div id="cd-body"></div>' +
       '<p style="font-size:15px;font-weight:bold;margin:12px 0 0">合计　已开 ' + cs.cut + ' / ' + cs.total + ' 张</p>' +
-      '<div style="text-align:right;margin-top:14px"><button class="btn" id="cutDetailClose">关闭</button></div></div>';
+      '<div style="text-align:right;margin-top:14px">' +
+      '<button class="btn primary" id="cd-export"' + (details ? '' : ' disabled') + '>⬇ 导出明细 Excel</button> ' +
+      '<button class="btn" id="cutDetailClose">关闭</button></div></div>';
     document.body.appendChild(dlg);
+    const body = dlg.querySelector('#cd-body');
+    const renderBody = () => {
+      if (!details) {
+        body.innerHTML = '<p class="hint">该订单为旧版排版统计，暂无明细数据（重新保存排版项目后自动生成）。</p>';
+        return;
+      }
+      const block = routeKey => {
+        const rows = details.filter(d => String(d.route || '').includes(routeKey));
+        const r = rs.find(x => String(x.route).includes(routeKey));
+        if (!rows.length && !r) return '';
+        const head = r ? '<div style="font-size:16px;font-weight:bold;margin:10px 0 6px;color:' +
+          (r.cut >= r.total ? '#389e0d' : r.cut > 0 ? '#d48806' : '#666') + '">' +
+          (routeKey.includes('电子锯') ? '🪚 电子锯' : '🪛 雕刻机') + '　共 ' + r.total + ' 张　·　已开 ' + r.cut + ' 张</div>' : '';
+        const ths = cfg.order.map(k => '<th data-cdcol="' + k + '" draggable="true" style="width:' + cfg.widths[k] + 'px;text-align:' +
+          (k === 'mat' ? 'left' : 'center') + ';position:relative;cursor:move">' + esc(cdTitle(k)) +
+          '<div class="col-grip" data-cdgrip="' + k + '" title="拖动调整列宽（自动保存）"></div></th>').join('');
+        const trs = rows.map(d => '<tr>' + cfg.order.map(k => {
+          const v = cdVal(d, k, routeKey, done);
+          let color = '';
+          if (k === 'cut') { const n = Number(v); color = n >= d.total ? '#389e0d' : n > 0 ? '#d48806' : '#999'; }
+          return '<td style="font-size:14px;text-align:' + (k === 'mat' ? 'left' : 'center') +
+            (color ? ';font-weight:bold;color:' + color : '') + '">' + esc(v) + '</td>';
+        }).join('') + '</tr>').join('');
+        return head + '<div style="overflow-x:auto"><table class="tbl" style="table-layout:fixed;min-width:' +
+          cfg.order.reduce((s, k) => s + cfg.widths[k], 0) + 'px"><thead><tr>' + ths + '</tr></thead><tbody>' + trs + '</tbody></table></div>';
+      };
+      body.innerHTML = block('电子锯') + block('雕刻机');
+      /* 列宽拖拽 */
+      body.querySelectorAll('[data-cdgrip]').forEach(grip => {
+        grip.onmousedown = e => {
+          e.preventDefault(); e.stopPropagation();
+          const key = grip.getAttribute('data-cdgrip');
+          const th = grip.closest('th');
+          const startX = e.clientX, startW = th.offsetWidth;
+          const move = ev => { const w = Math.max(48, startW + ev.clientX - startX); th.style.width = w + 'px'; cfg.widths[key] = w; };
+          const up = () => {
+            document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up);
+            saveCfg(); toast('列宽已保存');
+          };
+          document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+        };
+      });
+      /* 表头拖动换位置 */
+      let dragKey = null;
+      body.querySelectorAll('th[data-cdcol]').forEach(th => {
+        th.ondragstart = e => {
+          dragKey = th.getAttribute('data-cdcol');
+          if (e.dataTransfer) {
+            try { e.dataTransfer.setData('text/plain', dragKey); } catch (er) { }
+            e.dataTransfer.effectAllowed = 'move';
+          }
+        };
+        th.ondragover = e => { if (dragKey && dragKey !== th.getAttribute('data-cdcol')) e.preventDefault(); };
+        th.ondrop = e => {
+          e.preventDefault();
+          const to = th.getAttribute('data-cdcol');
+          if (!dragKey || dragKey === to) return;
+          const rect = th.getBoundingClientRect();
+          const order = cfg.order.filter(k => k !== dragKey);
+          let idx = order.indexOf(to);
+          if (e.clientX >= rect.left + rect.width / 2) idx += 1;
+          order.splice(idx, 0, dragKey);
+          cfg.order = order; dragKey = null; saveCfg(); renderBody(); toast('列顺序已保存');
+        };
+        th.ondragend = () => { dragKey = null; };
+      });
+    };
+    renderBody();
+    dlg.querySelector('#cd-export').onclick = () => {
+      if (!details || !window.XLSX) { toast('导出失败：缺少表格组件', 1); return; }
+      const aoa = [['开料进度明细 — ' + (o.order_no || '')],
+        ['按「材质/厚度 + 长 + 宽 + 纹路标识」分行；板件面积按开料尺寸计，利用率 = 小板件总面积 ÷ 大板总面积']];
+      for (const rk of ['电子锯', '雕刻机']) {
+        const rows = details.filter(d => String(d.route || '').includes(rk));
+        if (!rows.length) continue;
+        aoa.push([rk.includes('电子锯') ? '🪚 电子锯' : '🪛 雕刻机']);
+        aoa.push(cfg.order.map(cdTitle));
+        rows.forEach(d => aoa.push(cfg.order.map(k => cdVal(d, k, rk, done))));
+      }
+      aoa.push(['合计', '已开 ' + cs.cut + ' / ' + cs.total + ' 张']);
+      const wb = window.XLSX.utils.book_new();
+      const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = cfg.order.map(k => ({ wch: Math.max(8, Math.round(cfg.widths[k] / 8)) }));
+      window.XLSX.utils.book_append_sheet(wb, ws, '明细');
+      window.XLSX.writeFile(wb, '开料进度明细_' + String(o.order_no || '').replace(/[\\/:*?"<>|]/g, '_') + '.xlsx');
+      toast('明细已导出');
+    };
     dlg.querySelector('#cutDetailClose').onclick = () => dlg.remove();
     dlg.onclick = e => { if (e.target === dlg) dlg.remove(); };
   }

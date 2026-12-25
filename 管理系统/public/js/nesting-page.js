@@ -613,6 +613,9 @@
       }
       return Object.assign(g, { boards, sheets: [], unplaced: [], removed: [], movedOut: [], util: 0 });
     });
+    /* M1-66：首次导入清单也走 sortGroups（木皮1/木皮2 种类聚拢），与恢复云端项目/重进同口径；
+       否则一维 groupParts 旧序会让首次排版木皮顺序交错，退出重进才变对。 */
+    Importer.sortGroups(state.groups);
     state.openKey = state.groups.length ? state.groups[0].key : null;
     sel = null;
     if (sanitizeFilterRoutes()) { toast('筛选里的去向值与清单不符，已自动改为本单有效去向'); }
