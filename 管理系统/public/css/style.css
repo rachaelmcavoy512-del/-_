@@ -96,12 +96,14 @@ input, select, button { font-family: inherit; font-size: 14px; }
 
 /* 订单/开料排版长表：表头纵向吸顶 + 整表横向滚动 + 内容单行整齐 */
 #od-wrap { max-height: calc(100vh - 340px); min-height: 320px; overflow: auto; }
-#ns-wrap { max-height: 68vh; overflow: auto; }
+#ns-wrap { max-height: calc(100vh - 320px); min-height: 320px; overflow: auto; }
 #od-tbl thead th, #ns-tbl thead th { position: sticky; top: 0; z-index: 3; box-shadow: 0 1px 0 #e8eef2; }
 #od-tbl td, #ns-tbl td { height: 56px; }
 #od-tbl td:nth-child(1), #ns-tbl td:nth-child(1), #ns-tbl td:nth-child(2) { white-space: nowrap; }
 /* 地址列：单行省略号 + 悬停看全文（title），固定布局靠 overflow 截断、自动布局靠 max-width，两种模式都不越界压邻居 */
 #od-tbl td:nth-child(4) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+/* 分拣打包 / 开料排版选单表「订单名」（含长地址）：同款单行省略 + 悬停看全文 */
+#pk-tbl td:nth-child(2), #ns-tbl td:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
 #od-tbl td .ns-line, #od-tbl td[data-col="line"] { line-height: 1.45; }
 #od-tbl td:last-child, #ns-tbl td:last-child { white-space: nowrap; }
 #od-tbl td[data-act-ops], #od-tbl td:last-child a.lnk, #ns-tbl td.ns-ops a.lnk { display: inline-block; padding: 4px 10px; border: 1px solid #d5dde6; border-radius: 5px; background: #fff; margin-right: 4px; }

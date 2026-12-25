@@ -76,7 +76,7 @@ async function main() {
   /* 样式规则核验（表头吸顶、整表横向滚动；M1-70 起订单表按用户要求增加「详情」冻结列） */
   const css = fs.readFileSync(path.join(ROOT, 'public/css/style.css'), 'utf8');
   ok(css.includes('#od-tbl thead th, #ns-tbl thead th { position: sticky; top: 0; z-index: 3; box-shadow: 0 1px 0 #e8eef2; }'), '表头纵向吸顶（只锁首行）');
-  ok(css.includes('#ns-wrap { max-height: 68vh; overflow: auto; }'), '排版选单长表整表横向滚动，滚动容器保持原样');
+  ok(css.includes('#ns-wrap { max-height: calc(100vh - 320px); min-height: 320px; overflow: auto; }'), '排版选单长表整表横向滚动，滚动容器随表头吸顶升级');
   ok(css.includes('.side { width: 220px; background: linear-gradient(180deg, var(--side-top), var(--side-bottom))'),
     '侧栏深墨蓝商务渐变 + 选中亮条');
   ok(!/#od-tbl[^{]*td\.pk-fix-r/.test(css), '订单管理未引入分拣打包的固定列规则（冻结列走独立规则）');

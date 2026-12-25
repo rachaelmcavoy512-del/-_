@@ -31,7 +31,8 @@ async function main() {
     '订单表滚动容器自适应视口高度（下滑时表头在容器内保持吸顶）');
   ok(css.includes('#ns-tbl thead th,') || css.includes('#ns-tbl thead th { position: sticky; top: 0; z-index: 3; box-shadow'),
     '开料排版选单表吸顶保留不变');
-  ok(css.includes('#ns-wrap { max-height: 68vh; overflow: auto; }'), '开料排版选单页滚动容器保持 68vh 原样（控界不改）');
+  ok(css.includes('#ns-wrap { max-height: calc(100vh - 320px); min-height: 320px; overflow: auto; }'),
+    '开料排版选单页滚动容器随表头吸顶推广升级（用户确认应用到三模块）');
   ok(css.includes('#pk-list-wrap { max-height: calc(100vh - 340px); min-height: 300px; overflow: auto; }'),
     '分拣打包选单表新增滚动容器 + 表头吸顶前提');
   ok(css.includes('#pk-tbl thead th:last-child, #pk-tbl tbody td:not([colspan]):last-child { position: sticky; right: 0; }'),
@@ -117,9 +118,24 @@ async function main() {
 
   /* ---------- 5. 版本与红线守卫 ---------- */
   const idx = read('public/index.html');
-  ok(idx.includes("window.FMS_FE_VERSION = '200m116'") && !idx.includes('200m115'), '前端版本升至 200m116，旧版本引用清零');
+  ok(idx.includes("window.FMS_FE_VERSION = '200m117'") && !idx.includes('200m116') && !idx.includes('200m115'), '前端版本升至 200m117，旧版本引用清零');
   const libs = ['nesting.js', 'importer.js', 'convert-engine.js', 'verify.js', 'sawexport.js', 'printview.js', 'labeljpg.js', 'pdfgen.js'];
-  ok(libs.every(l => idx.includes('/js/lib/' + l + '?v=200m116')), '全部引擎/导出 lib 引用随版本升级（文件本身零改动）');
+  ok(libs.every(l => idx.includes('/js/lib/' + l + '?v=200m117')), '全部引擎/导出 lib 引用随版本升级（文件本身零改动）');
+
+  /* ---------- 6. M1-70b 修正：表头 sticky 不再被列宽拖拽覆盖 + 推广两模块 ---------- */
+  const appSrc2 = read('public/js/app.js');
+  const pkSrc2 = read('public/js/packing-page.js');
+  const gripGuard = "if (th.ownerDocument.defaultView.getComputedStyle(th).position === 'static') th.style.position = 'relative';";
+  ok((appSrc2.match(new RegExp(gripGuard.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length === 2,
+    'app.js 两处列宽拖拽：sticky 表头不再被行内 relative 覆盖（订单表「操作」表头/排版选单表头都钉得住）');
+  ok((pkSrc2.match(new RegExp(gripGuard.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length === 2,
+    'packing-page.js 两处列宽拖拽：选单表/板件管理表头吸顶同样修复');
+  ok(appSrc2.includes('\'<td title="\' + esc(orderNameOf(o)) + \'">\'') && pkSrc2.includes('\'<td title="\' + esc(orderNameOf(o)) + \'">\''),
+    '开料排版/分拣打包「订单名」列悬停看全文（title 已加）');
+  ok(css.includes('#pk-tbl td:nth-child(2), #ns-tbl td:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }'),
+    '两模块订单名列单行省略号截断（不越界）');
+  ok(css.includes('#ns-wrap { max-height: calc(100vh - 320px); min-height: 320px; overflow: auto; }'),
+    '开料排版选单表滚动容器自适应视口（表头吸顶与订单表同款体验）');
 
   console.log('\n=== 结果：' + pass.length + ' 过 / ' + fail.length + ' 挂 ===');
   process.exit(fail.length ? 1 : 0);

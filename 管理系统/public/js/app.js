@@ -531,7 +531,7 @@
         const key = th.getAttribute('data-k');
         const grip = document.createElement('div');
         grip.className = 'col-grip'; grip.title = '拖动调整列宽（自动保存）';
-        th.style.position = 'relative'; th.appendChild(grip);
+        if (th.ownerDocument.defaultView.getComputedStyle(th).position === 'static') th.style.position = 'relative'; th.appendChild(grip);
         grip.addEventListener('mousedown', function (ev) {
           ev.preventDefault(); ev.stopPropagation();
           const ths = Array.prototype.slice.call(tbl.querySelectorAll('thead th'));
@@ -597,7 +597,7 @@
           : '';
         return '<tr data-id="' + o.id + '">' +
           '<td><b>' + esc(o.order_no) + '</b></td>' +
-          '<td>' + (orderNameOf(o) ? esc(orderNameOf(o)) : '<span class="hint">—</span>') + '</td>' +
+          '<td title="' + esc(orderNameOf(o)) + '">' + (orderNameOf(o) ? esc(orderNameOf(o)) : '<span class="hint">—</span>') + '</td>' +
           '<td>' + (o.source === 'manual' ? '<span class="tag orange">补单</span>' : '<span class="tag blue">导入</span>') + '</td>' +
           '<td>' + esc(o.customer) + '</td>' +
           '<td><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span></td>' +
@@ -822,7 +822,7 @@
       tbl.querySelectorAll('thead th').forEach(th => {
         const grip = document.createElement('div');
         grip.className = 'col-grip'; grip.title = '拖动调整列宽（自动保存）';
-        th.style.position = 'relative'; th.appendChild(grip);
+        if (th.ownerDocument.defaultView.getComputedStyle(th).position === 'static') th.style.position = 'relative'; th.appendChild(grip);
         grip.addEventListener('mousedown', function (ev) {
           ev.preventDefault(); ev.stopPropagation();
           const ths = Array.prototype.slice.call(tbl.querySelectorAll('thead th'));

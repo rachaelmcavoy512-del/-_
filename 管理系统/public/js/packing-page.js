@@ -277,7 +277,7 @@
       const grip = document.createElement('div');
       grip.className = 'col-grip';
       grip.title = '拖动调整列宽（自动保存）';
-      th.style.position = 'relative';
+      if (th.ownerDocument.defaultView.getComputedStyle(th).position === 'static') th.style.position = 'relative';
       th.appendChild(grip);
       grip.addEventListener('mousedown', function (ev) {
         ev.preventDefault(); ev.stopPropagation();
@@ -759,7 +759,7 @@
         const key = th.getAttribute('data-k');
         const grip = document.createElement('div');
         grip.className = 'col-grip'; grip.title = '拖动调整列宽（自动保存）';
-        th.style.position = 'relative'; th.appendChild(grip);
+        if (th.ownerDocument.defaultView.getComputedStyle(th).position === 'static') th.style.position = 'relative'; th.appendChild(grip);
         grip.addEventListener('mousedown', function (ev) {
           ev.preventDefault(); ev.stopPropagation();
           const ths = Array.prototype.slice.call(tbl.querySelectorAll('thead th'));
@@ -813,7 +813,7 @@
           const pr = o.prog || {};
           return '<tr data-id="' + o.id + '">' +
           '<td><b>' + esc(o.order_no) + '</b>' + (o.locked ? ' 🔒' : '') + '</td>' +
-          '<td>' + (orderNameOf(o) ? esc(orderNameOf(o)) : '<span class="hint">—</span>') + '</td>' +
+          '<td title="' + esc(orderNameOf(o)) + '">' + (orderNameOf(o) ? esc(orderNameOf(o)) : '<span class="hint">—</span>') + '</td>' +
           '<td>' + esc(o.customer) + '</td>' +
           '<td>' + progStr(pr['混油'] || { total: 0, packed: 0 }) + '</td>' +
           '<td>' + progStr(pr['木皮'] || { total: 0, packed: 0 }) + '</td>' +
