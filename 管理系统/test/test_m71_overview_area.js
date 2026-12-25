@@ -134,7 +134,8 @@ async function partB() {
 
   /* 版本守卫 */
   const idx = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-  ok(idx.includes("window.FMS_FE_VERSION = '200m118'"), '前端版本升至 200m118');
+  const ver = (idx.match(/FMS_FE_VERSION = '(200m\d+)'/) || [])[1];
+  ok(/window\.FMS_FE_VERSION = '200m\d+'/.test(idx), '前端版本号存在（打包脚本自动递增）；当前 ' + (ver || '未知'));
   const apiSrc = fs.readFileSync(path.join(ROOT, 'src/api.js'), 'utf8');
   ok(apiSrc.includes('const matAreas = Object.keys(maMap)') && apiSrc.includes('module.exports = { handle, findPython, computeCutStats, matClassOf }'),
     '服务端只新增 matAreas 字段并导出测试入口');
