@@ -280,20 +280,75 @@
     if (!total && L.saw > 0 && cs) { total = +cs.total || 0; cut = +cs.cut || 0; }
     return { total: total, cut: cut };
   }
-  function odSawPending(o) { return lineInfo(o).saw > 0 && odSawStat(o).cut < odSawStat(o).total; }
+  function odSawPending(o) { const L = lineInfo(o); return L.saw > 0 && !L.sawDone && odSawStat(o).cut < odSawStat(o).total; }
   function odCncPending(o) { const L = lineInfo(o); return L.cnc > 0 && !L.cncDone; }
+  /* M1-71 产线板件面积统计（概览卡）：优先服务端 matAreas（排版保存时逐张精确累加），
+     老订单无新字段用 details 近似兜底（partArea×cut/total）；整线「完成」标记 → 已开=全部（与勾选口径取更全者） */
+  function odRouteStat(o, kind) {
+    const kw = kind === 'saw' ? '电子锯' : '雕刻机';
+    const L = lineInfo(o);
+    const done = kind === 'saw' ? L.sawDone : L.cncDone;
+    let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+    const r = { sheetTotal: 0, sheetCut: 0, partTotal: 0, partCut: 0, mats: {} };
+    const matOf = mc => r.mats[mc] || (r.mats[mc] = { sheetTotal: 0, sheetCut: 0, partTotal: 0, partCut: 0 });
+    const add = (mc, st, sc, pt, pc) => {
+      const m = matOf(mc);
+      m.sheetTotal += st; m.sheetCut += sc; m.partTotal += pt; m.partCut += pc;
+      r.sheetTotal += st; r.sheetCut += sc; r.partTotal += pt; r.partCut += pc;
+    };
+    const mcOf = m => { const s = String(m || ''); return s.includes('混油') ? '混油' : s.includes('木皮') ? '木皮' : s.includes('免漆') ? '免漆' : '其它'; };
+    if (cs && Array.isArray(cs.matAreas)) {
+      for (const ma of cs.matAreas) {
+        if (!String(ma.route || '').includes(kw)) continue;
+        add(ma.mat, +ma.sheets || 0, +ma.sheetsCut || 0, +ma.partTotal || 0, +ma.partCut || 0);
+      }
+    } else if (cs && Array.isArray(cs.details)) {
+      for (const d of cs.details) {
+        if (!String(d.route || '').includes(kw)) continue;
+        const t = +d.total || 0, c = +d.cut || 0, pa = (+d.partArea || 0) / 1e6;
+        add(mcOf(d.mat), t, c, pa, t > 0 ? pa * c / t : 0);
+      }
+    }
+    if (done && r.partTotal > 0) {
+      r.sheetCut = r.sheetTotal; r.partCut = r.partTotal;
+      for (const k in r.mats) { r.mats[k].sheetCut = r.mats[k].sheetTotal; r.mats[k].partCut = r.mats[k].partTotal; }
+    }
+    return r;
+  }
   function odOverview(orders) {
-    const r = { total: orders.length, sawTotal: 0, sawCut: 0, sawOrders: [], cncTotal: 0, cncCut: 0, cncOrders: [], status: {} };
+    const r = { total: orders.length, sawTotal: 0, sawCut: 0, sawPartTotal: 0, sawPartCut: 0, sawMats: {},
+      cncTotal: 0, cncCut: 0, cncPartTotal: 0, cncPartCut: 0, cncMats: {}, cncSheets: false,
+      sawOrders: [], sawDoneOrders: [], cncOrders: [], cncDoneOrders: [], status: {} };
+    const mergeMats = (dst, mats) => {
+      for (const k in mats) {
+        const d = dst[k] || (dst[k] = { sheetTotal: 0, sheetCut: 0, partTotal: 0, partCut: 0 });
+        d.sheetTotal += mats[k].sheetTotal; d.sheetCut += mats[k].sheetCut;
+        d.partTotal += mats[k].partTotal; d.partCut += mats[k].partCut;
+      }
+    };
     for (const o of orders) {
       r.status[o.status] = (r.status[o.status] || 0) + 1;
-      const L = lineInfo(o), s = odSawStat(o);
+      const L = lineInfo(o);
       if (L.saw > 0) {
-        r.sawTotal += s.total; r.sawCut += s.cut;
+        const st = odSawStat(o);
+        const s = odRouteStat(o, 'saw');
+        /* 张数：原 groups 口径；整线「电子锯完成」→ 全开（展示口径与面积一致） */
+        const cutN = (L.sawDone && st.total > 0) ? st.total : st.cut;
+        r.sawTotal += st.total; r.sawCut += cutN;
+        r.sawPartTotal += s.partTotal; r.sawPartCut += s.partCut;
+        mergeMats(r.sawMats, s.mats);
         if (odSawPending(o)) r.sawOrders.push(o);
+        else if (st.total > 0 || L.sawDone) r.sawDoneOrders.push(o);
       }
       if (L.cnc > 0) {
-        r.cncTotal += L.cnc; r.cncCut += L.cncDone ? L.cnc : 0;
+        const s = odRouteStat(o, 'cnc');
+        /* 雕刻机大板张数：有排版数据按张（与电子锯同口径）；没排版过的老单退回块数 */
+        if (s.sheetTotal > 0) { r.cncSheets = true; r.cncTotal += s.sheetTotal; r.cncCut += s.sheetCut; }
+        else { r.cncTotal += L.cnc; r.cncCut += L.cncDone ? L.cnc : 0; }
+        r.cncPartTotal += s.partTotal; r.cncPartCut += s.partCut;
+        mergeMats(r.cncMats, s.mats);
         if (odCncPending(o)) r.cncOrders.push(o);
+        else r.cncDoneOrders.push(o);
       }
     }
     r.sawLeft = Math.max(0, r.sawTotal - r.sawCut);
@@ -775,29 +830,44 @@
       const box = document.getElementById('od-overview');
       if (!box) return;
       const v = odOverview(orders);
-      const listHtml = (arr, empty) => {
-        if (!arr.length) return '<div class="ov-list">' + empty + '</div>';
-        const names = arr.slice(0, 3).map(o => esc(o.order_no)).join('、');
-        return '<div class="ov-list">在手订单：<b>' + names + '</b>' +
-          (arr.length > 3 ? ' 等 ' + arr.length + ' 单' : '（' + arr.length + ' 单）') + '</div>';
+      /* M1-71 未开完/已开完单号分段（最多列 3 个，多的报总数） */
+      const listHtml = (pend, done, emptyTxt) => {
+        const fmt = arr => arr.slice(0, 3).map(o => esc(o.order_no)).join('、');
+        const seg = [];
+        if (pend.length) seg.push('未开完：<b>' + fmt(pend) + '</b>' + (pend.length > 3 ? ' 等 ' + pend.length + ' 单' : ''));
+        if (done.length) seg.push('<span class="ok">已开完：' + fmt(done) + '</span>' + (done.length > 3 ? ' 等 ' + done.length + ' 单' : ''));
+        return '<div class="ov-list">' + (seg.length ? seg.join('　') : emptyTxt) + '</div>';
       };
+      /* 材质行：木皮/混油/免漆板件面积（已开/总 ㎡），没料的材质不显示 */
+      const matRow = mats => {
+        const parts = ['木皮', '混油', '免漆', '其它'].filter(k => mats[k] && mats[k].partTotal > 0)
+          .map(k => k + ' <b>' + mats[k].partCut.toFixed(1) + '</b>/' + mats[k].partTotal.toFixed(1));
+        return parts.length ? '<div class="ov-mats">板件面积 ' + parts.join(' · ') + ' ㎡</div>' : '';
+      };
+      const areaCell = (cut, total) => total > 0 ? ' · 板件 <span class="ok">' + cut.toFixed(1) + '</span>/' + total.toFixed(1) + ' ㎡' : '';
+      const active = orders.filter(o => o.status !== '已发货' && o.status !== '已取消');
+      const ovList = active.length
+        ? '<div class="ov-list">在手订单：<b>' + active.slice(0, 3).map(o => esc(o.order_no)).join('、') + '</b>' + (active.length > 3 ? ' 等 ' + active.length + ' 单' : '（' + active.length + ' 单）') + '</div>'
+        : '<div class="ov-list">暂无进行中的订单</div>';
       const prod = (v.status['生产中'] || 0) + (v.status['车间生产'] || 0);
       const done = (v.status['开料完成'] || 0) + (v.status['已发货'] || 0);
       box.innerHTML =
         '<div class="ov-card' + (quickFilter === null ? ' on' : '') + '" data-ov="all" title="点击显示全部订单">' +
           '<div class="ov-top"><span class="ov-title">📋 订单总览</span><span class="ov-num">' + v.total + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">单</small></span></div>' +
           '<div class="ov-sub">生产中 <b>' + prod + '</b>　已开料完成/已发货 <span class="ok">' + done + '</span>　已导入 ' + (v.status['已导入'] || 0) + '</div>' +
-          listHtml(orders.filter(o => o.status !== '已发货' && o.status !== '已取消'), '暂无进行中的订单') +
+          ovList +
         '</div>' +
         '<div class="ov-card' + (quickFilter === 'saw' ? ' on' : '') + '" data-ov="saw" title="点击筛选电子锯手上的订单">' +
           '<div class="ov-top"><span class="ov-title">🪚 电子锯开料</span><span class="ov-num">' + v.sawLeft + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">张待开</small></span></div>' +
-          '<div class="ov-sub">已开 <span class="ok">' + v.sawCut + '</span> 张 / 共 ' + v.sawTotal + ' 张</div>' +
-          listHtml(v.sawOrders, '电子锯暂无待开订单') +
+          '<div class="ov-sub">已开 <span class="ok">' + v.sawCut + '</span> 张 / 共 ' + v.sawTotal + ' 张' + areaCell(v.sawPartCut, v.sawPartTotal) + '</div>' +
+          matRow(v.sawMats) +
+          listHtml(v.sawOrders, v.sawDoneOrders, '电子锯暂无排版订单') +
         '</div>' +
         '<div class="ov-card' + (quickFilter === 'cnc' ? ' on' : '') + '" data-ov="cnc" title="点击筛选雕刻机手上的订单">' +
-          '<div class="ov-top"><span class="ov-title">🪛 雕刻机开料</span><span class="ov-num">' + v.cncLeft + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">块待开</small></span></div>' +
-          '<div class="ov-sub">已开 <span class="ok">' + v.cncCut + '</span> 块 / 共 ' + v.cncTotal + ' 块</div>' +
-          listHtml(v.cncOrders, '雕刻机暂无待开订单') +
+          '<div class="ov-top"><span class="ov-title">🪛 雕刻机开料</span><span class="ov-num">' + v.cncLeft + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">' + (v.cncSheets ? '张待开' : '块待开') + '</small></span></div>' +
+          '<div class="ov-sub">已开 <span class="ok">' + v.cncCut + '</span> ' + (v.cncSheets ? '张' : '块') + ' / 共 ' + v.cncTotal + ' ' + (v.cncSheets ? '张' : '块') + areaCell(v.cncPartCut, v.cncPartTotal) + '</div>' +
+          matRow(v.cncMats) +
+          listHtml(v.cncOrders, v.cncDoneOrders, '雕刻机暂无排版订单') +
         '</div>';
       box.querySelectorAll('.ov-card').forEach(c => {
         c.onclick = () => {

@@ -93,6 +93,9 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .ov-sub .ok { color: #389e0d; font-weight: 600; }
 .ov-list { font-size: 11px; color: #7a8a9c; line-height: 1.6; border-top: 1px dashed var(--line); padding-top: 7px; }
 .ov-list b { color: var(--accent); font-weight: 500; }
+.ov-list .ok { color: #389e0d; font-weight: 600; }
+.ov-mats { font-size: 11px; color: #7a8a9c; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.ov-mats b { color: #389e0d; font-weight: 600; }
 
 /* 订单/开料排版长表：表头纵向吸顶 + 整表横向滚动 + 内容单行整齐 */
 #od-wrap { max-height: calc(100vh - 340px); min-height: 320px; overflow: auto; }

@@ -839,6 +839,14 @@ function autoStatus(db, oid, target) {
   }
 }
 /* M1-13 开料进度统计：解析排版项目JSON，按组（厚度|材质）统计大板总数/已勾「已开料」数 */
+/* M1-71 材质归类（与前端排序规则一致）：含「混油」→混油、含「木皮」→木皮、含「免漆」→免漆、其余→其它 */
+function matClassOf(m) {
+  const s = String(m || '');
+  if (s.includes('混油')) return '混油';
+  if (s.includes('木皮')) return '木皮';
+  if (s.includes('免漆')) return '免漆';
+  return '其它';
+}
 function computeCutStats(text) {
   try {
     const st = JSON.parse(text);
@@ -873,12 +881,17 @@ function computeCutStats(text) {
        小板件面积 = Σ(p.w×p.h) 开料尺寸（与引擎 usedArea 同源）；利用率 = 小板件总面积 ÷ 大板总面积。
        四列口径与 printview.js 锯切清单汇总 sheet 完全一致，原 groups/routes/total/cut 不动。 */
     const dMap = {};
+    /* M1-71 产线×材质小板件面积汇总（只新增不改原口径）：逐张精确累加板件开料面积（开料尺寸 w×h），
+       partCut 只累计已勾选(sh.cut)大板上的板件——排版界面勾选/取消大板已开料，保存项目后此处即重算 */
+    const maMap = {};
     const uniqPush = (arr, v) => { if (v && arr.indexOf(v) < 0) arr.push(v); };
     for (const g of groups) {
       const sheets = g.sheets || [];
       if (!sheets.length) continue;
       const route = String((g.key || '').split('|')[2] || g.route || '').trim() || '未指定';
       const mat = g.material || '', thk = g.thickness || '';
+      const mc = matClassOf(mat);
+      const ma = maMap[route + '|' + mc] || (maMap[route + '|' + mc] = { route: route, mat: mc, sheets: 0, sheetsCut: 0, partTotal: 0, partCut: 0 });
       for (const sh of sheets) {
         if (!sh || !sh.L || !sh.W) continue;
         const gd = sh.grainDir || 'long';
@@ -891,10 +904,13 @@ function computeCutStats(text) {
         d.total++;
         if (sh.cut) d.cut++;
         d.boardArea += sh.L * sh.W;
+        let shPart = 0;
         for (const p of (sh.parts || [])) {
-          if (p && p.w && p.h) d.partArea += p.w * p.h;
+          if (p && p.w && p.h) { d.partArea += p.w * p.h; shPart += p.w * p.h; }
           if (p && p.grainGroup) uniqPush(d.grainTags, p.grainGroup);
         }
+        ma.sheets++; ma.partTotal += shPart;
+        if (sh.cut) { ma.sheetsCut++; ma.partCut += shPart; }
         if (sh.sheetTag) uniqPush(d.sheetTags, sh.sheetTag);
         if (gd === 'short') uniqPush(d.notes, '横贴');
       }
@@ -906,7 +922,14 @@ function computeCutStats(text) {
         util: d.boardArea > 0 ? Math.round(d.partArea / d.boardArea * 10000) / 10000 : 0,
       });
     });
-    return { total: total, cut: cut, groups: gs, routes: routes, details: details };
+    /* M1-71 产线×材质汇总输出（㎡，两位小数）；原 total/groups/routes/details 均保持不变 */
+    const matAreas = Object.keys(maMap).map(k => ({
+      route: maMap[k].route, mat: maMap[k].mat,
+      sheets: maMap[k].sheets, sheetsCut: maMap[k].sheetsCut,
+      partTotal: Math.round(maMap[k].partTotal / 1e6 * 100) / 100,
+      partCut: Math.round(maMap[k].partCut / 1e6 * 100) / 100,
+    }));
+    return { total: total, cut: cut, groups: gs, routes: routes, details: details, matAreas: matAreas };
   } catch (e) { return null; }  // 项目数据异常不阻塞保存
 }
 /* M1-13 开料状态联动：有勾选→生产中；全部勾选→开料完成；全部取消勾选→退回排版中。
@@ -1650,4 +1673,4 @@ async function handle(req, res, pathname, url) {
   json(res, 404, { error: '接口不存在：' + pathname });
 }
 
-module.exports = { handle, findPython };
+module.exports = { handle, findPython, computeCutStats, matClassOf };

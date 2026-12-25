@@ -118,9 +118,10 @@ async function main() {
 
   /* ---------- 5. 版本与红线守卫 ---------- */
   const idx = read('public/index.html');
-  ok(idx.includes("window.FMS_FE_VERSION = '200m117'") && !idx.includes('200m116') && !idx.includes('200m115'), '前端版本升至 200m117，旧版本引用清零');
+  ok(/window\.FMS_FE_VERSION = '200m\d+'/.test(idx) && !idx.includes('200m117') && !idx.includes('200m116'), '前端版本号已随迭代递增，旧版本引用清零');
   const libs = ['nesting.js', 'importer.js', 'convert-engine.js', 'verify.js', 'sawexport.js', 'printview.js', 'labeljpg.js', 'pdfgen.js'];
-  ok(libs.every(l => idx.includes('/js/lib/' + l + '?v=200m117')), '全部引擎/导出 lib 引用随版本升级（文件本身零改动）');
+  const ver = (idx.match(/FMS_FE_VERSION = '(200m\d+)'/) || [])[1];
+  ok(!!ver && libs.every(l => idx.includes('/js/lib/' + l + '?v=' + ver)), '全部引擎/导出 lib 引用随版本同步升级（文件本身零改动）');
 
   /* ---------- 6. M1-70b 修正：表头 sticky 不再被列宽拖拽覆盖 + 推广两模块 ---------- */
   const appSrc2 = read('public/js/app.js');
