@@ -723,15 +723,20 @@
   }
   async function renderOrderPicker() {
     main.innerHTML = '<h2>📦 分拣打包</h2>' +
-      '<div class="card"><p class="hint">打包数据存服务器：油漆件、免漆件全部放在一起打包，所有电脑打开同一个网址就是同一份数据。打包清单与排版共用同一份文件。板件标签与排版标签同版式；捆包标签沿用老打包软件版式。</p></div>' +
+      '<p class="page-sub">按订单进入打包工作台：扫码打包、冲正、打印捆包标签；进度条实时反映每条产线的打包完成度。</p>' +
+      '<div class="info-bar">打包数据存服务器：油漆件、免漆件全部放在一起打包，所有电脑打开同一个网址就是同一份数据。打包清单与排版共用同一份文件。板件标签与排版标签同版式；捆包标签沿用老打包软件版式。</div>' +
       '<div class="card"><div class="toolbar">' +
       '<input id="pk-kw" placeholder="搜订单号/订单名/客户" style="width:240px">' +
+      '<select id="pk-status"><option value="">全部状态</option>' +
+      ['已导入', '排版中', '已出料单', '生产中', '开料完成', '车间生产', '打包中', '已全部打包', '已发货', '已取消'].map(s => '<option>' + s + '</option>').join('') +
+      '</select>' +
       '<button class="btn" id="pk-refresh">🔍 查询</button>' +
-      '<span class="hint">列宽在表头右缘拖拽调整，自动保存</span>' +
+      '<span class="hint">列宽在表头右缘拖拽调整，自动保存；右侧「进入打包」列固定不动</span>' +
       '</div>' +
+      '<div id="pk-list-wrap">' +
       '<table class="tbl" id="pk-tbl"><thead><tr>' +
       '<th data-k="no">订单号</th><th data-k="oname">订单名</th><th data-k="cust">客户</th><th data-k="phy">混油打包进度</th><th data-k="wood">木皮打包进度</th><th data-k="mel">免漆打包进度</th><th data-k="other">其它</th><th data-k="bnd">捆数</th><th data-k="hw">五金</th><th data-k="st">订单状态</th><th data-k="ops">操作</th>' +
-      '</tr></thead><tbody><tr><td colspan="11">加载中…</td></tr></tbody></table>' +
+      '</tr></thead><tbody><tr><td colspan="11">加载中…</td></tr></tbody></table></div>' +
       '<div class="toolbar" id="pk-pager" style="border-top:1px solid #f0f0f0;padding-top:8px"></div></div>';
 
     let orders = [], page = 1;
@@ -782,11 +787,14 @@
     const orderNameOf = o => (o.order_name_src && o.order_name_src.trim()) || o.address || '';
     function filtered() {
       const kw = (main.querySelector('#pk-kw').value || '').trim().toLowerCase();
-      if (!kw) return orders;
-      return orders.filter(o =>
-        (o.order_no || '').toLowerCase().includes(kw) ||
-        orderNameOf(o).toLowerCase().includes(kw) ||
-        (o.customer || '').toLowerCase().includes(kw));
+      const st = (main.querySelector('#pk-status') || { value: '' }).value;
+      return orders.filter(o => {
+        if (st && o.status !== st) return false;
+        if (!kw) return true;
+        return (o.order_no || '').toLowerCase().includes(kw) ||
+          orderNameOf(o).toLowerCase().includes(kw) ||
+          (o.customer || '').toLowerCase().includes(kw);
+      });
     }
 
     function renderPage() {
@@ -797,7 +805,10 @@
       const tb = main.querySelector('#pk-tbl tbody');
       if (!rows.length) { tb.innerHTML = '<tr><td colspan="11" class="empty">' + (orders.length ? '没有匹配的订单 — 换个关键词试试' : '没有订单 — 先到「订单管理」导入清单') + '</td></tr>'; }
       else {
-        const progStr = v => v.total ? '<b>' + v.packed + '</b>/' + v.total + '（' + Math.round(v.packed / v.total * 100) + '%）' : '<span class="hint">—</span>';
+        /* 进度=数字 + 细进度条；100% 绿色 */
+        const progStr = v => v.total
+          ? '<div class="pk-prog' + (v.packed >= v.total ? ' pk-prog-done' : '') + '"><b>' + v.packed + '</b>/' + v.total + '（' + Math.round(v.packed / v.total * 100) + '%）<div class="pk-progbar"><i style="width:' + Math.min(100, Math.round(v.packed / v.total * 100)) + '%"></i></div></div>'
+          : '<span class="hint">—</span>';
         tb.innerHTML = slice.map(o => {
           const pr = o.prog || {};
           return '<tr data-id="' + o.id + '">' +
@@ -845,6 +856,8 @@
       try { const d = await api('/api/pack/orders'); orders = d.orders || []; page = 1; renderPage(); } catch (er) { toast('查询失败：' + er.message, 1); }
     };
     main.querySelector('#pk-kw').oninput = () => { page = 1; renderPage(); };
+    const stSel = main.querySelector('#pk-status');
+    if (stSel) stSel.onchange = () => { page = 1; renderPage(); };
     applyColWidths();
   }
 

@@ -267,6 +267,39 @@
     const cncTxt = L.cnc ? '雕刻机 ' + L.cnc + ' 块 · ' + (L.cncDone ? '<b style="color:#389e0d">✔已开</b> · ' + Number(L.cncArea).toFixed(1) + ' ㎡' : '<span style="color:#d48806">☐未开</span>') : '';
     return tag + '<div class="hint" style="font-size:11px;line-height:1.5;margin-top:2px">' + [sawTxt, cncTxt].filter(Boolean).join('<br>') + '</div>';
   }
+  /* 订单管理概览：电子锯/雕刻机分别已开与剩余、在手订单；口径与列表「产线/开料」列同源，零后端改动 */
+  function odSawStat(o) {
+    const L = lineInfo(o);
+    let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+    let total = 0, cut = 0;
+    if (cs && Array.isArray(cs.groups)) {
+      for (const g of cs.groups) {
+        if (String(g.route || '').includes('电子锯')) { total += +g.total || 0; cut += +g.cut || 0; }
+      }
+    }
+    if (!total && L.saw > 0 && cs) { total = +cs.total || 0; cut = +cs.cut || 0; }
+    return { total: total, cut: cut };
+  }
+  function odSawPending(o) { return lineInfo(o).saw > 0 && odSawStat(o).cut < odSawStat(o).total; }
+  function odCncPending(o) { const L = lineInfo(o); return L.cnc > 0 && !L.cncDone; }
+  function odOverview(orders) {
+    const r = { total: orders.length, sawTotal: 0, sawCut: 0, sawOrders: [], cncTotal: 0, cncCut: 0, cncOrders: [], status: {} };
+    for (const o of orders) {
+      r.status[o.status] = (r.status[o.status] || 0) + 1;
+      const L = lineInfo(o), s = odSawStat(o);
+      if (L.saw > 0) {
+        r.sawTotal += s.total; r.sawCut += s.cut;
+        if (odSawPending(o)) r.sawOrders.push(o);
+      }
+      if (L.cnc > 0) {
+        r.cncTotal += L.cnc; r.cncCut += L.cncDone ? L.cnc : 0;
+        if (odCncPending(o)) r.cncOrders.push(o);
+      }
+    }
+    r.sawLeft = Math.max(0, r.sawTotal - r.sawCut);
+    r.cncLeft = Math.max(0, r.cncTotal - r.cncCut);
+    return r;
+  }
   /* 详情页统计表（开料去向 × 材质，样式与清单转换页统计表一致） */
   function areaStatsTableHtml(s) {
     if (!s || !s.routes || !s.routes.length) return '<p class="hint">暂无统计数据 — 导入「清单转换」处理过的订单会自动生成；也可点右上角「🔄 一键重算」按当前清单现算。</p>';
@@ -374,19 +407,59 @@
       '<nav>' + items.map(m =>
         '<a class="mi" data-page="' + m.key + '">' + m.icon + ' ' + m.label + (m.phase ? ' <i class="tag">Phase' + m.phase + '</i>' : '') + '</a>'
       ).join('') + '</nav>' +
+      '<div class="help-anchor"><a class="mi" id="help-btn">❓ 帮助</a>' +
+      '<div class="help-pop" id="help-pop">' +
+      '<div class="help-item" data-help="faq"><span class="ico">📘</span><span><b>常见问题</b><span>导入失败、清单转换、SAW 导出、忘记密码……不联网也能看</span></span></div>' +
+      '<div class="help-item" data-help="guide"><span class="ico">📖</span><span><b>使用教程</b><span>从导入清单到打包发货，一步一步教你用</span></span></div>' +
+      '</div></div>' +
       '<div class="ver" id="side-ver">前端 ' + esc(window.FMS_FE_VERSION || '') + '</div></aside>' +
       '<main id="main" class="main"></main>' +
       '</div>';
+    const helpBtn = document.getElementById('help-btn'), helpPop = document.getElementById('help-pop');
+    if (helpBtn && helpPop) {
+      helpBtn.onclick = (e) => { e.stopPropagation(); helpPop.classList.toggle('open'); };
+      document.addEventListener('click', function sideHelpClose(ev) {
+        if (!helpPop.contains(ev.target) && ev.target !== helpBtn) helpPop.classList.remove('open');
+      });
+      helpPop.querySelectorAll('.help-item').forEach(it => {
+        it.onclick = (e) => { e.stopPropagation(); helpPop.classList.remove('open'); showHelpDialog(it.getAttribute('data-help')); };
+      });
+    }
     fetch('/api/health').then(r => r.json()).then(h => {
       const el = document.getElementById('side-ver');
       if (el && h.version) el.textContent = h.version + ' · 前端 ' + (window.FMS_FE_VERSION || '');
     }).catch(() => { });
     document.getElementById('out').onclick = doLogout;
-    app.querySelectorAll('.mi').forEach(a => {
+    app.querySelectorAll('nav .mi').forEach(a => {
       a.onclick = () => showPage(a.getAttribute('data-page'));
     });
     showPage(page.name);
   }
+  /* ---------------- 帮助浮层内容（常见问题 / 使用教程） ---------------- */
+  function showHelpDialog(kind) {
+    const old = document.querySelector('.modal-mask'); if (old) old.remove();
+    const faq =
+      '<h4>1. 导入清单失败 / 乱码？</h4><p>新版拆单样表 CSV 请直接导入（GBK/UTF-8 均支持）；老格式先用「📄 清单转换」转成标准清单。列名被改动、缺列都会被拒收，报错里会写明缺哪一列。</p>' +
+      '<h4>2. 重复导入提示需要密码？</h4><p>订单状态不是「已导入」时覆盖导入需要管理员设置的覆盖密码（管理员在「⚙️ 系统设置 → 密码管理」配置）。只看影响面、不输密码是导不进去的，这是防误覆盖的保护。</p>' +
+      '<h4>3. 电子锯导入对不上板号？</h4><p>调整产线、改板件或重新排版后，请<b>重新导出 SAW 并重新导入电子锯</b>；板件条码不变，可按条码核对已开板。SAW 文件与系统排版图顺序一致，设备上找不到某块板先按条码查。</p>' +
+      '<h4>4. 忘记密码 / 登不进？</h4><p>找管理员在「⚙️ 系统设置 → 账号管理」重置；管理员本人忘记密码需在服务器数据目录按交接文档重置。</p>';
+    const guide =
+      '<h4>整体流程</h4><p>📄 导入清单建订单 →（需要时）📄 清单转换生成标准清单 → 🔨 开料排版（导出 SAW / 标签 / 锯切清单）→ 📦 分拣打包（扫码打包、打印捆包标签）。</p>' +
+      '<h4>📋 订单管理</h4><p>顶部三张概览卡可点击筛选（电子锯 / 雕刻机待开订单）；列宽拖拽自动保存；「详情」列固定在右侧始终可点。</p>' +
+      '<h4>🔨 开料排版</h4><p>选单后进入排版：一键排版 → 手动微调（锁定板不动）→ 导出 SAW 给电子锯、标签 JPG 给打印、锯切清单 Excel 给车间。开料参数改动会影响开料结果，导出前系统会自检提醒。</p>' +
+      '<h4>📦 分拣打包</h4><p>进入订单后扫码打包：扫码枪扫板件条码自动 +1，可 -1 冲正；整捆完成后打印捆包标签（沿用老打包软件版式）。</p>';
+    const body = kind === 'guide' ? guide : faq;
+    const title = kind === 'guide' ? '📖 使用教程' : '📘 常见问题';
+    const mask = document.createElement('div');
+    mask.className = 'modal-mask';
+    mask.innerHTML = '<div class="modal help-dlg"><h3>' + title + '</h3>' + body +
+      '<p class="hint" style="margin-top:14px">更多说明见服务器部署目录内的《使用手册》；版本与更新方法在「ℹ️ 关于系统」。</p>' +
+      '<div class="mfoot"><button class="btn primary" id="help-ok">我知道了</button></div></div>';
+    document.body.appendChild(mask);
+    mask.querySelector('#help-ok').onclick = () => mask.remove();
+    mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+  }
+
   async function doLogout() {
     try { await api('/api/logout', { method: 'POST' }); } catch (e) { }
     me = null;
@@ -669,6 +742,8 @@
   }
   async function renderOrders(main) {
     main.innerHTML = '<h2>📋 订单管理</h2>' +
+      '<p class="page-sub">按订单跟踪分流、排版、开料与打包状态；顶部三张概览卡可点击筛选对应订单，下方表格支持列宽拖拽（自动保存）。</p>' +
+      '<div class="ov-row" id="od-overview"></div>' +
       '<div class="toolbar">' +
       '<input id="od-kw" placeholder="搜订单号/客户/地址/设计师" style="width:220px">' +
       '<select id="od-status"><option value="">全部状态</option></select>' +
@@ -679,7 +754,7 @@
       '<button class="btn primary" id="od-new">＋ 新建补单</button>' +
       '<button class="btn" id="od-import">⬆ 导入清单建订单</button>' +
       '</div>' +
-      '<div class="card"><p class="hint" style="margin:0 0 6px">列宽在表头右缘拖拽调整，自动保存；表格可横向滚动；电子锯 / 雕刻机开料完成标记请到「🔨 开料排版」界面操作。</p>' +
+      '<div class="card"><div class="info-bar">列宽在表头右缘拖拽调整，自动保存；表格可横向滚动，右侧「详情」列固定不动；地址悬停可看全文；电子锯 / 雕刻机开料完成标记请到「🔨 开料排版」界面操作。</div>' +
       '<div id="od-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">' +
       '<table class="tbl" id="od-tbl" style="min-width:1360px"><thead><tr>' +
       '<th data-k="no">订单号</th><th data-k="src">来源</th><th data-k="cus">客户</th><th data-k="addr">地址</th>' +
@@ -692,8 +767,46 @@
     const canDetail = ['admin', 'designer', 'sales'].includes(me.role);   // M1-61 详情权限：车间/打包不可进
     let canEditDesigner = false;
     try { const dr = await api('/api/settings/designer-roles'); canEditDesigner = (dr.roles || []).includes(me.role); } catch (e) { }
-    let orders = [], page = 1, size = parseInt(localStorage.getItem(OD_SIZE_KEY) || '10', 10) || 10;
+    let orders = [], page = 1, quickFilter = null, size = parseInt(localStorage.getItem(OD_SIZE_KEY) || '10', 10) || 10;
     if (![10, 20, 50, 100].includes(size)) size = 10;
+
+    /* 概览统计卡：电子锯/雕刻机已开与剩余 + 在手订单，点击卡片筛选对应订单 */
+    function renderOverview() {
+      const box = document.getElementById('od-overview');
+      if (!box) return;
+      const v = odOverview(orders);
+      const listHtml = (arr, empty) => {
+        if (!arr.length) return '<div class="ov-list">' + empty + '</div>';
+        const names = arr.slice(0, 3).map(o => esc(o.order_no)).join('、');
+        return '<div class="ov-list">在手订单：<b>' + names + '</b>' +
+          (arr.length > 3 ? ' 等 ' + arr.length + ' 单' : '（' + arr.length + ' 单）') + '</div>';
+      };
+      const prod = (v.status['生产中'] || 0) + (v.status['车间生产'] || 0);
+      const done = (v.status['开料完成'] || 0) + (v.status['已发货'] || 0);
+      box.innerHTML =
+        '<div class="ov-card' + (quickFilter === null ? ' on' : '') + '" data-ov="all" title="点击显示全部订单">' +
+          '<div class="ov-top"><span class="ov-title">📋 订单总览</span><span class="ov-num">' + v.total + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">单</small></span></div>' +
+          '<div class="ov-sub">生产中 <b>' + prod + '</b>　已开料完成/已发货 <span class="ok">' + done + '</span>　已导入 ' + (v.status['已导入'] || 0) + '</div>' +
+          listHtml(orders.filter(o => o.status !== '已发货' && o.status !== '已取消'), '暂无进行中的订单') +
+        '</div>' +
+        '<div class="ov-card' + (quickFilter === 'saw' ? ' on' : '') + '" data-ov="saw" title="点击筛选电子锯手上的订单">' +
+          '<div class="ov-top"><span class="ov-title">🪚 电子锯开料</span><span class="ov-num">' + v.sawLeft + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">张待开</small></span></div>' +
+          '<div class="ov-sub">已开 <span class="ok">' + v.sawCut + '</span> 张 / 共 ' + v.sawTotal + ' 张</div>' +
+          listHtml(v.sawOrders, '电子锯暂无待开订单') +
+        '</div>' +
+        '<div class="ov-card' + (quickFilter === 'cnc' ? ' on' : '') + '" data-ov="cnc" title="点击筛选雕刻机手上的订单">' +
+          '<div class="ov-top"><span class="ov-title">🪛 雕刻机开料</span><span class="ov-num">' + v.cncLeft + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">块待开</small></span></div>' +
+          '<div class="ov-sub">已开 <span class="ok">' + v.cncCut + '</span> 块 / 共 ' + v.cncTotal + ' 块</div>' +
+          listHtml(v.cncOrders, '雕刻机暂无待开订单') +
+        '</div>';
+      box.querySelectorAll('.ov-card').forEach(c => {
+        c.onclick = () => {
+          const k = c.getAttribute('data-ov');
+          quickFilter = k === 'all' ? null : k;
+          page = 1; renderOverview(); renderPage();
+        };
+      });
+    }
 
     /* 列宽：有保存过就按保存的宽度锁定布局；表头右缘拖拽可调，松手自动保存（独立键，不碰开料排版选单页） */
     (function applyOdColWidths() {
@@ -737,6 +850,8 @@
       const kw = document.getElementById('od-kw').value.trim().toLowerCase();
       const status = sel.value, source = document.getElementById('od-source').value, line = document.getElementById('od-line').value;
       return orders.filter(o => {
+        if (quickFilter === 'saw' && !odSawPending(o)) return false;
+        if (quickFilter === 'cnc' && !odCncPending(o)) return false;
         if (kw && !((o.order_no || '').toLowerCase().includes(kw) || (o.customer || '').toLowerCase().includes(kw) ||
           (o.address || '').toLowerCase().includes(kw) || (o.designer || '').toLowerCase().includes(kw))) return false;
         if (status && o.status !== status) return false;
@@ -757,12 +872,15 @@
       if (page > pages) page = pages;
       const slice = rows.slice((page - 1) * size, page * size);
       const tb = document.querySelector('#od-tbl tbody');
-      if (!rows.length) { tb.innerHTML = '<tr><td colspan="10" class="empty">没有符合条件的订单</td></tr>'; }
+      if (!rows.length) { tb.innerHTML = '<tr><td colspan="10" class="empty">' +
+        (quickFilter === 'saw' ? '🪚 电子锯手上暂无待开订单' : quickFilter === 'cnc' ? '🪛 雕刻机手上暂无待开订单' :
+          (orders.length ? '没有符合条件的订单 — 换个筛选条件试试' : '还没有订单 — 点右上角「导入清单建订单」或「新建补单」')) +
+        '</td></tr>'; }
       else tb.innerHTML = slice.map(o => {
         return '<tr data-id="' + o.id + '">' +
-          '<td><b>' + esc(o.order_no) + '</b></td>' +
+          '<td title="' + esc(o.order_no) + '"><b>' + esc(o.order_no) + '</b></td>' +
           '<td>' + (o.source === 'manual' ? '<span class="tag orange">补单</span>' : '<span class="tag blue">导入</span>') + '</td>' +
-          '<td>' + esc(o.customer) + '</td><td>' + esc(o.address) + '</td>' +
+          '<td title="' + esc(o.customer) + '">' + esc(o.customer) + '</td><td title="' + esc(o.address) + '">' + esc(o.address) + '</td>' +
           '<td>' + (o.designer ? esc(o.designer) : '<span class="hint">—</span>') +
             (canEditDesigner ? ' <a class="lnk" data-act="designer" title="修改设计师">✏️</a>' : '') + '</td>' +
           '<td><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span></td>' +
@@ -797,14 +915,9 @@
       };
     }
     const load = async () => {
-      const kw = document.getElementById('od-kw').value.trim();
-      const q = new URLSearchParams();
-      if (kw) q.set('kw', kw);
-      if (sel.value) q.set('status', sel.value);
-      if (document.getElementById('od-source').value) q.set('source', document.getElementById('od-source').value);
-      const d = await api('/api/orders?' + q.toString());
+      const d = await api('/api/orders');
       orders = d.orders || []; page = 1;
-      renderPage();
+      renderOverview(); renderPage();
     };
     document.getElementById('od-refresh').onclick = () => load().catch(e => toast(e.message, 1));
     for (const id of ['od-kw', 'od-status', 'od-source', 'od-line']) document.getElementById(id).onchange = () => load().catch(e => toast(e.message, 1));
@@ -1847,6 +1960,14 @@
   /* ---------------- 系统设置（M1-57，仅管理员） ---------------- */
   async function renderSettings(main) {
     main.innerHTML = '<h2>⚙️ 系统设置</h2>' +
+      '<p class="page-sub">密码、角色与转换关键字由管理员统一配置，对所有登录用户生效；账号信息存在服务器，改动即时生效。</p>' +
+      '<div class="st-tabs" id="st-tabs">' +
+      '<button class="st-tab on" data-pane="pwd">🔒 密码管理</button>' +
+      '<button class="st-tab" data-pane="roles">✏️ 角色权限</button>' +
+      '<button class="st-tab" data-pane="kw">🤖 转换关键字</button>' +
+      '<button class="st-tab" data-pane="users">👥 账号管理</button>' +
+      '</div>' +
+      '<div class="st-pane on" id="st-pane-pwd">' +
       '<div class="card"><h3>🔒 清单转换 · 重复导入覆盖密码</h3>' +
       '<p class="hint">在「📄 清单转换」一键导入订单时：若目标订单状态还是<b>「已导入」</b>，看完影响面确认即可覆盖为新版本；' +
       '只要状态不是「已导入」（排版中 / 生产中 / 开料完成 / 打包中 / 已发货等），除影响面确认外还<b>必须输入此密码</b>才能导入。' +
@@ -1875,12 +1996,16 @@
       '<p class="err" id="st-sw-err"></p>' +
       '<div class="toolbar"><button class="btn primary" id="st-sw-save">💾 保存密码</button>' +
       '<button class="btn danger" id="st-sw-clear">清除密码</button></div></div>' +
+      '</div>' +
+      '<div class="st-pane" id="st-pane-roles">' +
       /* 卡2.5：订单管理允许修改设计师的角色（M1-62） */
       '<div class="card"><h3>✏️ 订单管理 · 允许修改设计师的角色</h3>' +
       '<p class="hint">勾选哪些角色可以在「📋 订单管理」列表直接改订单的设计师姓名；默认仅管理员与设计拆单。以后要增减谁可改，在这里勾一勾保存即可，无需改代码。</p>' +
       '<div id="st-droles" style="display:flex;gap:14px;flex-wrap:wrap;margin:8px 0"></div>' +
       '<p class="err" id="st-droles-err"></p>' +
       '<div class="toolbar"><button class="btn primary" id="st-droles-save">💾 保存角色设置</button></div></div>' +
+      '</div>' +
+      '<div class="st-pane" id="st-pane-kw">' +
       /* 卡3：AI 工具转换设置（原在「🤖 AI 工具」页） */
       '<div class="card"><h3>⚙️ AI 工具 · 转换设置（生产加工单面积摘要关键字）</h3>' +
       '<p class="hint">命中「单双面关键字」的板件计入单双面总面积，命中「异形关键字」的计入异形面积。留空则用系统默认。改动即时生效；点「存为默认」后所有人生成时都用这套（仅管理员可改）。</p>' +
@@ -1892,8 +2017,18 @@
       '</div>' +
       '<p class="err" id="st-kwerr"></p>' +
       '<div class="toolbar"><button class="btn primary" id="st-save-kws">💾 存为默认</button></div></div>' +
+      '</div>' +
+      '<div class="st-pane" id="st-pane-users">' +
       /* 卡3：账号管理（原左侧独立菜单） */
-      '<div id="st-users"></div>';
+      '<div id="st-users"></div>' +
+      '</div>';
+    /* tab 切换：只切换显示，绑定与数据加载不受影响 */
+    document.querySelectorAll('#st-tabs .st-tab').forEach(t => {
+      t.onclick = () => {
+        document.querySelectorAll('#st-tabs .st-tab').forEach(x => x.classList.toggle('on', x === t));
+        document.querySelectorAll('.st-pane').forEach(p => p.classList.toggle('on', p.id === 'st-pane-' + t.getAttribute('data-pane')));
+      };
+    });
     const cur = document.getElementById('st-cur'), errEl = document.getElementById('st-err');
     async function load() {
       try {
@@ -2011,7 +2146,9 @@
   /* ---------------- 关于 ---------------- */
   function renderAbout(main) {
     fetch('/api/health').then(r => r.json()).then(h => {
-      main.innerHTML = '<h2>ℹ️ 关于系统</h2><div class="card">' +
+      main.innerHTML = '<h2>ℹ️ 关于系统</h2>' +
+        '<p class="page-sub">查看系统版本、数据目录与更新方式；遇到问题先看左侧「❓ 帮助」。</p>' +
+        '<div class="card">' +
         '<p><b>板到成功</b>（定制家具工厂管理系统） ' + esc(h.version || '') + '　<span class="hint">前端构建：' + esc(window.FMS_FE_VERSION || '未知') + '（浏览器刷新后如果这里没变化，说明页面被缓存）</span></p>' +
         '<p class="hint">油漆免漆双工艺 · 电子锯雕刻机双设备——定制家具工厂管理系统就找板到成功</p>' +
         '<p><b>当前数据目录：</b><span class="mono">' + esc(h.dataDir || '未知') + '</span>　' +

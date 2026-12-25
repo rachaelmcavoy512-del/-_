@@ -1,6 +1,11 @@
 /* 工厂管理系统 样式 */
+:root {
+  --bg: #f4f6f9; --surface: #ffffff; --side-top: #0e2745; --side-bottom: #071729;
+  --accent: #1677ff; --accent-soft: #eaf3ff; --line: #e5eaf0;
+  --ink: #1f2d3d; --muted: #8593a4; --shadow: 0 2px 10px rgba(15, 35, 60, .05);
+}
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: "Microsoft YaHei", system-ui, sans-serif; font-size: 14px; color: #222; background: #f0f2f5; }
+body { font-family: "Microsoft YaHei", system-ui, -apple-system, sans-serif; font-size: 14px; color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
 input, select, button { font-family: inherit; font-size: 14px; }
 
 /* 登录 */
@@ -15,61 +20,104 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .login-card .hint { color: #999; margin-top: 8px; font-size: 12px; }
 .link { color: #1d39c4; cursor: pointer; display: inline-block; margin-top: 12px; }
 
-/* 布局（M1-44 界面改版：侧栏固定 + 内容撑满 + 疏朗化） */
+/* 布局（侧栏固定 + 内容撑满 + 深墨蓝商务风） */
 .layout { display: flex; min-height: 100vh; }
-.side { width: 220px; background: #001529; color: #fff; flex-shrink: 0; position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; }
-.logo { padding: 22px 20px 16px; font-weight: bold; color: #fff; border-bottom: 1px solid rgba(255,255,255,.08); }
+.side { width: 220px; background: linear-gradient(180deg, var(--side-top), var(--side-bottom)); color: #fff; flex-shrink: 0; position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; box-shadow: 2px 0 12px rgba(7, 23, 41, .12); }
+.logo { padding: 22px 20px 18px; font-weight: bold; color: #fff; border-bottom: 1px solid rgba(255,255,255,.08); background: linear-gradient(135deg, rgba(22,119,255,.18), transparent); }
 .logo b { font-size: 20px; letter-spacing: 1px; display: block; }
 .logo .sub { color: #8ca6c0; font-size: 12px; margin-top: 4px; font-weight: normal; }
 .who { padding: 14px 20px; border-bottom: 1px solid rgba(255,255,255,.08); font-size: 13px; }
 .who b { display: block; }
 .who span { color: #8ca6c0; margin-right: 8px; }
-.who a { color: #5ea0ff; cursor: pointer; }
+.who a { color: #69adff; cursor: pointer; }
 .side nav { padding-top: 10px; flex: 1; }
-.mi { display: block; padding: 13px 20px; color: #c6cfdb; cursor: pointer; text-decoration: none; }
-.mi:hover { background: rgba(255,255,255,.06); color: #fff; }
-.mi.on { background: #1677ff; color: #fff; }
-.ver { padding: 13px 20px; font-size: 12px; color: #5a6f86; border-top: 1px solid rgba(255,255,255,.08); }
-.tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; background: #eee; color: #666; font-style: normal; }
-.tag.orange { background: #fff2e8; color: #d46b08; }
-.tag.blue { background: #e6f4ff; color: #1677ff; }
-.main { flex: 1; min-width: 0; padding: 24px 32px; }
-.main h2 { margin-bottom: 18px; font-size: 20px; }
-.main h3 { font-size: 15px; margin-bottom: 12px; }
+.mi { position: relative; display: block; padding: 13px 20px; color: #b9c9dc; cursor: pointer; text-decoration: none; transition: background .15s, color .15s; }
+.mi:hover { background: rgba(255,255,255,.07); color: #fff; }
+.mi.on { background: linear-gradient(90deg, rgba(22,119,255,.32), rgba(22,119,255,.10)); color: #fff; font-weight: 600; }
+.mi.on::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 0 3px 3px 0; background: #4096ff; }
+.ver { padding: 13px 20px; font-size: 12px; color: #5a7592; border-top: 1px solid rgba(255,255,255,.08); }
+.tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: #eef1f5; color: #5d6b7c; font-style: normal; font-weight: 500; }
+.tag.orange { background: #fff4e6; color: #c96a08; }
+.tag.blue { background: var(--accent-soft); color: var(--accent); }
+.main { flex: 1; min-width: 0; padding: 22px 28px; }
+.main h2 { margin-bottom: 18px; font-size: 21px; color: #16283c; font-weight: 600; letter-spacing: .3px; }
+.main h3 { font-size: 15px; margin-bottom: 12px; color: #24384d; }
 
-/* 组件（疏朗化：行高/留白/斑马纹） */
-.card { background: #fff; border-radius: 10px; padding: 18px 22px; margin-bottom: 18px; box-shadow: 0 1px 4px rgba(0,0,0,.07); }
+/* 组件（细边框 + 柔阴影 + 统一行高） */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; box-shadow: var(--shadow); }
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-.btn { padding: 8px 16px; border: 1px solid #d9d9d9; background: #fff; border-radius: 6px; cursor: pointer; }
-.btn:hover { border-color: #1677ff; color: #1677ff; }
-.btn.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
-.btn.primary:hover { background: #4096ff; }
-.btn.sm { padding: 5px 12px; font-size: 13px; }
+.toolbar input, .toolbar select { border: 1px solid #d5dde6; border-radius: 6px; padding: 6px 10px; background: #fff; color: var(--ink); outline: none; transition: border-color .15s, box-shadow .15s; }
+.toolbar input:focus, .toolbar select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(22,119,255,.12); }
+.btn { padding: 7px 15px; border: 1px solid #d5dde6; background: #fff; color: #33475b; border-radius: 6px; cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 2px 6px rgba(22,119,255,.22); }
+.btn.primary:hover { background: #4096ff; color: #fff; }
+.btn.sm { padding: 4px 11px; font-size: 13px; }
 .btn.danger { color: #d4380d; border-color: #ffa39e; }
 .btn.danger:hover { background: #fff1f0; }
 .btn:disabled { opacity: .5; cursor: default; }
 .tbl { width: 100%; border-collapse: collapse; }
-.tbl th, .tbl td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #f0f0f0; }
-.tbl th { color: #888; font-weight: normal; font-size: 13px; }
-.tbl tbody tr:nth-child(even) td { background: #fafbfc; }   /* 斑马纹：隔行浅底，长表格不串行 */
-.tbl tbody tr:hover td { background: #f0f6ff; }             /* 悬停高亮（写在斑马纹后，两行都生效） */
-.empty { color: #999; padding: 20px 0; text-align: center; }
-.hint { color: #999; font-size: 12px; }
-.mono { font-family: Consolas, monospace; }
-.lnk { color: #1677ff; cursor: pointer; text-decoration: none; }
+.tbl th, .tbl td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eef2f6; vertical-align: middle; }
+.tbl th { color: #6b7c90; font-weight: 600; font-size: 12px; letter-spacing: .3px; background: #f8fafc; white-space: nowrap; }
+.tbl tbody tr:nth-child(even) td { background: #fbfcfe; }   /* 淡斑马纹 */
+.tbl tbody tr:hover td { background: #f0f6ff; }             /* 悬停高亮 */
+.empty { color: #8593a4; padding: 36px 0; text-align: center; font-size: 14px; }
+.hint { color: var(--muted); font-size: 12px; }
+.mono { font-family: Consolas, "SF Mono", monospace; }
+.lnk { color: var(--accent); cursor: pointer; text-decoration: none; }
 .lnk.danger { color: #d4380d; }
-.st { display: inline-block; padding: 3px 12px; border-radius: 12px; font-size: 12px; background: #eee; }
+.st { display: inline-block; padding: 3px 11px; border-radius: 12px; font-size: 12px; font-weight: 500; white-space: nowrap; background: #eef1f5; color: #5d6b7c; }
 .st-已导入 { background: #e6f4ff; color: #1677ff; }
-.st-排版中 { background: #fff7e6; color: #d48806; }
-.st-已出料单 { background: #f9f0ff; color: #722ed1; }
-.st-车间生产 { background: #fcffe6; color: #5b8c00; }
+.st-排版中 { background: #fff7e6; color: #c97a06; }
+.st-已出料单 { background: #fff3e0; color: #b86509; }
+.st-车间生产 { background: #e6fffb; color: #08979c; }
 .st-生产中 { background: #e6fffb; color: #08979c; }
-.st-开料完成 { background: #f6ffed; color: #389e0d; }
-.st-打包 { background: #fff0f6; color: #c41d7f; }
-.st-打包中 { background: #fff0f6; color: #c41d7f; }
-.st-已全部打包 { background: #fff1b8; color: #d48806; }
-.st-已发货 { background: #f6ffed; color: #389e0d; }
-.st-已取消 { background: #f5f5f5; color: #999; }
+.st-开料完成 { background: #f0f9eb; color: #389e0d; }
+.st-打包 { background: #f9f0ff; color: #7b34b8; }
+.st-打包中 { background: #f9f0ff; color: #7b34b8; }
+.st-已全部打包 { background: #fff7e6; color: #c97a06; }
+.st-已发货 { background: #f0f9eb; color: #389e0d; }
+.st-已取消 { background: #f2f4f7; color: #8b98a8; }
+
+/* ===== 概览统计卡（订单管理顶部） ===== */
+.ov-row { display: grid; grid-template-columns: repeat(3, minmax(220px, 1fr)); gap: 14px; margin-bottom: 16px; }
+@media (max-width: 1100px) { .ov-row { grid-template-columns: 1fr; } }
+.ov-card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 15px 18px; box-shadow: var(--shadow); cursor: pointer; transition: border-color .15s, transform .15s, box-shadow .15s; }
+.ov-card:hover { border-color: #9dc7ff; transform: translateY(-1px); box-shadow: 0 5px 16px rgba(22,119,255,.10); }
+.ov-card.on { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(22,119,255,.12); }
+.ov-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ov-title { font-size: 14px; font-weight: 600; color: #24384d; }
+.ov-num { font-size: 22px; font-weight: 700; color: #16283c; font-variant-numeric: tabular-nums; }
+.ov-sub { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.ov-sub b { color: #c96a08; font-weight: 600; }
+.ov-sub .ok { color: #389e0d; font-weight: 600; }
+.ov-list { font-size: 11px; color: #7a8a9c; line-height: 1.6; border-top: 1px dashed var(--line); padding-top: 7px; }
+.ov-list b { color: var(--accent); font-weight: 500; }
+
+/* 订单/开料排版长表：表头纵向吸顶 + 整表横向滚动 + 内容单行整齐 */
+#od-wrap { max-height: calc(100vh - 340px); min-height: 320px; overflow: auto; }
+#ns-wrap { max-height: 68vh; overflow: auto; }
+#od-tbl thead th, #ns-tbl thead th { position: sticky; top: 0; z-index: 3; box-shadow: 0 1px 0 #e8eef2; }
+#od-tbl td, #ns-tbl td { height: 56px; }
+#od-tbl td:nth-child(1), #ns-tbl td:nth-child(1), #ns-tbl td:nth-child(2) { white-space: nowrap; }
+/* 地址列：单行省略号 + 悬停看全文（title），固定布局靠 overflow 截断、自动布局靠 max-width，两种模式都不越界压邻居 */
+#od-tbl td:nth-child(4) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+#od-tbl td .ns-line, #od-tbl td[data-col="line"] { line-height: 1.45; }
+#od-tbl td:last-child, #ns-tbl td:last-child { white-space: nowrap; }
+#od-tbl td[data-act-ops], #od-tbl td:last-child a.lnk, #ns-tbl td.ns-ops a.lnk { display: inline-block; padding: 4px 10px; border: 1px solid #d5dde6; border-radius: 5px; background: #fff; margin-right: 4px; }
+#od-tbl td:last-child a.lnk:hover { border-color: var(--accent); color: var(--accent); background: #f5f9ff; }
+#od-tbl td .tag + .hint, #ns-tbl td .tag + .hint { display: block; margin-top: 4px; }
+
+/* 订单表「详情」整列冻结（Excel 冻结窗格效果）：左右滑动时操作列始终贴右缘可见 */
+#od-tbl thead th:last-child, #od-tbl tbody td:not([colspan]):last-child { position: sticky; right: 0; }
+#od-tbl thead th:last-child { z-index: 5; box-shadow: -1px 0 0 #e8eef2, 0 1px 0 #e8eef2, -8px 0 8px -8px rgba(7,23,41,.22); }
+#od-tbl tbody td:not([colspan]):last-child { z-index: 2; background: #fff; box-shadow: -8px 0 8px -8px rgba(7,23,41,.22); }
+#od-tbl tbody tr:nth-child(even) td:not([colspan]):last-child { background: #fbfcfe; }
+#od-tbl tbody tr:hover td:not([colspan]):last-child { background: #f0f6ff; }
+
+/* 页面副说明 + 淡蓝信息条（统一提示层级） */
+.page-sub { color: var(--muted); font-size: 13px; margin: -12px 0 16px; line-height: 1.6; }
+.info-bar { background: #eaf3ff; border: 1px solid #d6e6ff; color: #2b5aa8; border-radius: 8px; padding: 8px 14px; font-size: 13px; line-height: 1.6; margin-bottom: 14px; }
 
 /* ===== 排版图开料记录 ===== */
 .sh-card.cut { border-color: #52c41a; }
@@ -162,3 +210,40 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .pk-banner .mono { font-size:16px; }
 .pk-count { font-size:12px; color:#2f6fed; margin-left:8px; font-weight:normal; }
 .pk-count b { font-size:14px; }
+
+/* ===== 分拣打包选单页：表头吸顶 + 「进入打包」整列冻结 + 细进度条 ===== */
+#pk-list-wrap { max-height: calc(100vh - 340px); min-height: 300px; overflow: auto; }
+#pk-tbl thead th { position: sticky; top: 0; z-index: 3; box-shadow: 0 1px 0 #e8eef2; }
+#pk-tbl thead th:last-child, #pk-tbl tbody td:not([colspan]):last-child { position: sticky; right: 0; }
+#pk-tbl thead th:last-child { z-index: 5; box-shadow: -1px 0 0 #e8eef2, 0 1px 0 #e8eef2, -8px 0 8px -8px rgba(7,23,41,.22); }
+#pk-tbl tbody td:not([colspan]):last-child { z-index: 2; background: #fff; box-shadow: -8px 0 8px -8px rgba(7,23,41,.22); }
+#pk-tbl tbody tr:nth-child(even) td:not([colspan]):last-child { background: #fbfcfe; }
+#pk-tbl tbody tr:hover td:not([colspan]):last-child { background: #f0f6ff; }
+.pk-prog { min-width: 96px; }
+.pk-progbar { height: 4px; border-radius: 2px; background: #eef1f5; margin-top: 5px; overflow: hidden; }
+.pk-progbar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.pk-prog-done .pk-progbar i { background: #389e0d; }
+
+/* ===== 系统设置：横向 tab 条（参考同类后台布局） ===== */
+.st-tabs { display: flex; gap: 6px; border-bottom: 2px solid #dfe6ec; margin-bottom: 14px; flex-wrap: wrap; }
+.st-tab { border: none; background: none; padding: 9px 16px; font-size: 14px; cursor: pointer; color: #5a6a7a; border-radius: 8px 8px 0 0; transition: background .15s, color .15s; }
+.st-tab:hover { background: #eef2f6; color: #2a3a4a; }
+.st-tab.on { background: var(--accent); color: #fff; font-weight: 600; }
+.st-pane { display: none; }
+.st-pane.on { display: block; }
+
+/* ===== 侧栏底部「帮助」+ 弹出卡片 ===== */
+.help-anchor { position: relative; }
+.help-anchor .mi { font-size: 13px; }
+.help-anchor .mi.on::before { display: none; }
+.help-pop { position: absolute; bottom: 44px; left: 10px; width: 250px; background: #fff; color: var(--ink); border-radius: 12px; box-shadow: 0 10px 34px rgba(7,23,41,.28); padding: 10px 12px; display: none; z-index: 60; }
+.help-pop.open { display: block; }
+.help-pop::after { content: ''; position: absolute; bottom: -6px; left: 26px; width: 12px; height: 12px; background: #fff; transform: rotate(45deg); }
+.help-item { display: flex; gap: 10px; padding: 9px 8px; border-radius: 8px; cursor: pointer; }
+.help-item:hover { background: #f0f6ff; }
+.help-item .ico { font-size: 18px; line-height: 1.3; }
+.help-item b { font-size: 14px; color: #24384d; display: block; }
+.help-item span { font-size: 12px; color: #7a8a9c; line-height: 1.55; display: block; margin-top: 2px; }
+.help-dlg { width: 620px; max-width: 92vw; }
+.help-dlg h4 { font-size: 15px; margin: 12px 0 6px; color: #24384d; }
+.help-dlg p, .help-dlg li { font-size: 13px; color: #41546b; line-height: 1.8; }
