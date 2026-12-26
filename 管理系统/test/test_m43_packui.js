@@ -247,6 +247,9 @@ console.log('=== 7. 捆包标签打印模板守护 ===');
     '打印输出表格后直接跟页码行（无重复 5mm 空行把内容顶出标签）');
   ok(src.indexOf('明细 "+(pi+1)+"/"+bPages+"</div>")') >= 0 && src.indexOf('bPages>1?"<div class=\\"pgno\\">明细') < 0,
     '明细 x/y 每页都显示（含单页 1/1），无条件渲染在右下角，包数行不带明细');
+  ok(src.indexOf('var tLong=""') >= 0 && src.indexOf('document.getElementById("tMulti").textContent=tLong||"X"') >= 0 &&
+    src.indexOf('document.getElementById("tSingle").textContent=tLong||"X"') >= 0 && src.indexOf('Math.ceil(4*96/25.4)') >= 0,
+    '测量模板填最长真实标题（修旧版占位X少算一行标题高度致页码出框）+ 4mm 安全余量');
 }
 
 /* ===== 8. 水印缩放数值验证：绝不出标签（直接调用 bundleWatermark 纯函数） ===== */

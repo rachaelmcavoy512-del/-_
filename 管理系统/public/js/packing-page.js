@@ -660,11 +660,16 @@
       'function rowHtml(p){return "<tr><td>"+esc(p.area)+"</td><td>"+esc(p.name)+"</td><td>"+esc(p.size)+"</td><td class=\\"bc\\">"+esc(p.barcode)+"</td></tr>";}' +
       'function run(){' +
       'var D=window.__D__;' +
+      /* 测量模板必须填最长真实标题：旧版一直是占位「X」(一行)，长标题折成两行时多出约 6mm，
+         导致每页行数多算、整页内容超出标签，页码被顶到条码上或掉出标签外 */
+      'var tLong="";D.list.forEach(function(b){if((b.title||"").length>tLong.length)tLong=b.title;});' +
+      'document.getElementById("tMulti").textContent=tLong||"X";' +
+      'document.getElementById("tSingle").textContent=tLong||"X";' +
       'var allPanels=[];D.list.forEach(function(b){allPanels=allPanels.concat(b.panels);});' +
       'document.getElementById("bMulti").innerHTML=allPanels.map(rowHtml).join("");' +
       'var trs=document.getElementById("bMulti").querySelectorAll("tr");var maxRow=1;' +
       'for(var i=0;i<trs.length;i++){var h=trs[i].offsetHeight;if(h>maxRow)maxRow=h;}' +
-      'var safety=Math.ceil(2*96/25.4);' +
+      'var safety=Math.ceil(4*96/25.4);' +
       'document.getElementById("bMulti").innerHTML="";document.getElementById("bSingle").innerHTML="";' +
       'var Hpx=document.getElementById("probe").clientHeight;' +
       'var fixedMulti=document.getElementById("mMulti").offsetHeight;' +
