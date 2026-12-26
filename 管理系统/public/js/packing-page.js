@@ -628,8 +628,9 @@
          水印绝对居中、z-index 压在文字上层（细线只从字缝穿过，不挡阅读）；整串宽度硬约束等比缩，绝不出标签 */
       '.area-row{display:flex;align-items:flex-start;}' +
       '.wm{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;line-height:1;pointer-events:none;}' +
-      /* 明细页码：每页右下角都显示（单页=明细 1/1，多页=明细 x/y）；测量模板单页/多页都预留 5mm 空行，页码绝不与表格重叠，无底色 */
-      '.pgno{position:absolute;bottom:0;right:0;font-size:' + rowFs + 'mm;font-weight:bold;z-index:3;}' +
+      /* 明细页码：每页右下角都显示（单页=明细 1/1，多页=明细 x/y）；颜色调淡 #999 避免压条码时干扰扫码；
+         测量模板与打印输出都预留 5mm 空行，页码落在留白里，不再压住最后一行条码，无底色 */
+      '.pgno{position:absolute;bottom:0;right:0;font-size:' + rowFs + 'mm;font-weight:bold;color:#999;z-index:3;}' +
       '.body{flex:1;display:flex;flex-direction:column;position:relative;}' +
       '.row{font-size:' + rowFs + 'mm;line-height:1.4;margin:' + (0.7 * f).toFixed(1) + 'mm 0;word-break:break-all;position:relative;z-index:2;} .row b{display:inline-block;}' +
       'table{width:100%;border-collapse:collapse;margin-top:' + (1 * f).toFixed(1) + 'mm;font-size:' + tblFs + 'mm;table-layout:fixed;position:relative;z-index:2;}' +
@@ -671,6 +672,8 @@
       'var perMulti=Math.max(1,Math.floor((Hpx-fixedMulti-safety)/maxRow));' +
       'var perSingle=Math.max(1,Math.floor((Hpx-fixedSingle-safety)/maxRow));' +
       'var head="<thead><tr><th style=\\"width:22%\\">区域</th><th style=\\"width:34%\\">名称</th><th style=\\"width:18%\\">尺寸</th><th style=\\"width:26%\\">条码</th></tr></thead>";' +
+      /* 与测量模板一致的 5mm 底部留白：页码落在留白内，绝不压最后一行条码 */
+      'var pgap="<div style=\\"height:"+(5*D.f).toFixed(1)+"mm\\"></div>";' +
       'var pages=[];' +
       'D.list.forEach(function(b){' +
       'var N=b.panels.length,bPages,per;' +
@@ -681,7 +684,7 @@
       'if(bPages===1&&b.customer)info+="<div class=\\"row\\"><b>客户:</b>"+esc(b.customer)+"</div>";' +
       'info+="<div class=\\"row\\"><b>包数:</b>第"+b.packNo+"包　板件："+b.panelCount+"件</div>";' +
       /* 中央水印：outer 侧已算好宽度硬约束的 SVG（含细线空心），直接压在 body 内文字上层 */
-      'pages.push("<div class=\\"label\\"><div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\">"+(b.wm?b.wm.svg:"")+"<div class=\\"area-row\\"><div class=\\"ar-l\\">"+info+"</div></div><table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table>"+("<div class=\\"pgno\\">明细 "+(pi+1)+"/"+bPages+"</div>")+"</div></div>");' +
+      'pages.push("<div class=\\"label\\"><div class=\\"title\\">"+esc(b.title)+"</div><div class=\\"body\\">"+(b.wm?b.wm.svg:"")+"<div class=\\"area-row\\"><div class=\\"ar-l\\">"+info+"</div></div><table>"+head+"<tbody>"+slice.map(rowHtml).join("")+"</tbody></table>"+pgap+("<div class=\\"pgno\\">明细 "+(pi+1)+"/"+bPages+"</div>")+"</div></div>");' +
       '}' +
       '});' +
       'if(pages.length>0)pages[pages.length-1]=pages[pages.length-1].replace("<div class=\\"label\\">","<div class=\\"label last\\">");' +
