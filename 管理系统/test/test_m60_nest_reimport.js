@@ -64,9 +64,11 @@ async function main() {
   ok(sup.savedState.checklistFileId === 11 && sup.savedState.groups.some(g => g.parts.some(p => p.name === '老板件') === false),
     '确认后重新导入新清单并更新 checklistFileId=11');
 
+  /* M1-74（用户 2026-12-26 确认，订单 261226-293 事故）：清单更新检测从「仅补单」推广到全部单型——
+     正单（import）清单版本变化同样弹窗询问（此前正单不提示，排版沿用旧分组致数据校验 33 处不一致）。 */
   const normal = await scenario('import');
-  ok(normal.confirmCalls === 0, '正单同样场景不弹窗、不重导（零影响）');
-  ok(normal.savedState.checklistFileId === 10, '正单沿用已保存排版项目');
+  ok(normal.confirmCalls === 1, 'M1-74：正单清单版本变化同样弹窗询问（旧口径=不弹窗，已按新规则更新）');
+  ok(normal.savedState.checklistFileId === 11, 'M1-74：正单确认后同样重导并更新 checklistFileId=11');
 
   console.log('\n=== 结果：' + pass.length + ' 过 / ' + fail.length + ' 挂 ===');
   process.exit(fail.length ? 1 : 0);

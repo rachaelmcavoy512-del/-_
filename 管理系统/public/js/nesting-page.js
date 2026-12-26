@@ -519,14 +519,20 @@
     renderRouteBanner();   /* M1-53：恢复云端项目后刷新回写黄条（未回写队列随项目持久化） */
     if (!state.groups.length) autoImport(d);
     else {
-      /* M1-60 补单标准清单更新检测（仅补单，正单零影响）：
-         补单明细变更后会重新生成标准清单 checklist；若最新版本与当前排版对应的版本不同，
-         弹窗问是否重新导入（会清空当前排版），避免悄悄改掉已排好的板。 */
+      /* M1-74 标准清单更新检测（用户 2026-12-26 确认，订单 261226-293 事故）：推广到全部单型。
+         M1-60 只检测补单（source==='manual'），导入单（一键导入创建）第二次上传清单后进排版
+         无任何提示——排版继续按旧清单的产线分组（雕刻机组还在），「一键排版全部」只重排
+         现有组内板件不重建去向，数据校验才暴露「清单=电子锯 实际=雕刻机」33 件不一致。
+         现在：当前排版对应的 checklist 版本 ≠ 最新 checklist → 弹窗问是否重新导入
+         （会清空当前排版按新清单重建分组）；取消=保持现状（数据校验继续兜底提醒）。 */
       const latestCheck = (d.files || []).find(f => f.kind === 'checklist');
-      if (order.source === 'manual' && latestCheck) {
+      if (latestCheck) {
         if (state.checklistFileId && state.checklistFileId !== latestCheck.id) {
-          if (confirm('这张补单的标准清单已更新（开料尺寸 / 开料去向可能变化）。\n是否重新导入排版？重新导入会清空当前排版结果。\n\n点「取消」继续沿用当前排版项目。')) {
+          const singleName = order.source === 'manual' ? '这张补单' : '这张订单';
+          if (confirm(singleName + '的标准清单已更新（开料尺寸 / 开料去向可能变化）。\n是否重新导入排版？重新导入会清空当前排版结果，按最新清单重建。\n\n点「取消」继续沿用当前排版项目。')) {
             autoImport(d);
+          } else {
+            toast('提示：当前排版仍基于旧版清单，与最新清单可能不一致——可点「✓数据校验」查看明细', 1);
           }
         } else if (!state.checklistFileId) {
           state.checklistFileId = latestCheck.id; dirty = true; save();
