@@ -2,7 +2,7 @@
  * 分拣打包模块（M5 Phase2 v2）—— 工厂管理系统内置版
  * 对标老打包软件（Dabao V32）功能全集：
  *   扫码打包（扫码记录/部分数量/模糊匹配/语音/蜂鸣）
- *   打捆包装（自动打捆按层数/手动打捆自定义捆号/编辑捆/撤销捆/纸皮计算/利用率）
+ *   M1-77 起「打捆包装」页合并入「扫码打包」：订单信息条（五金/备注/解锁）+ 已打捆旁导出清单
  *   板件管理（搜索/筛选/编辑/手工加板/删板/单张与批量标签）
  *   标签报表（订单汇总/捆包明细/批量打印全部标签）
  *   系统设置（纸皮尺寸/每捆层数/捆包标签尺寸）
@@ -50,7 +50,6 @@
   let myRole = '';
   const PK_FE_VERSION = (typeof window !== 'undefined' && window.FMS_FE_VERSION) || '200m21';   // 前端版本号：页头可见，用于排查浏览器缓存（旧页面会显示旧号）
   const fstateScan = { conds: [], logic: 'and' };      // 扫码页多条件筛选状态（切页保留）
-  const fstatePacking = { conds: [], logic: 'and' };   // 打捆包装页筛选状态
   const fstateBundle = { conds: [], logic: 'and' };    // M1-75：已打捆列表「查板件在哪一捆」筛选状态
   const VOICE_KEY = 'fms_pack_voice';
   try { voiceOn = localStorage.getItem(VOICE_KEY) !== '0'; } catch (e) { }
@@ -880,7 +879,6 @@
 
   const TABS = [
     { key: 'scan', icon: '🔍', label: '扫码打包' },
-    { key: 'packing', icon: '📦', label: '打捆包装' },
     { key: 'panels', icon: '🗂', label: '板件管理' },
     { key: 'labels', icon: '🔖', label: '标签报表' },
     { key: 'settings', icon: '⚙️', label: '系统设置' },
@@ -909,8 +907,7 @@
       b.onclick = () => { tab = b.getAttribute('data-tab'); renderShell(); };
     });
     const body = $('pk-body');
-    if (tab === 'scan') renderScan(body);
-    else if (tab === 'packing') renderPacking(body);
+    if (tab === 'scan' || tab === 'packing') renderScan(body);   // M1-77：旧「打捆包装」tab 已合并，回退扫码页
     else if (tab === 'panels') renderPanelsTab(body);
     else if (tab === 'labels') renderLabelsTab(body);
     else if (tab === 'settings') renderSettingsTab(body);
@@ -933,9 +930,24 @@
       '<button class="np-btn" id="pk-bulkscan">⚡ 一键扫码</button>' +
       '<button class="np-btn" id="pk-import">⬆ 导入打包板件</button>' +
       '</div>' +
+      '<div class="card pk-infobar">' +
+      '<div class="pk-infoline"><b>📌 订单信息</b>' +
+      '五金：<button class="np-btn sm' + (meta.hardware_status !== '五金打包完成' ? ' pri' : '') + '" id="pk-hw-no">未完成</button>' +
+      '<button class="np-btn sm' + (meta.hardware_status === '五金打包完成' ? ' pri' : '') + '" id="pk-hw-ok">五金打包完成</button>' +
+      '<span style="flex:1"></span>' +
+      (meta.locked === 1
+        ? '<span class="tag red">🔒 已锁定</span>' + (myRole === 'admin' ? '<button class="np-btn sm" id="pk-unlock">🔓 解锁</button>' : '<span class="hint">解锁需管理员</span>')
+        : '') +
+      '</div>' +
+      '<div class="pk-remarkbar' + (meta.packing_remark ? '' : ' empty') + '" id="pk-remarkview">' +
+      (meta.packing_remark
+        ? '<b>📢 打包备注：</b><span>' + esc(meta.packing_remark) + '</span>'
+        : '<span class="hint">📢 暂无打包备注（给车间打包员看的特殊信息）</span>') +
+      '<span style="flex:1"></span><a class="lnk" id="pk-remark-edit">' + (meta.packing_remark ? '✏️ 修改' : '✏️ 添加备注') + '</a></div>' +
+      '</div>' +
       '<div id="pk-scanbanner" class="pk-banner" style="display:none"></div>' +
       '<div class="pk-layout">' +
-      '<div class="pk-left"><h3>待打包板件 <a class="lnk" id="pk-cols" style="font-size:12px">⚙ 列设置</a></h3>' +
+      '<div class="pk-left"><h3>待打包板件 <a class="lnk" id="pk-cols" style="font-size:12px">⚙ 列设置</a> <button class="np-btn sm" id="pk-exportpending" style="margin-left:6px">⬇ 下载清单</button></h3>' +
       '<div class="toolbar"><input id="pk-kw" placeholder="搜名称/柜体/条码" style="width:180px"><select id="pk-cab"><option value="">全部柜体</option></select>' +
       '<label class="hint">打包人 <input id="pk-packer" value="' + esc(packer) + '" list="pk-packerlist" style="width:90px"></label>' +
       '<datalist id="pk-packerlist">' + packersHistory().map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
@@ -945,7 +957,8 @@
       '<div class="pk-right">' +
       '<h3>📝 扫码记录（本次作业）<span id="pk-entcount" class="pk-count"></span></h3><div class="card" id="pk-entries" style="max-height:20vh;overflow:auto"></div>' +
       '<h3>📋 本捆（待成捆）<span id="pk-draftcount" class="pk-count"></span></h3><div class="card" id="pk-draftbox"></div>' +
-      '<h3>✅ 已打捆</h3><div id="pk-bundlefilter"></div><div class="card" id="pk-bundlebox" style="max-height:30vh;overflow:auto"></div>' +
+      '<div class="pk-bundletitle"><h3>✅ 已打捆</h3><span style="flex:1"></span><button class="np-btn sm" id="pk-exportlist">⬇ 导出打包清单 Excel</button></div>' +
+      '<div id="pk-bundlefilter"></div><div class="card" id="pk-bundlebox" style="max-height:30vh;overflow:auto"></div>' +
       '</div></div>';
     const cabs = Array.from(new Set(panels.map(p => p.cabinet).filter(Boolean)));
     $('pk-cab').innerHTML = '<option value="">全部柜体</option>' + cabs.map(c => '<option>' + esc(c) + '</option>').join('');
@@ -969,8 +982,22 @@
     $('pk-import').onclick = () => importDialog();
     $('pk-bulkscan').onclick = bulkScanFiltered;
     $('pk-cols').onclick = () => colConfigModal(() => renderPending());
+    $('pk-exportpending').onclick = exportPendingList;
     $('pk-kw').oninput = () => renderPending();
     $('pk-cab').onchange = () => renderPending();
+    // 订单信息条：五金/解锁/打包备注（迁入自原「打捆包装」页，备注常驻醒目黄条）
+    $('pk-hw-no').onclick = () => saveMeta({ hardware_status: '五金未完成' });
+    $('pk-hw-ok').onclick = () => saveMeta({ hardware_status: '五金打包完成' });
+    const unlockBtn = $('pk-unlock');
+    if (myRole === 'admin' && unlockBtn) {
+      unlockBtn.onclick = async () => {
+        if (!confirm('确定解锁该订单的打包数据？解锁后可修改。')) return;
+        await saveMeta({ unlock: 1 });
+        toast('已解锁');
+      };
+    }
+    $('pk-remark-edit').onclick = openRemarkEdit;
+    $('pk-exportlist').onclick = exportPackingList;
     renderFilterBar('pk-filterbox', fstateScan, () => renderPending());
     renderFilterBar('pk-bundlefilter', fstateBundle, () => renderBundles());
     renderPending();
@@ -978,6 +1005,19 @@
     renderDraft();
     renderBundles();
     const si = $('pk-scan'); if (si) si.focus();
+  }
+  /* 打包备注原地编辑：不重建整页，保存后由 saveMeta→renderShell 恢复醒目常显状态 */
+  function openRemarkEdit() {
+    const box = $('pk-remarkview');
+    if (!box) return;
+    box.className = 'pk-remarkbar';
+    box.innerHTML = '<b>📢 打包备注：</b><input id="pk-remark-input" value="' + esc(meta.packing_remark || '') +
+      '" style="flex:1;min-width:160px" placeholder="填写给车间打包员看的特殊信息">' +
+      '<button class="np-btn sm pri" id="pk-remark-save">保存</button> <button class="np-btn sm" id="pk-remark-cancel">取消</button>';
+    const inp = $('pk-remark-input');
+    if (inp) inp.focus();
+    $('pk-remark-save').onclick = () => saveMeta({ packing_remark: inp.value.trim() });
+    $('pk-remark-cancel').onclick = () => renderShell();
   }
   function renderEntries() {
     const box = $('pk-entries');
@@ -1065,6 +1105,13 @@
       if (d.locked) toast('🎉 本订单板件已全部打包完成，订单已自动锁定（管理员可解锁）');
       else if (allDone()) { toast('🎉 本订单板件已全部打包完成！'); speak('这个订单，全部打包完成'); }
       if (confirm('打印第 ' + d.bundle.bundle_no + ' 捆的捆包标签？')) printBundleLabels([d.bundle]);
+      /* M1-77：打完最后一捆时主动提醒核对五金，防车间漏五金 */
+      if ((d.locked || allDone()) && meta.hardware_status !== '五金打包完成') {
+        setBanner('warn', '⚠️ 本单板件已全部打包完成，但「五金」仍标为未完成，请核对五金是否齐备');
+        if (confirm('⚠️ 本订单板件已全部打包完成，但「五金」仍标为未完成。\n请核对五金是否齐备：点「确定」标记为「五金打包完成」，点「取消」保持未完成。')) {
+          await saveMeta({ hardware_status: '五金打包完成' });
+        }
+      }
     } catch (e) { setBanner('err', '✖ ' + esc(e.message)); toast(e.message, 1); playBeep('err'); }
   }
   /* 勾选打印已随扫码页取消勾选框而移除（批量打印走「标签报表」页签） */
@@ -1222,7 +1269,7 @@
   function renderBundles() {
     const box = $('pk-bundlebox');
     if (!box) return;
-    if (!bundles.length) { box.innerHTML = '<p class="hint">还没有打好捆。到「打捆包装」页可以自动/手动打捆。</p>'; return; }
+    if (!bundles.length) { box.innerHTML = '<p class="hint">还没有打好捆。扫码计入板件后点「✅ 完成打捆」。</p>'; return; }
     const querying = hasBundleQuery();
     const hits = querying ? queryBundledPanels() : [];
     let html = '';
@@ -1297,56 +1344,7 @@
     printPanelLabels(rows);
   }
 
-  /* ================= 打捆包装 ================= */
-  function utilization(cbL, cbW) {
-    const sheetL = Number(settings.cardboard_length) || 2500, sheetW = Number(settings.cardboard_width) || 1200;
-    if (sheetL <= 0 || sheetW <= 0 || !cbL || !cbW) return 0;
-    return Math.round((cbL * cbW) / (sheetL * sheetW) * 10000) / 100;
-  }
-  function renderPacking(body) {
-    body.innerHTML = '<div class="card pk-metabar">' +
-      '<b>订单信息</b>　' +
-      '五金：<button class="np-btn sm' + (meta.hardware_status !== '五金打包完成' ? ' pri' : '') + '" id="pk-hw-no">未完成</button>' +
-      '<button class="np-btn sm' + (meta.hardware_status === '五金打包完成' ? ' pri' : '') + '" id="pk-hw-ok">五金打包完成</button>　' +
-      '打包备注：<input id="pk-remark" value="' + esc(meta.packing_remark || '') + '" style="width:220px">' +
-      '<button class="np-btn sm" id="pk-remark-save">保存</button>' +
-      '<span style="flex:1"></span>' +
-      (meta.locked === 1
-        ? '<span class="tag red">🔒 已锁定</span>' + (myRole === 'admin' ? '<button class="np-btn sm" id="pk-unlock">🔓 解锁</button>' : '<span class="hint">解锁需管理员</span>')
-        : '<span class="hint">未锁定</span>') +
-      '</div>' +
-      '<div class="np-toolbar">' +
-      '<button class="np-btn pri" id="pk-autobundle">⚡ 自动打捆（每捆最多 ' + esc(settings.max_layers) + ' 层）</button>' +
-      '<button class="np-btn" id="pk-manualbundle">✋ 手动打捆（勾选后）</button>' +
-      '<button class="np-btn" id="pk-printallbundles">🖨 批量打印全部捆包标签</button>' +
-      '<button class="np-btn" id="pk-exportlist">⬇ 导出打包清单 Excel</button>' +
-      '<span class="hint">自动打捆：按面积从大到小（大板在下小板在上），每捆最多 N 层。</span>' +
-      '</div>' +
-      '<div class="pk-layout"><div class="pk-left"><h3>待打包板件（勾选后手动打捆） <a class="lnk" id="pk-cols2" style="font-size:12px">⚙ 列设置</a></h3>' +
-      '<div id="pk-filterbox2"></div>' +
-      '<div class="card" style="max-height:52vh;overflow:auto"><table class="tbl" id="pk-ptbl2"><thead id="pk-pthead2"><tr></tr></thead><tbody></tbody></table></div></div>' +
-      '<div class="pk-right"><h3>✅ 捆包列表</h3><div class="card" id="pk-bundlebox2" style="max-height:52vh;overflow:auto"></div></div></div>';
-    $('pk-hw-no').onclick = () => saveMeta({ hardware_status: '五金未完成' });
-    $('pk-hw-ok').onclick = () => saveMeta({ hardware_status: '五金打包完成' });
-    $('pk-remark-save').onclick = () => saveMeta({ packing_remark: $('pk-remark').value.trim() });
-    // 解锁按钮只在锁定时渲染——必须判空再绑，否则 admin 一进未锁定订单就 TypeError 中断整页绑定
-    const unlockBtn = $('pk-unlock');
-    if (myRole === 'admin' && unlockBtn) {
-      unlockBtn.onclick = async () => {
-        if (!confirm('确定解锁该订单的打包数据？解锁后可修改。')) return;
-        await saveMeta({ unlock: 1 });
-        toast('已解锁');
-      };
-    }
-    $('pk-autobundle').onclick = autoBundle;
-    $('pk-manualbundle').onclick = manualBundleDialog;
-    $('pk-printallbundles').onclick = () => { if (bundles.length) printBundleLabels(bundles); else toast('还没有捆包', 1); };
-    $('pk-exportlist').onclick = exportPackingList;
-    $('pk-cols2').onclick = () => colConfigModal(() => renderPendingTable2());
-    renderFilterBar('pk-filterbox2', fstatePacking, () => renderPendingTable2());
-    renderPendingTable2();
-    renderBundles2();
-  }
+  /* ================= 订单元信息（五金/备注/锁定） ================= */
   async function saveMeta(fields) {
     try {
       const d = await api('/api/pack/meta/' + orderId, { method: 'PUT', json: fields });
@@ -1354,76 +1352,6 @@
       renderShell();
       toast('已保存');
     } catch (e) { toast(e.message, 1); }
-  }
-  function renderPendingTable2() {
-    const list = filterPanels(fstatePacking, panels.filter(p => p.status !== '已打包')).slice().sort((a, b) => b.L * b.W - a.L * a.W);
-    const cols = loadVisibleCols().map(k => PK_COL_DEFS.find(d => d.key === k)).filter(Boolean);
-    const table = $('pk-ptbl2');
-    if (table) renderColsHead(table, cols, '面积');
-    const tb = $('pk-ptbl2').querySelector('tbody');
-    if (!list.length) { tb.innerHTML = '<tr><td colspan="' + (cols.length + 2) + '" class="empty">' + (allDone() ? '🎉 全部打包完成！' : '没有待打包板件') + '</td></tr>'; return; }
-    tb.innerHTML = list.map(p => {
-      return '<tr><td><input type="checkbox" class="pk2-chk" data-id="' + p.id + '"></td>' +
-        cols.map(c => '<td class="' + (c.key === 'panel_no' || c.key === 'qrcode' || c.key === 'barcode' || c.key === 'L' || c.key === 'W' || c.key === 'T' || c.key === 'qty' ? 'mono' : '') + '">' + esc(String(c.get(p))) + '</td>').join('') +
-        '<td class="mono">' + (p.L * p.W) + '</td></tr>';
-    }).join('');
-  }
-  function selectedPending() {
-    const sel = main.querySelectorAll('.pk2-chk:checked');
-    const ids = Array.prototype.map.call(sel, c => parseInt(c.getAttribute('data-id'), 10));
-    return panels.filter(p => ids.includes(p.id) && p.status !== '已打包');
-  }
-  async function autoBundle() {
-    const pending = panels.filter(p => p.status !== '已打包');
-    if (!pending.length) { toast('没有待打包的板件', 1); return; }
-    const maxLayers = parseInt(prompt('每捆最多几层？（大板在下小板在上）', settings.max_layers), 10);
-    if (!maxLayers || maxLayers <= 0) return;
-    const sorted = pending.slice().sort((a, b) => b.L * b.W - a.L * a.W);
-    const groups = [];
-    let cur = [];
-    sorted.forEach(p => {
-      const remain = p.qty - p.packed_qty;
-      cur.push({ panel: p, qty: remain });
-      if (cur.length >= maxLayers) { groups.push(cur); cur = []; }
-    });
-    if (cur.length) groups.push(cur);
-    if (!confirm('将创建 ' + groups.length + ' 捆（共 ' + sorted.length + ' 种板件）。确定？')) return;
-    let done = 0;
-    for (const g of groups) {
-      try {
-        await api('/api/orders/' + orderId + '/bundles', {
-          method: 'POST',
-          json: { items: g.map(x => ({ panelId: x.panel.id, qtyIn: x.qty })), packer: '自动打捆' },
-        });
-        done++;
-      } catch (e) { toast('第 ' + (done + 1) + ' 捆失败：' + e.message, 1); break; }
-    }
-    playBeep('ok');
-    speak('自动打捆完成，共' + done + '捆');
-    await refresh();
-    toast('自动打捆完成：' + done + ' 捆');
-  }
-  function manualBundleDialog() {
-    const sel = selectedPending();
-    if (!sel.length) { toast('先勾选要打捆的板件', 1); return; }
-    const count = sel.reduce((s, p) => s + (p.qty - p.packed_qty), 0);
-    openModal('手动打捆（' + sel.length + ' 种板件 / ' + count + ' 块）', '<div class="pk-form">' +
-      '<label>捆号（留空=自动顺延）<input id="mb-no" placeholder="如 5"></label>' +
-      '<label>打包人<input id="mb-packer" value="' + esc(packer) + '"></label>' +
-      '<div class="pk-form-note">' + sel.map(p => esc((p.panel_no || p.pid) + ' ' + p.name + ' ×' + (p.qty - p.packed_qty))).join('、') + '</div>' +
-      '</div>', async () => {
-      const bundleNo = parseInt($('mb-no').value, 10) || 0;
-      const pk = $('mb-packer').value.trim();
-      packer = pk || packer;
-      await api('/api/orders/' + orderId + '/bundles', {
-        method: 'POST',
-        json: { items: sel.map(p => ({ panelId: p.id, qtyIn: p.qty - p.packed_qty })), packer: pk || '手动', bundleNo: bundleNo },
-      });
-      playBeep('ok');
-      await refresh();
-      toast('打捆成功');
-      closeModal();
-    });
   }
   function editBundleDialog(b) {
     const items = JSON.parse(b.panels_json || '[]');
@@ -1492,45 +1420,13 @@
     renderFilterBar('pkEdRf', editBundleDialog.fsR, renderLists);
   }
   async function removeBundle(b) {
-    if (meta.locked === 1) { toast('订单已锁定，撤销捆包请先在「打捆包装」页解锁（管理员）', 1); return; }
+    if (meta.locked === 1) { toast('订单已锁定，撤销捆包请点顶部「🔓 解锁」按钮（管理员）', 1); return; }
     if (!confirm('确定删除捆包 ' + bundleNoStr(b.bundle_no) + ' 吗？捆内板件将恢复为待打包。')) return;
     await api('/api/bundles/' + b.id, { method: 'DELETE' });
     playBeep('warn');
     await refresh();
     toast('已撤销 ' + bundleNoStr(b.bundle_no));
   }
-  function renderBundles2() {
-    const box = $('pk-bundlebox2');
-    if (!bundles.length) { box.innerHTML = '<p class="hint">还没有捆包。</p>'; return; }
-    const totalCb = bundles.reduce((s, b) => s + b.cb_L * b.cb_W, 0);
-    box.innerHTML = '<p class="hint" style="margin:0 0 8px">共 ' + bundles.length + ' 捆 · 纸皮总面积 <b>' + (Math.round(totalCb / 1000000 * 1000) / 1000) + '</b> ㎡</p>' +
-      bundles.slice().sort((a, b) => b.bundle_no - a.bundle_no).map(b => {
-        const items = JSON.parse(b.panels_json || '[]');
-        const count = items.reduce((s, x) => s + x.qtyIn, 0);
-        return '<div class="bundle-card" data-id="' + b.id + '" style="border:1px solid #d0d8e0;border-radius:8px;padding:8px 10px;margin-bottom:8px">' +
-          '<div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:16px">' + bundleNoStr(b.bundle_no) + '</b>' +
-          '<span class="hint">' + count + ' 块 · ' + b.L + '×' + b.W + '×' + b.H + ' · 纸皮 ' + b.cb_L + '×' + b.cb_W + '（' + utilization(b.cb_L, b.cb_W) + '%）</span>' +
-          '<span style="flex:1"></span><span class="hint">' + esc(b.packer || '') + '</span></div>' +
-          '<div class="hint" style="margin-top:2px">' + items.slice(0, 8).map(x => esc((x.panelNo || x.name) + '×' + x.qtyIn)).join('、') + (items.length > 8 ? ' 等 ' + items.length + ' 种' : '') + '</div>' +
-          '<div style="margin-top:6px">' +
-          '<a class="lnk" data-bact="label">🖨 捆包标签</a> ' +
-          '<a class="lnk" data-bact="panelslabel">🔖 板件标签</a> ' +
-          '<a class="lnk" data-bact="edit">编辑</a> ' +
-          '<a class="lnk" data-bact="del" style="color:#d4380d">撤销</a></div></div>';
-      }).join('');
-    box.querySelectorAll('[data-bact]').forEach(a => {
-      const bid = parseInt(a.closest('.bundle-card').getAttribute('data-id'), 10);
-      const b = bundles.find(x => x.id === bid);
-      const act = a.getAttribute('data-bact');
-      a.onclick = async () => {
-        if (act === 'label') return printBundleLabels([b]);
-        if (act === 'panelslabel') return printBundlePanelLabels(b);
-        if (act === 'del') return removeBundle(b);
-        if (act === 'edit') return editBundleDialog(b);
-      };
-    });
-  }
-
   /* ================= 板件管理 ================= */
   function renderPanelsTab(body) {
     body.innerHTML = '<div class="np-toolbar">' +
@@ -1848,6 +1744,24 @@
     XLSX.writeFile(wb, (order.order_no || '订单') + '_打包板件.xlsx');
     toast('板件已导出');
   }
+  /* M1-77：扫码打包「待打包板件」随时下载清单（按当前筛选，全字段 + 待打包数量） */
+  function exportPendingList() {
+    const list = filteredPending();
+    if (!list.length) { toast('没有可下载的待打包板件', 1); return; }
+    const cols = PK_COL_DEFS;
+    const aoa = [cols.map(c => c.label).concat(['待打包数量'])].concat(
+      list.map(p => cols.map(c => c.get(p)).concat([p.qty - p.packed_qty])));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '待打包板件');
+    XLSX.writeFile(wb, (order.order_no || '订单') + '_待打包清单.xlsx');
+    toast('已下载待打包清单（' + list.length + ' 种）');
+  }
+  function pendingExportAoa(list) {
+    const cols = PK_COL_DEFS;
+    return [cols.map(c => c.label).concat(['待打包数量'])].concat(
+      list.map(p => cols.map(c => c.get(p)).concat([p.qty - p.packed_qty])));
+  }
 
   /* ---------------- 弹窗 ---------------- */
   function openModal(title, html, onOk, opts) {
@@ -1884,9 +1798,10 @@
       renderScan, renderPending, renderEntries, renderDraft, renderBundles, setBanner, voiceTemplate, buildSpeakText, decEntry,
       bundleAreaDigits, bundleRowsOf, exportPackingList, bundleLabelPayloads, bundleWatermark,
       bundleItemAsPanel, queryBundledPanels, hasBundleQuery, fstateBundle, enterOrder, importFromAttachment,
-      renderPanelsTab, renderPanelsRows,
+      renderShell, renderPanelsTab, renderPanelsRows, exportPendingList, pendingExportAoa, openRemarkEdit, finishDraft, filteredPending, TABS,
       setState(o) {
         if (o.myRole !== undefined) myRole = o.myRole;
+        if (o.fstateScan) { fstateScan.conds = o.fstateScan.conds || []; fstateScan.logic = o.fstateScan.logic || 'and'; }
         if (o.panels) panels = o.panels;
         if (o.bundles) bundles = o.bundles;
         if (o.meta) meta = o.meta;
