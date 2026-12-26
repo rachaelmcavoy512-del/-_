@@ -276,8 +276,11 @@ function migrate() {
     hardware_status TEXT NOT NULL DEFAULT '五金未完成',
     packing_remark TEXT NOT NULL DEFAULT '',
     locked INTEGER NOT NULL DEFAULT 0,
-    manual_unlock INTEGER NOT NULL DEFAULT 0
+    manual_unlock INTEGER NOT NULL DEFAULT 0,
+    checklist_file_id INTEGER NOT NULL DEFAULT 0   -- M1-75：打包板件对应的清单附件版本（进打包前检测清单是否更新）
   );`);
+  // 老库升级：pack_meta 补 checklist_file_id（已存在则跳过）
+  try { db.exec('ALTER TABLE pack_meta ADD COLUMN checklist_file_id INTEGER NOT NULL DEFAULT 0;'); } catch (e) { /* 列已存在 */ }
 
   // 老库升级：orders 补 cut_stats（M1-13 开料进度统计：保存排版项目时服务端算好存进来，订单列表直接显示不用逐单解析项目JSON）
   try { db.exec("ALTER TABLE orders ADD COLUMN cut_stats TEXT NOT NULL DEFAULT '';"); } catch (e) { /* 列已存在 */ }

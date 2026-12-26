@@ -672,13 +672,26 @@ route('POST', '/api/orders/:id/panels/import', {}, async (req, res, p, body, ses
     });
   });
   // 清单头部信息（订单名/设计师）→ pack_meta，标签与捆包标题用
-  const meta = body.meta || {};  db.prepare(`INSERT INTO pack_meta (order_id, order_name_src, designer) VALUES (?,?,?)
+  // M1-75：同时记录本次导入对应的清单附件版本，供进打包前检测"清单是否已更新"
+  const meta = body.meta || {};
+  const ckId = Math.max(0, parseInt(body.checklistFileId, 10) || 0);
+  db.prepare(`INSERT INTO pack_meta (order_id, order_name_src, designer, checklist_file_id) VALUES (?,?,?,?)
     ON CONFLICT(order_id) DO UPDATE SET order_name_src = CASE WHEN excluded.order_name_src != '' THEN excluded.order_name_src ELSE pack_meta.order_name_src END,
-    designer = CASE WHEN excluded.designer != '' THEN excluded.designer ELSE pack_meta.designer END`)
-    .run(oid, esc(meta.orderName || ''), esc(meta.designer || ''));
+    designer = CASE WHEN excluded.designer != '' THEN excluded.designer ELSE pack_meta.designer END,
+    checklist_file_id = CASE WHEN excluded.checklist_file_id > 0 THEN excluded.checklist_file_id ELSE pack_meta.checklist_file_id END`)
+    .run(oid, esc(meta.orderName || ''), esc(meta.designer || ''), ckId);
   DB.addAudit(sess.user_id, sess.username, 'pack-import', '订单 ' + o.order_no + ' 打包板件导入：新增 ' + added + '，刷新字段 ' + updated);
   packAutoLock(db, oid);   // 重新导入可能使全部板件打包完成（或从完成变未完成），联动锁定状态
   json(res, 200, { added: added, updated: updated, skipped: 0 });
+});
+/* M1-75：老打包数据静默补记清单版本（不改任何板件/进度，避免老单首次进打包误报"清单已更新"） */
+route('POST', '/api/orders/:id/pack-checklist-version', {}, async (req, res, p, body) => {
+  const db = DB.get();
+  const oid = parseInt(p.id, 10);
+  const ckId = Math.max(0, parseInt(body && body.checklistFileId, 10) || 0);
+  packMetaGet(db, oid);
+  db.prepare('UPDATE pack_meta SET checklist_file_id = ? WHERE order_id = ?').run(ckId, oid);
+  json(res, 200, { ok: true, checklistFileId: ckId });
 });
 /* 扫码/勾选板件 → 计入本捆（服务端暂存），成捆时才生成捆包。暂存放在 pack_bundles 的 bundle_no=0 草稿捆 */
 function draftGet(db, oid) {

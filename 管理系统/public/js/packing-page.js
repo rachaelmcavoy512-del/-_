@@ -51,6 +51,7 @@
   const PK_FE_VERSION = (typeof window !== 'undefined' && window.FMS_FE_VERSION) || '200m21';   // 前端版本号：页头可见，用于排查浏览器缓存（旧页面会显示旧号）
   const fstateScan = { conds: [], logic: 'and' };      // 扫码页多条件筛选状态（切页保留）
   const fstatePacking = { conds: [], logic: 'and' };   // 打捆包装页筛选状态
+  const fstateBundle = { conds: [], logic: 'and' };    // M1-75：已打捆列表「查板件在哪一捆」筛选状态
   const VOICE_KEY = 'fms_pack_voice';
   try { voiceOn = localStorage.getItem(VOICE_KEY) !== '0'; } catch (e) { }
 
@@ -712,7 +713,23 @@
     await Promise.all([loadPanels(), loadSettings()]);
     if (!keepTab) tab = 'scan';
     renderShell();
-    if (!panels.length) { toast('该订单还没导入打包板件'); importDialog(); }
+    /* M1-75 清单更新检测（用户 2026-12-26 确认）：打包板件对应的清单附件版本 ≠ 订单最新清单
+       → 进打包主动提醒并给一键重新导入（保留已打捆进度），不再靠打包员自己记得点导入。
+       与「开料排版」M1-74 同口径：都以订单最新 kind='checklist' 附件 id 为准。 */
+    const latestCheck = (d.files || []).find(f => f.kind === 'checklist');
+    const importedFileId = Number(meta && meta.checklist_file_id) || 0;
+    if (!panels.length) { toast('该订单还没导入打包板件'); importDialog(); return; }
+    if (!latestCheck || importedFileId === latestCheck.id) return;
+    if (!importedFileId) {
+      // 老打包数据无版本记录：静默补记当前版本，不打扰、不改板件
+      api('/api/orders/' + orderId + '/pack-checklist-version', { method: 'POST', json: { checklistFileId: latestCheck.id } }).catch(() => { });
+      return;
+    }
+    if (confirm('该订单的清单已更新（板件可能发生变化）。\n为避免按旧板件打包，需要重新导入打包板件。\n\n点「确定」立即按最新清单刷新（保留已打捆进度）；\n点「取消」继续沿用旧板件，可随时点工具栏「⬆ 导入打包板件」。')) {
+      await importFromAttachment(true);
+    } else {
+      toast('提醒：当前打包板件基于旧版清单，与最新清单可能不一致——请尽快点「⬆ 导入打包板件」', 1);
+    }
   }
   async function refresh() { await loadPanels(); renderShell(); }
 
@@ -928,7 +945,7 @@
       '<div class="pk-right">' +
       '<h3>📝 扫码记录（本次作业）<span id="pk-entcount" class="pk-count"></span></h3><div class="card" id="pk-entries" style="max-height:20vh;overflow:auto"></div>' +
       '<h3>📋 本捆（待成捆）<span id="pk-draftcount" class="pk-count"></span></h3><div class="card" id="pk-draftbox"></div>' +
-      '<h3>✅ 已打捆</h3><div class="card" id="pk-bundlebox" style="max-height:30vh;overflow:auto"></div>' +
+      '<h3>✅ 已打捆</h3><div id="pk-bundlefilter"></div><div class="card" id="pk-bundlebox" style="max-height:30vh;overflow:auto"></div>' +
       '</div></div>';
     const cabs = Array.from(new Set(panels.map(p => p.cabinet).filter(Boolean)));
     $('pk-cab').innerHTML = '<option value="">全部柜体</option>' + cabs.map(c => '<option>' + esc(c) + '</option>').join('');
@@ -955,6 +972,7 @@
     $('pk-kw').oninput = () => renderPending();
     $('pk-cab').onchange = () => renderPending();
     renderFilterBar('pk-filterbox', fstateScan, () => renderPending());
+    renderFilterBar('pk-bundlefilter', fstateBundle, () => renderBundles());
     renderPending();
     renderEntries();
     renderDraft();
@@ -1166,24 +1184,87 @@
       };
     });
   }
+  /* M1-75：把捆内快照项转成 PK_COL_DEFS/PK_FILTER_FIELDS 期待的板件形状，
+     查询字段与待打包区下拉完全一致（区域/板件名称/产品板号/长宽厚/颜色/材质/条码/成品长宽…） */
+  function bundleItemAsPanel(x) {
+    const src = x.src || {};
+    return Object.assign({}, src, x, {
+      panel_no: x.panelNo || src.productNo || src.panel_no || '',
+      qrcode: x.qrcode || x.barcode || '',
+      barcode: x.barcode || x.qrcode || '',
+      finish_l: x.finishL != null ? x.finishL : (src.finishL || src.finish_l || 0),
+      finish_w: x.finishW != null ? x.finishW : (src.finishW || src.finish_w || 0),
+      qty: x.qtyIn != null ? x.qtyIn : (x.qty || 1),
+      packed_qty: 0,
+      special: x.special || src.special || 0,
+      edge: x.edge || src.edge || [],
+      grain: x.grain || src.grain || '',
+      slot: src.slot || '', holes: src.holes || '', sets: src.sets || '',
+      cabNote: src.cabNote || '', orderName: src.orderName || '',
+    });
+  }
+  function hasBundleQuery() {
+    return fstateBundle.conds.some(c => c.op === 'empty' || c.op === 'notempty' ||
+      String(c.val || '').trim() !== '' || String(c.val2 || '').trim() !== '');
+  }
+  function queryBundledPanels() {
+    const out = [];
+    bundles.slice().sort((a, b) => b.bundle_no - a.bundle_no).forEach(b => {
+      let items = [];
+      try { items = JSON.parse(b.panels_json || '[]'); } catch (e) { }
+      items.forEach(x => {
+        const p = bundleItemAsPanel(x);
+        if (filterPanels(fstateBundle, [p]).length) out.push({ b: b, x: x, p: p });
+      });
+    });
+    return out;
+  }
   function renderBundles() {
     const box = $('pk-bundlebox');
     if (!box) return;
     if (!bundles.length) { box.innerHTML = '<p class="hint">还没有打好捆。到「打捆包装」页可以自动/手动打捆。</p>'; return; }
-    box.innerHTML = bundles.slice().sort((a, b) => b.bundle_no - a.bundle_no).map(b => {
+    const querying = hasBundleQuery();
+    const hits = querying ? queryBundledPanels() : [];
+    let html = '';
+    if (querying) {
+      const qf = PK_FILTER_FIELDS.find(z => z.key === (fstateBundle.conds[0] || {}).field);
+      const hitBundles = new Set(hits.map(h => h.b.id));
+      const hitQty = hits.reduce((s, h) => s + (Number(h.x.qtyIn) || 1), 0);
+      html += '<div style="border:1px solid #b7d8ff;background:#f0f8ff;border-radius:8px;padding:8px 10px;margin-bottom:8px">' +
+        '<div class="hint" style="margin-bottom:4px">🔍 查到 <b>' + hitQty + '</b> 块板件，分布在 <b>' + hitBundles.size + '</b> 捆' + (hitBundles.size ? '' : '（无匹配）') + '</div>' +
+        hits.slice(0, 30).map(h => {
+          const fv = qf ? qf.get(h.p) : '';
+          return '<div style="font-size:12px;line-height:1.6"><a class="lnk" data-gobundle="' + h.b.id + '"><b>' + bundleNoStr(h.b.bundle_no) + '</b></a>' +
+            ' · ' + esc(h.x.name || '') + (h.x.panelNo ? '（' + esc(h.x.panelNo) + '）' : '') +
+            (fv !== '' && fv != null ? ' · ' + esc(qf.label) + '=' + esc(String(fv)) : '') +
+            ' ×' + (h.x.qtyIn || 1) + '</div>';
+        }).join('') +
+        (hits.length > 30 ? '<div class="hint">还有 ' + (hits.length - 30) + ' 条未显示，请细化条件</div>' : '') + '</div>';
+    }
+    const shown = querying ? bundles.slice().sort((a, b) => b.bundle_no - a.bundle_no).filter(b => hits.some(h => h.b.id === b.id)) : bundles.slice().sort((a, b) => b.bundle_no - a.bundle_no);
+    html += shown.map(b => {
       const items = JSON.parse(b.panels_json || '[]');
+      const bHits = querying ? hits.filter(h => h.b.id === b.id) : [];
+      const shownItems = querying ? bHits.map(h => h.x) : items;
       const count = items.reduce((s, x) => s + x.qtyIn, 0);
-      return '<div class="bundle-card" data-id="' + b.id + '" style="border:1px solid #d0d8e0;border-radius:8px;padding:8px 10px;margin-bottom:8px">' +
+      return '<div class="bundle-card" data-id="' + b.id + '" style="border:1px solid ' + (querying ? '#1890ff' : '#d0d8e0') + ';background:' + (querying ? '#f0f8ff' : 'transparent') + ';border-radius:8px;padding:8px 10px;margin-bottom:8px">' +
         '<div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:16px">' + bundleNoStr(b.bundle_no) + '</b>' +
         '<span class="hint">' + count + ' 块 · ' + b.L + '×' + b.W + '×' + b.H + ' · 纸皮 ' + b.cb_L + '×' + b.cb_W + '</span>' +
         '<span style="flex:1"></span><span class="hint">' + esc(String(b.created_at || '').slice(0, 16)) + (b.packer ? ' · ' + esc(b.packer) : '') + '</span></div>' +
-        '<div class="hint" style="margin-top:2px">' + items.slice(0, 6).map(x => esc((x.panelNo || x.name) + '×' + x.qtyIn)).join('、') + (items.length > 6 ? ' 等 ' + items.length + ' 种' : '') + '</div>' +
+        '<div class="hint" style="margin-top:2px">' + shownItems.slice(0, 6).map(x => esc((x.panelNo || x.name) + '×' + x.qtyIn)).join('、') + (shownItems.length > 6 ? ' 等 ' + shownItems.length + ' 种' : '') + '</div>' +
         '<div style="margin-top:6px">' +
         '<a class="lnk" data-bact="label">🖨 捆包标签</a> ' +
         '<a class="lnk" data-bact="panelslabel">🔖 板件标签</a> ' +
         '<a class="lnk" data-bact="edit">编辑</a> ' +
         '<a class="lnk" data-bact="del" style="color:#d4380d">撤销</a></div></div>';
     }).join('');
+    box.innerHTML = html;
+    box.querySelectorAll('[data-gobundle]').forEach(a => {
+      a.onclick = () => {
+        const card = box.querySelector('.bundle-card[data-id="' + a.getAttribute('data-gobundle') + '"]');
+        if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest' });
+      };
+    });
     box.querySelectorAll('[data-bact]').forEach(a => {
       const bid = parseInt(a.closest('.bundle-card').getAttribute('data-id'), 10);
       const b = bundles.find(x => x.id === bid);
@@ -1661,7 +1742,7 @@
     if (v === '1') importFromAttachment();
     else if (v === '2') importFromItems();
   }
-  async function importFromAttachment() {
+  async function importFromAttachment(skipProgressConfirm) {
     try {
       toast('正在读取订单清单附件…');
       const d = await api('/api/orders/' + orderId);
@@ -1683,12 +1764,13 @@
         finishL: p.finishL, finishW: p.finishW, edge: p.edge, grain: p.grain,
         grainGroup: p.grainGroup || '', special: p.special, src: p,
       }));
-      await submitImport(items, parts.length, meta0);
+      await submitImport(items, parts.length, meta0, f.id, skipProgressConfirm);
     } catch (e) { toast('导入失败：' + e.message, 1); }
   }
   async function importFromItems() {
     try {
       const d = await api('/api/orders/' + orderId);
+      const latestCheck = (d.files || []).find(f => f.kind === 'checklist');
       if (!(d.items || []).length) { toast('补单没有板件明细 — 到订单详情录入板件，或改用清单附件导入', 1); return; }
       /* M1-59：补齐颜色/区域/条码/封边等字段（行数与 qty 口径完全不变） */
       const items = d.items.map(it => ({
@@ -1700,14 +1782,14 @@
         grain: it.grain || '', grainGroup: it.grain_group || '',
         special: /异形|是/.test(String(it.special || '')), src: null,
       }));
-      await submitImport(items, items.length, {});
+      await submitImport(items, items.length, {}, latestCheck ? latestCheck.id : 0);
     } catch (e) { toast('导入失败：' + e.message, 1); }
   }
-  async function submitImport(items, expect, meta0) {
-    if (panels.some(p => p.packed_qty > 0) && !confirm('该订单已有打包进度。重新导入会把同条码板件的清单字段刷新为清单最新内容（打包进度保留）。确定？')) return;
+  async function submitImport(items, expect, meta0, checklistFileId, skipProgressConfirm) {
+    if (!skipProgressConfirm && panels.some(p => p.packed_qty > 0) && !confirm('该订单已有打包进度。重新导入会把同条码板件的清单字段刷新为清单最新内容（打包进度保留）。确定？')) return;
     const d = await api('/api/orders/' + orderId + '/panels/import', {
       method: 'POST',
-      json: { items: items, meta: meta0 || {}, force: panels.some(p => p.packed_qty > 0) ? 1 : 0 },
+      json: { items: items, meta: meta0 || {}, force: panels.some(p => p.packed_qty > 0) ? 1 : 0, checklistFileId: checklistFileId || 0 },
     });
     await refresh();
     toast('导入完成：新增 ' + d.added + ' 件' + (d.updated ? '，刷新清单字段 ' + d.updated + ' 件' : '') + '（预期 ' + expect + '）');
@@ -1797,8 +1879,9 @@
     /* 测试钩子（jsdom 用）：暴露筛选纯函数与编辑弹窗，不影响正常 UI */
     _test: {
       renderFilterBar, evalCond, filterPanels, PK_FILTER_FIELDS, editBundleDialog,
-      renderScan, renderPending, renderEntries, renderDraft, setBanner, voiceTemplate, buildSpeakText, decEntry,
+      renderScan, renderPending, renderEntries, renderDraft, renderBundles, setBanner, voiceTemplate, buildSpeakText, decEntry,
       bundleAreaDigits, bundleRowsOf, exportPackingList, bundleLabelPayloads, bundleWatermark,
+      bundleItemAsPanel, queryBundledPanels, hasBundleQuery, fstateBundle, enterOrder, importFromAttachment,
       setState(o) {
         if (o.panels) panels = o.panels;
         if (o.bundles) bundles = o.bundles;
