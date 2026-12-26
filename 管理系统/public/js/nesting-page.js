@@ -17,8 +17,26 @@
   let saveTimer = null;
   let root = null;           // 页面容器 div.np
 
+  /* M1-73（用户 2026-12-26 确认）：开料参数跨订单记忆——「保存并重新排版」时把整套参数
+     存本机（localStorage fms_np_params_v1），以后打开任何新订单/老项目缺参数字段时
+     默认用上次保存的那套，不再每单重新调。云端项目自带的 params 仍优先（换电脑打开
+     同一订单用该订单保存过的参数，数据正确性不受影响）。与 M1-20 筛选板件「本机记忆」同款机制。
+     满板优先不再特殊默认关——跟其它参数一样跟随上次保存的值。 */
+  const NP_PARAMS_KEY = 'fms_np_params_v1';
+  function loadSavedParams() {
+    const base = { kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 };
+    try {
+      const saved = JSON.parse(localStorage.getItem(NP_PARAMS_KEY) || 'null');
+      if (saved && typeof saved === 'object') return Object.assign(base, saved);
+    } catch (e) { /* 本机记忆损坏 → 出厂默认 */ }
+    return base;
+  }
+  function rememberParams() {
+    try { localStorage.setItem(NP_PARAMS_KEY, JSON.stringify(state.params)); } catch (e) { /* 存不上不致命 */ }
+  }
+
   const state = {
-    params: { kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 },
+    params: loadSavedParams(),
     orderName: '',
     groups: [],
     openKey: null,
@@ -471,7 +489,7 @@
     hadProject = false; cloudVersion = 0; dirty = false; sel = null;
     state.groups = []; state.openKey = null; state.clip = []; state.orderName = '';
     state.snapshots = []; state.routeWrites = []; state.checklistFileId = 0;
-    state.params = { kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 };
+    state.params = loadSavedParams();   /* M1-73：新订单默认=上次保存的参数（跨订单记忆） */
     main.innerHTML = '<h2>🔨 开料排版</h2><div class="card">加载中…</div>';
     let d;
     try { d = await api('/api/orders/' + oid); } catch (e) { main.innerHTML = '<div class="card">' + esc(e.message) + '</div>'; return; }
@@ -486,7 +504,7 @@
         Object.assign(state, pj);
         migrateLedger();   /* M1-45：先迁移旧台账（不依赖排序，且不能被后面的异常吞掉） */
         Importer.sortGroups(state.groups);   // M1-34 老项目按新材质优先级重排（混油→木皮→免漆）
-        state.params = Object.assign({ kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 }, pj.params || {});
+        state.params = Object.assign(loadSavedParams(), pj.params || {});   /* M1-73：基底=本机记忆（老项目缺字段补齐），项目自带 params 优先 */
         if (state.clip && !Array.isArray(state.clip)) state.clip = [state.clip];
         if (!Array.isArray(state.clip)) state.clip = [];
         /* M1-40 第二批：老项目无快照/回写队列字段 → 补默认 */
@@ -1774,7 +1792,7 @@
       '<label><input type="checkbox" id="pGrainCluster"> 启用对纹排版（备注含「对纹N」的组自动同板相邻；也可用工具栏「对纹排版」按钮随时开关）</label>' +
       '<label><input type="checkbox" id="pLockFill"> 锁定板补排（重排时把未排件和小板件回填进「锁定件所在板」的剩余空隙，提高利用率；关闭=锁定件所在板只保留锁定件）</label>' +
       '<label><input type="checkbox" id="pAvoid"> 移动板件时自动避让（其它板件自动让位腾出空间；关闭=落点有板件时直接弹回，不让其它件挪位）</label>' +
-      '<label><input type="checkbox" id="pFillFull"> 满板优先（M1-62 试验功能，默认关）：排版后若最后一张板利用率低于 50%，自动把末板板件逐件回迁到前面的板装满，撤掉能省下的大板——目标是「先排满一张再开下一张」。开启后每次重排的布局都会更紧凑，但可能与手动调整的习惯不同</label>' +
+      '<label><input type="checkbox" id="pFillFull"> 满板优先（M1-73 起跟随上次保存的设置）：排版后若最后一张板利用率低于 50%，自动把末板板件逐件回迁到前面的板装满，撤掉能省下的大板——目标是「先排满一张再开下一张」。开启后每次重排的布局都会更紧凑，但可能与手动调整的习惯不同</label>' +
       '<label>大板纹理方向<select id="pGrainDir"><option value="long">沿长边 2440 方向（木皮大板常规）</option><option value="short">沿短边 1220 方向</option></select> 对纹组的排列方向与竖纹板件的摆放跟随此设置</label>' +
       '<label>分组方式<select id="pGroup"><option value="material">厚度 + 材质（推荐）</option><option value="thickness">仅按厚度</option></select></label>' +
       '<div class="foot"><button class="np-btn" id="pCancel">取消</button><button class="np-btn pri" id="pOk">保存并重新排版</button></div>' +
@@ -2263,7 +2281,7 @@
       $('pGrainCluster').checked = !!state.params.grainCluster;
       $('pLockFill').checked = !!state.params.lockFill;
       $('pAvoid').checked = state.params.avoidMove !== false;   /* M1-53g：避让开关，默认开启 */
-      $('pFillFull').checked = !!state.params.fillFull;   /* M1-62：满板优先，默认关 */
+      $('pFillFull').checked = !!state.params.fillFull;   /* M1-73：满板优先跟随上次保存的设置（不再特殊默认关） */
       $('pGrainDir').value = state.params.sheetGrain === 'short' ? 'short' : 'long';
       $('pGroup').value = state.params.grouping;
       $('npParamModal').className = 'np-modal show';
@@ -2279,6 +2297,7 @@
       state.params.avoidMove = $('pAvoid').checked;
       state.params.fillFull = $('pFillFull').checked;   /* M1-62：满板优先 */
       state.params.sheetGrain = $('pGrainDir').value === 'short' ? 'short' : 'long';
+      rememberParams();   /* M1-73：整套参数存本机——以后新订单默认用这套（跨订单记忆） */
       updateGrainBtn();
       const newGrouping = $('pGroup').value;
       const regroup = newGrouping !== state.params.grouping && state.groups.length;
@@ -2734,7 +2753,7 @@
           if (!s.groups) throw new Error('文件格式不对');
           Object.assign(state, s);
           Importer.sortGroups(state.groups);   // M1-34 项目文件也按新材质优先级重排
-          state.params = Object.assign({ kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 }, state.params || {});
+          state.params = Object.assign(loadSavedParams(), state.params || {});   /* M1-73：基底=本机记忆 */
           if (!state.orderName) state.orderName = order.order_no;
           migrateLedger();   /* M1-45：项目文件可能是旧台账格式 */
           save(); render(); toast('项目已打开（来自文件），将保存为云端新版本');

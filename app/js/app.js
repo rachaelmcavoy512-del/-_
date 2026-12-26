@@ -7,8 +7,23 @@
   const $ = function (id) { return document.getElementById(id); };
   const LS_KEY = 'kailiao_project_v1';
 
+  /* M1-73（用户 2026-12-26 确认）：开料参数跨订单记忆（与管理系统同机制）——「保存」时整套参数
+     存本机，新建/导入新单默认用上次保存的那套；打开文件时文件自带 params 优先。 */
+  const NP_PARAMS_KEY = 'fms_np_params_v1';
+  function loadSavedParams() {
+    const base = { kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 };
+    try {
+      const saved = JSON.parse(localStorage.getItem(NP_PARAMS_KEY) || 'null');
+      if (saved && typeof saved === 'object') return Object.assign(base, saved);
+    } catch (e) { /* 本机记忆损坏 → 出厂默认 */ }
+    return base;
+  }
+  function rememberParams() {
+    try { localStorage.setItem(NP_PARAMS_KEY, JSON.stringify(state.params)); } catch (e) { /* 存不上不致命 */ }
+  }
+
   const state = {
-    params: { kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 },
+    params: loadSavedParams(),
     orderName: '',
     groups: [],
     filter: null,        // 🎯 筛选板件：{conds:[{field,op,value,value2}], match:'all'|'any'}，null=全部参与
@@ -265,7 +280,7 @@
         Object.assign(state, JSON.parse(s));
         Importer.sortGroups(state.groups);   // M1-34 本地存档按新材质优先级重排（混油→木皮→免漆）
         // 旧项目文件缺新参数时补默认值
-        state.params = Object.assign({ kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5 }, state.params || {});
+        state.params = Object.assign(loadSavedParams(), state.params || {});   /* M1-73：基底=本机记忆，文件自带 params 优先 */
         // 旧版剪贴板是单件对象 → 统一成数组
         if (state.clip && !Array.isArray(state.clip)) state.clip = [state.clip];
         if (!Array.isArray(state.clip)) state.clip = [];
@@ -1501,7 +1516,7 @@
     $('pGrainCluster').checked = !!state.params.grainCluster;
     $('pLockFill').checked = !!state.params.lockFill;
     $('pAvoid').checked = state.params.avoidMove !== false;   /* M1-53g：避让开关，默认开启 */
-    $('pFillFull').checked = !!state.params.fillFull;   /* M1-62：满板优先，默认关 */
+    $('pFillFull').checked = !!state.params.fillFull;   /* M1-73：满板优先跟随上次保存的设置（不再特殊默认关） */
     $('pGrainDir').value = state.params.sheetGrain === 'short' ? 'short' : 'long';
     $('pGroup').value = state.params.grouping;
     $('paramModal').className = 'modal show';
@@ -1515,8 +1530,9 @@
     state.params.grainCluster = $('pGrainCluster').checked;
     state.params.lockFill = $('pLockFill').checked;
     state.params.avoidMove = $('pAvoid').checked;
-    state.params.fillFull = $('pFillFull').checked;   /* M1-62：满板优先 */
+    state.params.fillFull = $('pFillFull').checked;   /* M1-73：满板优先 */
     state.params.sheetGrain = $('pGrainDir').value === 'short' ? 'short' : 'long';
+    rememberParams();   /* M1-73：整套参数存本机——新建/导入新单默认用这套（跨订单记忆） */
     updateGrainBtn();
     const newGrouping = $('pGroup').value;
     const regroup = newGrouping !== state.params.grouping && state.groups.length;
