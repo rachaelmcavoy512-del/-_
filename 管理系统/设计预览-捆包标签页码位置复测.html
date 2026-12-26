@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>捆包标签页码位置复测（文档流 5mm 行）</title>
+<style>
+* { box-sizing: border-box; } body { margin:0; padding:20px; background:#777; font-family:"Microsoft YaHei",Arial; }
+.label { width:100mm; height:100mm; border:0.4mm solid #000; padding:3mm; background:#fff;
+  display:flex; flex-direction:column; overflow:hidden; position:relative; }
+.title { font-size:6mm; font-weight:bold; text-align:center; border-bottom:0.4mm solid #000;
+  padding-bottom:1.2mm; margin-bottom:1.2mm; word-break:break-all; }
+.body { flex:1; display:flex; flex-direction:column; position:relative; }
+.area-row { display:flex; align-items:flex-start; }
+.row { font-size:3.4mm; line-height:1.4; margin:0.7mm 0; word-break:break-all; position:relative; z-index:2; }
+table { width:100%; border-collapse:collapse; margin-top:1mm; font-size:2.7mm; table-layout:fixed; position:relative; z-index:2; }
+th,td { border:0.3mm solid #000; padding:0.6mm; text-align:left; word-break:break-all; overflow:hidden; }
+td.bc { white-space:nowrap; }
+th { background:rgba(240,240,240,0.45); }
+/* 与真实打印模板完全一致的页码规则：文档流内 5mm 右对齐行、纯黑、非绝对定位 */
+.pgno { height:5.0mm; flex-shrink:0; display:flex; align-items:flex-end; justify-content:flex-end;
+  font-size:3.4mm; font-weight:bold; color:#000; }
+.wm { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:3; line-height:1; pointer-events:none; }
+</style></head><body>
+<div class="label">
+  <div class="title">B009 26-12508宁波保利印江南42-605油漆</div>
+  <div class="body">
+    <svg class="wm" width="90.00mm" height="45.00mm" viewBox="0 0 256 130"><text x="128" y="108" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="130" fill="none" stroke="#000" stroke-width="2">7</text></svg>
+    <div class="area-row"><div class="ar-l">
+      <div class="row"><b>订单号:</b>261207-209</div>
+      <div class="row"><b>包数:</b>第9包　板件：18件</div>
+    </div></div>
+    <table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody>
+      <tr><td>002餐边柜</td><td>009@柜门03_左开</td><td>844×461</td><td class="bc">6082260363938</td></tr>
+      <tr><td>005过道衣柜</td><td>037@柜门10_左开</td><td>2452×430</td><td class="bc">6082274836428</td></tr>
+      <tr><td>007主卧衣柜</td><td>050@柜门2204_右开</td><td>2450×520</td><td class="bc">6082281697616</td></tr>
+      <tr><td>008杂物室</td><td>054@柜门24_右开</td><td>2450×574</td><td class="bc">6082284847919</td></tr>
+      <tr><td>012厨房A</td><td>085@见光板10</td><td>805×372</td><td class="bc">6082297610548</td></tr>
+      <tr><td>002餐边柜</td><td>012@见光板04</td><td>1394×100</td><td class="bc">6082261084139</td></tr>
+      <tr><td>015全屋踢脚线</td><td>108@踢脚线0505</td><td>2420×50</td><td class="bc">6082307712347</td></tr>
+      <tr><td>015全屋踢脚线</td><td>108@踢脚线0606</td><td>2420×50</td><td class="bc">6082307842396</td></tr>
+      <tr><td>015全屋踢脚线</td><td>108@踢脚线0707</td><td>2420×50</td><td class="bc">6082307962445</td></tr>
+      <tr><td>015全屋踢脚线</td><td>108@踢脚线0808</td><td>2420×50</td><td class="bc">6082308082494</td></tr>
+      <tr><td>015全屋踢脚线</td><td>108@踢脚线1616</td><td>2420×50</td><td class="bc">6082309152899</td></tr>
+    </tbody></table>
+    <div class="pgno">明细 1/2</div>
+  </div>
+</div>
+</body></html>

@@ -237,15 +237,14 @@ console.log('=== 7. 捆包标签打印模板守护 ===');
   ok(src.indexOf("(5 * f).toFixed(1)") >= 0 && /id="mMulti"/.test(src) && /id="mSingle"/.test(src),
     '测量模板（单页+多页）都预留 5mm 空行给「明细」页码');
   const pg = src.match(/\.pgno\{[^}]*\}/);
-  ok(pg && pg[0].indexOf('background') < 0 && /color:#999/.test(pg[0]),
-    '明细页码无白底垫片且颜色调淡为 #999（不干扰条码阅读）');
+  ok(pg && pg[0].indexOf('background') < 0 && /color:#000/.test(pg[0]) && pg[0].indexOf('position:absolute') < 0,
+    '明细页码无白底垫片、保持纯黑且非绝对定位（不会撑出标签）');
   ok(/th\{background:rgba\(240,240,240,0\.45\);\}/.test(src),
     '表头底色半透明');
-  ok(/\.pgno\{position:absolute;bottom:0;right:0/.test(src),
-    '明细页码固定标签右下角');
-  ok(src.indexOf('var pgap=') >= 0 && src.indexOf('(5*D.f).toFixed(1)+"mm') >= 0 &&
-    src.indexOf('+"</tbody></table>"+pgap+') >= 0,
-    '打印输出补上与测量模板一致的 5mm 底部留白，页码落在留白里不再压最后一行条码');
+  ok(pg && /height:' \+ \(5 \* f\)\.toFixed\(1\) \+ 'mm/.test(pg[0]) && /justify-content:flex-end/.test(pg[0]),
+    '明细页码=文档流内表格正下方 5mm 右对齐行（与测量模板预留同高，不压条码不出框）');
+  ok(src.indexOf('var pgap=') < 0 && src.indexOf('+"</tbody></table>"+("<div class=') >= 0,
+    '打印输出表格后直接跟页码行（无重复 5mm 空行把内容顶出标签）');
   ok(src.indexOf('明细 "+(pi+1)+"/"+bPages+"</div>")') >= 0 && src.indexOf('bPages>1?"<div class=\\"pgno\\">明细') < 0,
     '明细 x/y 每页都显示（含单页 1/1），无条件渲染在右下角，包数行不带明细');
 }
