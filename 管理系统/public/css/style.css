@@ -221,6 +221,19 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .pk-banner-warn { background:#fffbe6; border:1px solid #ffe58f; color:#d48806; }
 .pk-banner .mono { font-size:16px; }
 .pk-count { font-size:12px; color:#2f6fed; margin-left:8px; font-weight:normal; }
+/* M1-79 扫码打包新手友好：步骤引导条 + 主次操作分栏 + 空态轻量行 */
+.pk-steps { display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+  background:#f4f8ff; border:1px solid #dce8fb; border-radius:8px; padding:8px 12px; margin-bottom:10px; }
+.pk-step { font-size:13px; color:#8a96a2; padding:3px 10px; border-radius:14px; border:1px solid transparent; }
+.pk-step.on { background:#2f6fed; color:#fff; font-weight:bold; }
+.pk-step.done { background:#eaf8ee; color:#2e8b47; border-color:#c6ebd0; }
+.pk-step-arrow { color:#b8c4d0; font-style:normal; font-weight:bold; }
+button.pk-step { cursor:pointer; }
+button.pk-step:hover { border-color:#2f6fed; }
+.pk-primarybar { align-items:center; }
+.pk-morebar { display:flex; gap:8px; flex-wrap:wrap; margin:-4px 0 8px; padding:6px 10px;
+  background:#f8fafc; border:1px dashed #d5dee7; border-radius:8px; }
+.pk-empty-line { font-size:12px; color:#8a96a2; padding:3px 2px; margin-bottom:6px; }
 .pk-count b { font-size:14px; }
 
 /* ===== 分拣打包选单页：表头吸顶 + 「进入打包」整列冻结 + 细进度条 ===== */

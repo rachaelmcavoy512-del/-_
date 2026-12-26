@@ -51,6 +51,9 @@
   const PK_FE_VERSION = (typeof window !== 'undefined' && window.FMS_FE_VERSION) || '200m21';   // 前端版本号：页头可见，用于排查浏览器缓存（旧页面会显示旧号）
   const fstateScan = { conds: [], logic: 'and' };      // 扫码页多条件筛选状态（切页保留）
   const fstateBundle = { conds: [], logic: 'and' };    // M1-75：已打捆列表「查板件在哪一捆」筛选状态
+  let scanMoreOpen = false;                            // M1-79：顶栏「更多操作」展开状态
+  let scanFilterOpen = false;                          // M1-79：待打包「更多筛选」展开状态
+  let bundleFilterOpen = false;                        // M1-79：已打捆「查板件在哪一捆」展开状态
   const VOICE_KEY = 'fms_pack_voice';
   try { voiceOn = localStorage.getItem(VOICE_KEY) !== '0'; } catch (e) { }
 
@@ -929,15 +932,39 @@
   }
 
   /* ================= 扫码打包 ================= */
+  /* M1-79：新手步骤引导条——根据真实进度高亮当前该做哪一步；①可点击直接导入板件 */
+  function stepBarHtml() {
+    const hasPanels = panels.length > 0;
+    const draftCount = draftItems().reduce((s, x) => s + (Number(x.qtyIn) || 1), 0);
+    const hasBundles = bundles.length > 0;
+    const s1 = hasPanels ? 'done' : 'on';
+    const s2 = draftCount > 0 ? 'done' : (hasPanels && !hasBundles ? 'on' : '');
+    const s3 = hasBundles ? 'done' : (draftCount > 0 ? 'on' : '');
+    const s4 = allDone() ? 'done' : (hasBundles ? 'on' : '');
+    return '<div class="pk-steps" id="pk-steps">' +
+      '<button type="button" class="pk-step ' + s1 + '" id="pk-step-import" title="点击导入或刷新打包板件">① 导入板件' + (hasPanels ? ' ✓' : '') + '</button>' +
+      '<i class="pk-step-arrow">›</i>' +
+      '<span class="pk-step ' + s2 + '">② 扫码计入' + (draftCount ? ' · 本捆 ' + draftCount + ' 件' : '') + '</span>' +
+      '<i class="pk-step-arrow">›</i>' +
+      '<span class="pk-step ' + s3 + '">③ 完成打捆</span>' +
+      '<i class="pk-step-arrow">›</i>' +
+      '<span class="pk-step ' + s4 + '">④ 标签 / 清单</span>' +
+      '</div>';
+  }
   function renderScan(body) {
-    body.innerHTML = '<div class="np-toolbar">' +
+    body.innerHTML = stepBarHtml() +
+      '<div class="np-toolbar pk-primarybar">' +
       '<input id="pk-scan" class="pk-scaninput" placeholder="扫码枪扫板件标签二维码，或输入条码/板号，回车计入本捆" autofocus>' +
       '<button class="np-btn pri" id="pk-scanbtn">扫码计入</button>' +
-      '<button class="np-btn" id="pk-finish">✅ 完成打捆</button>' +
-      '<button class="np-btn" id="pk-cleardraft">清空本捆</button>' +
-      '<button class="np-btn" id="pk-undolast">↩ 撤销上一件</button>' +
-      '<button class="np-btn" id="pk-bulkscan">⚡ 一键扫码</button>' +
+      '<button class="np-btn pri" id="pk-finish">✅ 完成打捆</button>' +
+      '<span style="flex:1"></span>' +
+      '<button class="np-btn sm" id="pk-more-toggle">' + (scanMoreOpen ? '▲ 收起操作' : '⋯ 更多操作') + '</button>' +
+      '</div>' +
+      '<div class="pk-morebar" id="pk-morebar"' + (scanMoreOpen ? '' : ' style="display:none"') + '>' +
       '<button class="np-btn" id="pk-import">⬆ 导入打包板件</button>' +
+      '<button class="np-btn" id="pk-bulkscan">⚡ 一键扫码</button>' +
+      '<button class="np-btn" id="pk-undolast">↩ 撤销上一件</button>' +
+      '<button class="np-btn" id="pk-cleardraft">清空本捆</button>' +
       '</div>' +
       '<div class="card pk-infobar">' +
       '<div class="pk-infoline"><b>📌 订单信息</b>' +
@@ -960,14 +987,18 @@
       '<div class="toolbar"><input id="pk-kw" placeholder="搜名称/柜体/条码" style="width:180px"><select id="pk-cab"><option value="">全部柜体</option></select>' +
       '<label class="hint">打包人 <input id="pk-packer" value="' + esc(packer) + '" list="pk-packerlist" style="width:90px"></label>' +
       '<datalist id="pk-packerlist">' + packersHistory().map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
-      '<label class="hint"><input type="checkbox" id="pk-voice"' + (voiceOn ? ' checked' : '') + '> 语音</label></div>' +
-      '<div id="pk-filterbox"></div>' +
+      '<label class="hint"><input type="checkbox" id="pk-voice"' + (voiceOn ? ' checked' : '') + '> 语音</label>' +
+      '<button class="np-btn sm" id="pk-morefilter">' + (scanFilterOpen || fstateScan.conds.length ? '▲ 收起筛选' : '🔽 更多筛选' + (fstateScan.conds.length ? ' (' + fstateScan.conds.length + ')' : '')) + '</button></div>' +
+      '<div id="pk-filterbox"' + (scanFilterOpen || fstateScan.conds.length ? '' : ' style="display:none"') + '></div>' +
       '<div class="card" style="max-height:52vh;overflow:auto"><table class="tbl" id="pk-ptbl"><thead id="pk-pthead"><tr></tr></thead><tbody></tbody></table></div></div>' +
       '<div class="pk-right">' +
-      '<h3>📝 扫码记录（本次作业）<span id="pk-entcount" class="pk-count"></span></h3><div class="card" id="pk-entries" style="max-height:20vh;overflow:auto"></div>' +
-      '<h3>📋 本捆（待成捆）<span id="pk-draftcount" class="pk-count"></span></h3><div class="card" id="pk-draftbox"></div>' +
-      '<div class="pk-bundletitle"><h3>✅ 已打捆</h3><span style="flex:1"></span><button class="np-btn sm" id="pk-exportlist">⬇ 导出打包清单 Excel</button></div>' +
-      '<div id="pk-bundlefilter"></div><div class="card" id="pk-bundlebox" style="max-height:30vh;overflow:auto"></div>' +
+      '<h3>📝 扫码记录（本次作业）<span id="pk-entcount" class="pk-count"></span></h3><div id="pk-entries"></div>' +
+      '<h3>📋 本捆（待成捆）<span id="pk-draftcount" class="pk-count"></span></h3><div id="pk-draftbox"></div>' +
+      '<div class="pk-bundletitle"><h3>✅ 已打捆</h3><span style="flex:1"></span>' +
+      '<button class="np-btn sm" id="pk-bundlefind">' + (bundleFilterOpen || hasBundleQuery() ? '▲ 收起板件查询' : '🔍 查板件在哪一捆') + '</button> ' +
+      '<button class="np-btn sm" id="pk-exportlist">⬇ 导出打包清单 Excel</button></div>' +
+      '<div id="pk-bundlefilter"' + (bundleFilterOpen || hasBundleQuery() ? '' : ' style="display:none"') + '></div>' +
+      '<div class="card" id="pk-bundlebox" style="max-height:30vh;overflow:auto"></div>' +
       '</div></div>';
     const cabs = Array.from(new Set(panels.map(p => p.cabinet).filter(Boolean)));
     $('pk-cab').innerHTML = '<option value="">全部柜体</option>' + cabs.map(c => '<option>' + esc(c) + '</option>').join('');
@@ -1007,6 +1038,25 @@
     }
     $('pk-remark-edit').onclick = openRemarkEdit;
     $('pk-exportlist').onclick = exportPackingList;
+    // M1-79：主次归组切换（不改变任何功能，只折叠次级操作与高级筛选）
+    $('pk-step-import').onclick = () => importDialog();
+    $('pk-more-toggle').onclick = () => {
+      scanMoreOpen = !scanMoreOpen;
+      $('pk-morebar').style.display = scanMoreOpen ? '' : 'none';
+      $('pk-more-toggle').textContent = scanMoreOpen ? '▲ 收起操作' : '⋯ 更多操作';
+    };
+    $('pk-morefilter').onclick = () => {
+      scanFilterOpen = !scanFilterOpen;
+      const show = scanFilterOpen || fstateScan.conds.length > 0;
+      $('pk-filterbox').style.display = show ? '' : 'none';
+      $('pk-morefilter').textContent = show ? '▲ 收起筛选' : '🔽 更多筛选';
+    };
+    $('pk-bundlefind').onclick = () => {
+      bundleFilterOpen = !bundleFilterOpen;
+      const show = bundleFilterOpen || hasBundleQuery();
+      $('pk-bundlefilter').style.display = show ? '' : 'none';
+      $('pk-bundlefind').textContent = show ? '▲ 收起板件查询' : '🔍 查板件在哪一捆';
+    };
     renderFilterBar('pk-filterbox', fstateScan, () => renderPending());
     renderFilterBar('pk-bundlefilter', fstateBundle, () => renderBundles());
     renderPending();
@@ -1036,7 +1086,13 @@
       const total = scanEntries.reduce((s, e) => s + e.count, 0);
       cnt.innerHTML = scanEntries.length ? '　已扫 <b>' + total + '</b> 块 · ' + scanEntries.length + ' 种' : '';
     }
-    if (!scanEntries.length) { box.innerHTML = '<p class="hint">还没有扫码。扫一次记一件，同板件重复扫 = 数量+1。</p>'; return; }
+    if (!scanEntries.length) {
+      box.className = 'pk-empty-line';
+      box.style.maxHeight = ''; box.style.overflow = '';
+      box.innerHTML = '还没有扫码。扫一次记一件，同板件重复扫 = 数量+1。';
+      return;
+    }
+    box.className = 'card'; box.style.maxHeight = '20vh'; box.style.overflow = 'auto';
     box.innerHTML = '<table class="tbl"><tbody>' + scanEntries.map((e, i) =>
       '<tr><td>' + (i + 1) + '</td><td class="mono">' + esc(e.code) + '</td><td>' + esc(e.name) + '</td><td><b>×' + e.count + '</b></td>' +
       '<td><a class="lnk" data-dec="' + e.panelId + '" title="从本捆减 1 件">-1</a></td></tr>').join('') +
@@ -1220,7 +1276,12 @@
     const items = draftItems();
     const count = items.reduce((s, x) => s + x.qtyIn, 0);
     if (cnt) cnt.innerHTML = items.length ? '　共 <b>' + count + '</b> 块 · ' + items.length + ' 种' : '';
-    if (!items.length) { box.innerHTML = '<p class="hint">本捆是空的 — 扫码或点待打包板件的「计入本捆」。</p>'; return; }
+    if (!items.length) {
+      box.className = 'pk-empty-line';
+      box.innerHTML = '本捆是空的 — 扫码或点待打包板件的「计入本捆」。';
+      return;
+    }
+    box.className = 'card';
     const d = draft || { L: 0, W: 0, H: 0, cb_L: 0, cb_W: 0 };
     box.innerHTML = '<table class="tbl"><thead><tr><th>板号</th><th>名称</th><th>尺寸</th><th>计入</th><th></th></tr></thead><tbody>' +
       items.map(x => '<tr><td class="mono">' + esc(x.panelNo || x.pid || '') + '</td><td>' + esc(x.name) + '</td>' +
@@ -1807,7 +1868,7 @@
       renderScan, renderPending, renderEntries, renderDraft, renderBundles, setBanner, voiceTemplate, buildSpeakText, decEntry,
       bundleAreaDigits, bundleRowsOf, exportPackingList, bundleLabelPayloads, bundleWatermark,
       bundleItemAsPanel, queryBundledPanels, hasBundleQuery, fstateBundle, enterOrder, importFromAttachment,
-      renderShell, renderPanelsTab, renderPanelsRows, exportPendingList, pendingExportAoa, openRemarkEdit, finishDraft, filteredPending, TABS,
+      renderShell, renderPanelsTab, renderPanelsRows, exportPendingList, pendingExportAoa, openRemarkEdit, finishDraft, filteredPending, TABS, stepBarHtml,
       setState(o) {
         if (o.myRole !== undefined) myRole = o.myRole;
         if (o.fstateScan) { fstateScan.conds = o.fstateScan.conds || []; fstateScan.logic = o.fstateScan.logic || 'and'; }

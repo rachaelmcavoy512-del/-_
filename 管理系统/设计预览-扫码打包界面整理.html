@@ -1,0 +1,277 @@
+<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><title>M1-79 扫码打包界面整理预览</title><style>/* 工厂管理系统 样式 */
+:root {
+  --bg: #f4f6f9; --surface: #ffffff; --side-top: #0e2745; --side-bottom: #071729;
+  --accent: #1677ff; --accent-soft: #eaf3ff; --line: #e5eaf0;
+  --ink: #1f2d3d; --muted: #8593a4; --shadow: 0 2px 10px rgba(15, 35, 60, .05);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: "Microsoft YaHei", system-ui, -apple-system, sans-serif; font-size: 14px; color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+input, select, button { font-family: inherit; font-size: 14px; }
+
+/* 登录 */
+.login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #1d39c4, #4096ff); }
+.login-card { background: #fff; border-radius: 10px; padding: 36px 40px; width: 360px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
+.login-card h1 { font-size: 24px; margin-bottom: 6px; letter-spacing: 1px; }
+.login-card .sub { color: #888; margin-bottom: 20px; line-height: 1.8; }
+.login-card label { display: block; margin: 12px 0 4px; color: #555; }
+.login-card input { width: 100%; padding: 9px 10px; border: 1px solid #d9d9d9; border-radius: 6px; }
+.login-card .btn { width: 100%; margin-top: 18px; }
+.login-card .err { color: #d4380d; margin-top: 10px; min-height: 18px; }
+.login-card .hint { color: #999; margin-top: 8px; font-size: 12px; }
+.link { color: #1d39c4; cursor: pointer; display: inline-block; margin-top: 12px; }
+
+/* 布局（侧栏固定 + 内容撑满 + 深墨蓝商务风） */
+.layout { display: flex; min-height: 100vh; }
+.side { width: 220px; background: linear-gradient(180deg, var(--side-top), var(--side-bottom)); color: #fff; flex-shrink: 0; position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; box-shadow: 2px 0 12px rgba(7, 23, 41, .12); }
+.logo { padding: 22px 20px 18px; font-weight: bold; color: #fff; border-bottom: 1px solid rgba(255,255,255,.08); background: linear-gradient(135deg, rgba(22,119,255,.18), transparent); }
+.logo b { font-size: 20px; letter-spacing: 1px; display: block; }
+.logo .sub { color: #8ca6c0; font-size: 12px; margin-top: 4px; font-weight: normal; }
+.who { padding: 14px 20px; border-bottom: 1px solid rgba(255,255,255,.08); font-size: 13px; }
+.who b { display: block; }
+.who span { color: #8ca6c0; margin-right: 8px; }
+.who a { color: #69adff; cursor: pointer; }
+.side nav { padding-top: 10px; flex: 1; }
+.mi { position: relative; display: block; padding: 13px 20px; color: #b9c9dc; cursor: pointer; text-decoration: none; transition: background .15s, color .15s; }
+.mi:hover { background: rgba(255,255,255,.07); color: #fff; }
+.mi.on { background: linear-gradient(90deg, rgba(22,119,255,.32), rgba(22,119,255,.10)); color: #fff; font-weight: 600; }
+.mi.on::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 0 3px 3px 0; background: #4096ff; }
+.ver { padding: 13px 20px; font-size: 12px; color: #5a7592; border-top: 1px solid rgba(255,255,255,.08); }
+.tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: #eef1f5; color: #5d6b7c; font-style: normal; font-weight: 500; }
+.tag.orange { background: #fff4e6; color: #c96a08; }
+.tag.blue { background: var(--accent-soft); color: var(--accent); }
+.main { flex: 1; min-width: 0; padding: 22px 28px; }
+.main h2 { margin-bottom: 18px; font-size: 21px; color: #16283c; font-weight: 600; letter-spacing: .3px; }
+.main h3 { font-size: 15px; margin-bottom: 12px; color: #24384d; }
+
+/* 组件（细边框 + 柔阴影 + 统一行高） */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; box-shadow: var(--shadow); }
+.toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.toolbar input, .toolbar select { border: 1px solid #d5dde6; border-radius: 6px; padding: 6px 10px; background: #fff; color: var(--ink); outline: none; transition: border-color .15s, box-shadow .15s; }
+.toolbar input:focus, .toolbar select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(22,119,255,.12); }
+.btn { padding: 7px 15px; border: 1px solid #d5dde6; background: #fff; color: #33475b; border-radius: 6px; cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 2px 6px rgba(22,119,255,.22); }
+.btn.primary:hover { background: #4096ff; color: #fff; }
+.btn.sm { padding: 4px 11px; font-size: 13px; }
+.btn.danger { color: #d4380d; border-color: #ffa39e; }
+.btn.danger:hover { background: #fff1f0; }
+.btn:disabled { opacity: .5; cursor: default; }
+.tbl { width: 100%; border-collapse: collapse; }
+.tbl th, .tbl td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eef2f6; vertical-align: middle; }
+.tbl th { color: #6b7c90; font-weight: 600; font-size: 12px; letter-spacing: .3px; background: #f8fafc; white-space: nowrap; }
+.tbl tbody tr:nth-child(even) td { background: #fbfcfe; }   /* 淡斑马纹 */
+.tbl tbody tr:hover td { background: #f0f6ff; }             /* 悬停高亮 */
+.empty { color: #8593a4; padding: 36px 0; text-align: center; font-size: 14px; }
+.hint { color: var(--muted); font-size: 12px; }
+.mono { font-family: Consolas, "SF Mono", monospace; }
+.lnk { color: var(--accent); cursor: pointer; text-decoration: none; }
+.lnk.danger { color: #d4380d; }
+.st { display: inline-block; padding: 3px 11px; border-radius: 12px; font-size: 12px; font-weight: 500; white-space: nowrap; background: #eef1f5; color: #5d6b7c; }
+.st-已导入 { background: #e6f4ff; color: #1677ff; }
+.st-排版中 { background: #fff7e6; color: #c97a06; }
+.st-已出料单 { background: #fff3e0; color: #b86509; }
+.st-车间生产 { background: #e6fffb; color: #08979c; }
+.st-生产中 { background: #e6fffb; color: #08979c; }
+.st-开料完成 { background: #f0f9eb; color: #389e0d; }
+.st-打包 { background: #f9f0ff; color: #7b34b8; }
+.st-打包中 { background: #f9f0ff; color: #7b34b8; }
+.st-已全部打包 { background: #fff7e6; color: #c97a06; }
+.st-已发货 { background: #f0f9eb; color: #389e0d; }
+.st-已取消 { background: #f2f4f7; color: #8b98a8; }
+
+/* ===== 概览统计卡（订单管理顶部） ===== */
+.ov-row { display: grid; grid-template-columns: repeat(3, minmax(220px, 1fr)); gap: 14px; margin-bottom: 16px; }
+@media (max-width: 1100px) { .ov-row { grid-template-columns: 1fr; } }
+.ov-card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 15px 18px; box-shadow: var(--shadow); cursor: pointer; transition: border-color .15s, transform .15s, box-shadow .15s; }
+.ov-card:hover { border-color: #9dc7ff; transform: translateY(-1px); box-shadow: 0 5px 16px rgba(22,119,255,.10); }
+.ov-card.on { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(22,119,255,.12); }
+.ov-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ov-title { font-size: 14px; font-weight: 600; color: #24384d; }
+.ov-num { font-size: 22px; font-weight: 700; color: #16283c; font-variant-numeric: tabular-nums; }
+.ov-sub { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.ov-sub b { color: #c96a08; font-weight: 600; }
+.ov-sub .ok { color: #389e0d; font-weight: 600; }
+.ov-list { font-size: 11px; color: #7a8a9c; line-height: 1.6; border-top: 1px dashed var(--line); padding-top: 7px; }
+.ov-list b { color: var(--accent); font-weight: 500; }
+.ov-list .ok { color: #389e0d; font-weight: 600; }
+.ov-mats { font-size: 11px; color: #7a8a9c; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.ov-mats b { color: #389e0d; font-weight: 600; }
+
+/* 订单/开料排版长表：表头纵向吸顶 + 整表横向滚动 + 内容单行整齐 */
+#od-wrap { max-height: calc(100vh - 340px); min-height: 320px; overflow: auto; }
+#ns-wrap { max-height: calc(100vh - 320px); min-height: 320px; overflow: auto; }
+#od-tbl thead th, #ns-tbl thead th { position: sticky; top: 0; z-index: 3; box-shadow: 0 1px 0 #e8eef2; }
+#od-tbl td, #ns-tbl td { height: 56px; }
+#od-tbl td:nth-child(1), #ns-tbl td:nth-child(1), #ns-tbl td:nth-child(2) { white-space: nowrap; }
+/* 地址列：单行省略号 + 悬停看全文（title），固定布局靠 overflow 截断、自动布局靠 max-width，两种模式都不越界压邻居 */
+#od-tbl td:nth-child(4) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+/* 分拣打包 / 开料排版选单表「订单名」（含长地址）：同款单行省略 + 悬停看全文 */
+#pk-tbl td:nth-child(2), #ns-tbl td:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+#od-tbl td .ns-line, #od-tbl td[data-col="line"] { line-height: 1.45; }
+#od-tbl td:last-child, #ns-tbl td:last-child { white-space: nowrap; }
+#od-tbl td[data-act-ops], #od-tbl td:last-child a.lnk, #ns-tbl td.ns-ops a.lnk { display: inline-block; padding: 4px 10px; border: 1px solid #d5dde6; border-radius: 5px; background: #fff; margin-right: 4px; }
+#od-tbl td:last-child a.lnk:hover { border-color: var(--accent); color: var(--accent); background: #f5f9ff; }
+#od-tbl td .tag + .hint, #ns-tbl td .tag + .hint { display: block; margin-top: 4px; }
+
+/* 订单表「详情」整列冻结（Excel 冻结窗格效果）：左右滑动时操作列始终贴右缘可见 */
+#od-tbl thead th:last-child, #od-tbl tbody td:not([colspan]):last-child { position: sticky; right: 0; }
+#od-tbl thead th:last-child { z-index: 5; box-shadow: -1px 0 0 #e8eef2, 0 1px 0 #e8eef2, -8px 0 8px -8px rgba(7,23,41,.22); }
+#od-tbl tbody td:not([colspan]):last-child { z-index: 2; background: #fff; box-shadow: -8px 0 8px -8px rgba(7,23,41,.22); }
+#od-tbl tbody tr:nth-child(even) td:not([colspan]):last-child { background: #fbfcfe; }
+#od-tbl tbody tr:hover td:not([colspan]):last-child { background: #f0f6ff; }
+
+/* 页面副说明 + 淡蓝信息条（统一提示层级） */
+.page-sub { color: var(--muted); font-size: 13px; margin: -12px 0 16px; line-height: 1.6; }
+.info-bar { background: #eaf3ff; border: 1px solid #d6e6ff; color: #2b5aa8; border-radius: 8px; padding: 8px 14px; font-size: 13px; line-height: 1.6; margin-bottom: 14px; }
+
+/* ===== 排版图开料记录 ===== */
+.sh-card.cut { border-color: #52c41a; }
+.sh-card.cut .sh-head { background: #f6ffed; }
+.cut-btn.done { color: #389e0d; border-color: #b7eb8f; background: #f6ffed; font-weight: bold; }
+.cut-btn:not(.done) { color: #8a96a2; }
+.st-正常 { background: #f6ffed; color: #389e0d; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 1000px) { .grid2 { grid-template-columns: 1fr; } }
+
+/* 弹窗 */
+.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 100; }
+.modal { background: #fff; border-radius: 10px; padding: 22px 24px; width: 420px; max-height: 88vh; overflow: auto; }
+.modal h3 { margin-bottom: 14px; }
+.modal label { display: block; margin: 10px 0 4px; color: #555; }
+.modal input, .modal select { width: 100%; padding: 8px 10px; border: 1px solid #d9d9d9; border-radius: 6px; }
+.modal .ck { display: flex; align-items: center; gap: 6px; }
+.modal .ck input { width: auto; }
+.modal .err { color: #d4380d; margin-top: 10px; min-height: 18px; }
+.mfoot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+
+/* toast */
+#fms-toast { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #333; color: #fff; padding: 10px 18px; border-radius: 6px; z-index: 200; box-shadow: 0 4px 14px rgba(0,0,0,.25); max-width: 80vw; }
+#fms-toast.bad { background: #d4380d; }
+
+/* ===== 分拣打包页（M5 Phase2） ===== */
+.pk-wrap { display:flex; flex-direction:column; gap:10px; }
+.pk-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.pk-layout { display:flex; gap:12px; align-items:flex-start; }
+.pk-left { flex:3; min-width:0; }
+.pk-right { flex:2; min-width:0; }
+.pk-left h3, .pk-right h3 { margin:0 0 6px; font-size:15px; }
+.pk-head .hint input, .pk-toolbar-input { border:1px solid #c8d0d8; border-radius:6px; padding:4px 8px; }
+#pk-scan { font-size:15px; padding:6px 10px; }
+.bundle-card .lnk { margin-right:8px; }
+
+/* ===== 打包模块 v2（多页签） ===== */
+.pk-tabs { display:flex; gap:4px; border-bottom:2px solid #d8e0e8; margin-bottom:10px; flex-wrap:wrap; }
+.pk-tab { border:none; background:none; padding:8px 14px; font-size:14px; cursor:pointer; color:#5a6a7a; border-radius:8px 8px 0 0; }
+.pk-tab:hover { background:#eef2f6; color:#2a3a4a; }
+.pk-tab.on { background:#2f6fed; color:#fff; font-weight:bold; }
+.pk-scaninput { font-size:15px; padding:6px 10px; border:1px solid #c8d0d8; border-radius:6px; width:340px; }
+.pk-metabar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }
+/* M1-77：扫码打包顶部订单信息条 + 打包备注醒目黄条（给车间打包员看，常显不折叠） */
+.pk-infobar { display:flex; flex-direction:column; gap:6px; padding:8px 12px; margin-bottom:8px; }
+.pk-infoline { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }
+.pk-remarkbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:#fff7d6; border:1px solid #f0c94a; border-left:4px solid #e8a600; border-radius:6px; padding:8px 10px; font-size:15px; font-weight:bold; color:#5c3d00; }
+.pk-remarkbar.empty { font-weight:normal; font-size:13px; color:#8a6d2f; background:#fffdf2; border-color:#f3e3b0; }
+.pk-remarkbar input { font-weight:normal; color:#333; }
+.pk-bundletitle { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.pk-form { display:flex; flex-direction:column; gap:8px; }
+.pk-form2 { display:grid; grid-template-columns:1fr 1fr; gap:8px 14px; }
+.pk-form label, .pk-form2 label { display:flex; flex-direction:column; font-size:12px; color:#5a6a7a; gap:2px; }
+.pk-form input, .pk-form2 input { border:1px solid #c8d0d8; border-radius:6px; padding:5px 8px; font-size:13px; }
+.pk-form-note { font-size:12px; color:#8a96a2; max-height:120px; overflow:auto; line-height:1.6; }
+.pk-cols { display:flex; gap:16px; }
+.pk-cols > div { flex:1; min-width:0; }
+.pk-editlist { max-height:46vh; overflow:auto; border:1px solid #e2e8ee; border-radius:8px; }
+.pk-editrow { display:flex; align-items:center; gap:8px; padding:5px 8px; border-bottom:1px dashed #e8eef2; font-size:13px; }
+.pk-editrow span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* ===== 多条件筛选栏（对标老软件高级筛选） ===== */
+.pk-filter { border:1px solid #dfe6ec; border-radius:8px; padding:8px 10px; margin-bottom:8px; background:#f8fafc; }
+.pk-frow { display:flex; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap; }
+.pk-frow select, .pk-frow input { border:1px solid #c8d0d8; border-radius:6px; padding:4px 6px; font-size:13px; }
+.pk-frow select { max-width:120px; }
+.pk-frow input { width:110px; }
+.pk-frow2 { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+
+/* ===== 列宽拖拽 ===== */
+#pk-ptbl th, #pk-ptbl2 th { position:relative; }
+.col-grip { position:absolute; right:-3px; top:0; width:7px; height:100%; cursor:col-resize; user-select:none; z-index:2; }
+.col-grip:hover { background:rgba(47,111,237,0.25); }
+/* 排版选单：操作列两个链接拉开间距、不换行，方便辨认 */
+#ns-tbl td.ns-ops { white-space: nowrap; }
+#ns-tbl td.ns-ops a.lnk { padding: 3px 10px; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; }
+#ns-tbl td.ns-ops a.lnk + a.lnk { margin-left: 8px; }
+#ns-tbl td.ns-ops a.lnk:hover { border-color:#2f6fed; color:#2f6fed; }
+.col-grip:hover { background:rgba(47,111,237,0.25); }
+/* M1-44 修正：去掉「...」截断——单元格内容看不全时自动换行显示全 */
+
+/* ===== 扫码页：表头吸顶 + 操作列整列固定 + 已扫行高亮（M1-44 定稿） ===== */
+#pk-ptbl thead th { position:sticky; top:0; z-index:3; background:#fff; box-shadow:0 1px 0 #e8eef2; }
+#pk-ptbl .pk-fix-r { position:sticky; right:0; z-index:2; background:#fff; box-shadow:-8px 0 8px -8px rgba(0,0,0,.25); white-space:nowrap; }
+#pk-ptbl thead th.pk-fix-r { z-index:4; box-shadow:-1px 0 0 #e8eef2, 0 1px 0 #e8eef2, -8px 0 8px -8px rgba(0,0,0,.25); }
+#pk-ptbl tbody tr:hover td.pk-fix-r { background:#f0f6ff; }   /* 悬停时操作列跟随行色 */
+/* 已扫行高亮（id 前缀特异性高于 .pk-fix-r 的白底，固定列自动跟行走色） */
+#pk-ptbl tr.pk-hl-part td { background:#ffeec2; }   /* 部分计入本捆：浅黄 */
+#pk-ptbl tr.pk-hl-full td { background:#ffc069; }   /* 全部计入本捆：深橙 */
+#pk-ptbl tbody tr:hover td { background:#f0f6ff; }  /* 悬停淡蓝（写在高亮后，悬停时覆盖） */
+
+/* ===== 扫码结果大字提示条 + 标题行计数（M1-43） ===== */
+.pk-banner { border-radius:8px; padding:10px 14px; font-size:18px; font-weight:bold; margin-bottom:2px; }
+.pk-banner-ok { background:#f6ffed; border:1px solid #b7eb8f; color:#389e0d; }
+.pk-banner-err { background:#fff2f0; border:1px solid #ffccc7; color:#cf1322; }
+.pk-banner-warn { background:#fffbe6; border:1px solid #ffe58f; color:#d48806; }
+.pk-banner .mono { font-size:16px; }
+.pk-count { font-size:12px; color:#2f6fed; margin-left:8px; font-weight:normal; }
+/* M1-79 扫码打包新手友好：步骤引导条 + 主次操作分栏 + 空态轻量行 */
+.pk-steps { display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+  background:#f4f8ff; border:1px solid #dce8fb; border-radius:8px; padding:8px 12px; margin-bottom:10px; }
+.pk-step { font-size:13px; color:#8a96a2; padding:3px 10px; border-radius:14px; border:1px solid transparent; }
+.pk-step.on { background:#2f6fed; color:#fff; font-weight:bold; }
+.pk-step.done { background:#eaf8ee; color:#2e8b47; border-color:#c6ebd0; }
+.pk-step-arrow { color:#b8c4d0; font-style:normal; font-weight:bold; }
+button.pk-step { cursor:pointer; }
+button.pk-step:hover { border-color:#2f6fed; }
+.pk-primarybar { align-items:center; }
+.pk-morebar { display:flex; gap:8px; flex-wrap:wrap; margin:-4px 0 8px; padding:6px 10px;
+  background:#f8fafc; border:1px dashed #d5dee7; border-radius:8px; }
+.pk-empty-line { font-size:12px; color:#8a96a2; padding:3px 2px; margin-bottom:6px; }
+.pk-count b { font-size:14px; }
+
+/* ===== 分拣打包选单页：表头吸顶 + 「进入打包」整列冻结 + 细进度条 ===== */
+#pk-list-wrap { max-height: calc(100vh - 340px); min-height: 300px; overflow: auto; }
+#pk-tbl thead th { position: sticky; top: 0; z-index: 3; box-shadow: 0 1px 0 #e8eef2; }
+#pk-tbl thead th:last-child, #pk-tbl tbody td:not([colspan]):last-child { position: sticky; right: 0; }
+#pk-tbl thead th:last-child { z-index: 5; box-shadow: -1px 0 0 #e8eef2, 0 1px 0 #e8eef2, -8px 0 8px -8px rgba(7,23,41,.22); }
+#pk-tbl tbody td:not([colspan]):last-child { z-index: 2; background: #fff; box-shadow: -8px 0 8px -8px rgba(7,23,41,.22); }
+#pk-tbl tbody tr:nth-child(even) td:not([colspan]):last-child { background: #fbfcfe; }
+#pk-tbl tbody tr:hover td:not([colspan]):last-child { background: #f0f6ff; }
+.pk-prog { min-width: 96px; }
+.pk-progbar { height: 4px; border-radius: 2px; background: #eef1f5; margin-top: 5px; overflow: hidden; }
+.pk-progbar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.pk-prog-done .pk-progbar i { background: #389e0d; }
+
+/* ===== 系统设置：横向 tab 条（参考同类后台布局） ===== */
+.st-tabs { display: flex; gap: 6px; border-bottom: 2px solid #dfe6ec; margin-bottom: 14px; flex-wrap: wrap; }
+.st-tab { border: none; background: none; padding: 9px 16px; font-size: 14px; cursor: pointer; color: #5a6a7a; border-radius: 8px 8px 0 0; transition: background .15s, color .15s; }
+.st-tab:hover { background: #eef2f6; color: #2a3a4a; }
+.st-tab.on { background: var(--accent); color: #fff; font-weight: 600; }
+.st-pane { display: none; }
+.st-pane.on { display: block; }
+
+/* ===== 侧栏底部「帮助」+ 弹出卡片 ===== */
+.help-anchor { position: relative; }
+.help-anchor .mi { font-size: 13px; }
+.help-anchor .mi.on::before { display: none; }
+.help-pop { position: absolute; bottom: 44px; left: 10px; width: 250px; background: #fff; color: var(--ink); border-radius: 12px; box-shadow: 0 10px 34px rgba(7,23,41,.28); padding: 10px 12px; display: none; z-index: 60; }
+.help-pop.open { display: block; }
+.help-pop::after { content: ''; position: absolute; bottom: -6px; left: 26px; width: 12px; height: 12px; background: #fff; transform: rotate(45deg); }
+.help-item { display: flex; gap: 10px; padding: 9px 8px; border-radius: 8px; cursor: pointer; }
+.help-item:hover { background: #f0f6ff; }
+.help-item .ico { font-size: 18px; line-height: 1.3; }
+.help-item b { font-size: 14px; color: #24384d; display: block; }
+.help-item span { font-size: 12px; color: #7a8a9c; line-height: 1.55; display: block; margin-top: 2px; }
+.help-dlg { width: 620px; max-width: 92vw; }
+.help-dlg h4 { font-size: 15px; margin: 12px 0 6px; color: #24384d; }
+.help-dlg p, .help-dlg li { font-size: 13px; color: #41546b; line-height: 1.8; }
+
+body{background:#f0f4f8;margin:0;padding:16px;font-family:"Microsoft YaHei",Arial, sans-serif;}
+.preview-wrap{max-width:1180px;margin:0 auto;background:#fff;border-radius:10px;box-shadow:0 2px 12px rgba(0,0,0,.08);padding:14px;}</style></head><body><div class="preview-wrap"><div class="pk-wrap"><div class="pk-head"><span class="np-order">📦 261226-293</span><span class="hint"></span><span class="st st-"></span><b id="pk-progress">0/24（0%）</b><span class="hint" style="font-size:11px">前端 200m131</span><span style="flex:1"></span><button class="btn" id="pk-back">← 返回列表</button></div><div class="pk-tabs"><button class="pk-tab on" data-tab="scan">🔍 扫码打包</button><button class="pk-tab" data-tab="panels">🗂 板件管理</button><button class="pk-tab" data-tab="labels">🔖 标签报表</button><button class="pk-tab" data-tab="settings">⚙️ 系统设置</button></div><div id="pk-body"><div class="pk-steps" id="pk-steps"><button type="button" class="pk-step done" id="pk-step-import" title="点击导入或刷新打包板件">① 导入板件 ✓</button><i class="pk-step-arrow">›</i><span class="pk-step ">② 扫码计入</span><i class="pk-step-arrow">›</i><span class="pk-step done">③ 完成打捆</span><i class="pk-step-arrow">›</i><span class="pk-step on">④ 标签 / 清单</span></div><div class="np-toolbar pk-primarybar"><input id="pk-scan" class="pk-scaninput" placeholder="扫码枪扫板件标签二维码，或输入条码/板号，回车计入本捆" autofocus=""><button class="np-btn pri" id="pk-scanbtn">扫码计入</button><button class="np-btn pri" id="pk-finish">✅ 完成打捆</button><span style="flex:1"></span><button class="np-btn sm" id="pk-more-toggle">⋯ 更多操作</button></div><div class="pk-morebar" id="pk-morebar" style="display:none"><button class="np-btn" id="pk-import">⬆ 导入打包板件</button><button class="np-btn" id="pk-bulkscan">⚡ 一键扫码（8）</button><button class="np-btn" id="pk-undolast">↩ 撤销上一件</button><button class="np-btn" id="pk-cleardraft">清空本捆</button></div><div class="card pk-infobar"><div class="pk-infoline"><b>📌 订单信息</b>五金：<button class="np-btn sm pri" id="pk-hw-no">未完成</button><button class="np-btn sm" id="pk-hw-ok">五金打包完成</button><span style="flex:1"></span></div><div class="pk-remarkbar empty" id="pk-remarkview"><span class="hint">📢 暂无打包备注（给车间打包员看的特殊信息）</span><span style="flex:1"></span><a class="lnk" id="pk-remark-edit">✏️ 添加备注</a></div></div><div id="pk-scanbanner" class="pk-banner" style="display:none"></div><div class="pk-layout"><div class="pk-left"><h3>待打包板件 <a class="lnk" id="pk-cols" style="font-size:12px">⚙ 列设置</a> <button class="np-btn sm" id="pk-exportpending" style="margin-left:6px">⬇ 下载清单</button></h3><div class="toolbar"><input id="pk-kw" placeholder="搜名称/柜体/条码" style="width:180px"><select id="pk-cab"><option value="">全部柜体</option><option>005过道衣柜</option><option>006次卧衣柜</option><option>007主卧衣柜</option><option>008杂物室</option><option>012厨房A</option></select><label class="hint">打包人 <input id="pk-packer" value="" list="pk-packerlist" style="width:90px"></label><datalist id="pk-packerlist"></datalist><label class="hint"><input type="checkbox" id="pk-voice" checked=""> 语音</label><button class="np-btn sm" id="pk-morefilter">🔽 更多筛选</button></div><div id="pk-filterbox" style="display:none"><div class="pk-filter"><div class="pk-frow2"><button class="np-btn sm" data-fadd="">➕ 添加条件</button><button class="np-btn sm" data-fclear="">重置</button><span style="flex:1"></span><span class="hint">多条件之间：</span><button class="np-btn sm pri" data-logic="and">全部满足</button><button class="np-btn sm" data-logic="or">任一满足</button></div></div></div><div class="card" style="max-height:52vh;overflow:auto"><table class="tbl" id="pk-ptbl" style="table-layout: auto;"><thead id="pk-pthead"><tr><th data-colw="area" style="position: relative;">区域<div class="col-grip" title="拖动调整列宽（自动保存）"></div></th><th data-colw="name" style="position: relative;">板件名称<div class="col-grip" title="拖动调整列宽（自动保存）"></div></th><th data-colw="L" style="position: relative;">长度<div class="col-grip" title="拖动调整列宽（自动保存）"></div></th><th data-colw="W" style="position: relative;">宽度<div class="col-grip" title="拖动调整列宽（自动保存）"></div></th><th data-colw="T" style="position: relative;">厚度<div class="col-grip" title="拖动调整列宽（自动保存）"></div></th><th data-colw="qty" style="position: relative;">数量<div class="col-grip" title="拖动调整列宽（自动保存）"></div></th><th data-colw="qrcode" style="position: relative;">数字条码<div class="col-grip" title="拖动调整列宽（自动保存）"></div></th><th data-colw="note" style="position: relative;">板件备注<div class="col-grip" title="拖动调整列宽（自动保存）"></div></th><th data-colw="__ops" class="pk-fix-r" style="min-width: 132px; position: relative;">操作<div class="col-grip" title="拖动调整列宽（自动保存）"></div></th></tr></thead><tbody><tr data-id="1"><td class="">038@柜门11</td><td class="">038@柜门11_右</td><td class="mono">800</td><td class="mono">400</td><td class="mono">18</td><td class="mono">3</td><td class="mono">6082258153360</td><td class=""></td><td class="pk-fix-r"><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr><tr data-id="2"><td class="">040@柜门12</td><td class="">040@柜门12</td><td class="mono">800</td><td class="mono">400</td><td class="mono">18</td><td class="mono">3</td><td class="mono">6082258153361</td><td class=""></td><td class="pk-fix-r"><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr><tr data-id="3"><td class="">043@抽屉401</td><td class="">043@抽屉401</td><td class="mono">800</td><td class="mono">400</td><td class="mono">18</td><td class="mono">3</td><td class="mono">6082258153362</td><td class=""></td><td class="pk-fix-r"><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr><tr data-id="4"><td class="">050@柜门2002</td><td class="">050@柜门2002:齐</td><td class="mono">800</td><td class="mono">400</td><td class="mono">18</td><td class="mono">3</td><td class="mono">6082258153363</td><td class=""></td><td class="pk-fix-r"><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr><tr data-id="5"><td class="">050@柜门2103</td><td class="">050@柜门2103:开并</td><td class="mono">800</td><td class="mono">400</td><td class="mono">18</td><td class="mono">3</td><td class="mono">6082258153364</td><td class=""></td><td class="pk-fix-r"><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr><tr data-id="6"><td class="">053@柜门23</td><td class="">053@柜门23</td><td class="mono">800</td><td class="mono">400</td><td class="mono">18</td><td class="mono">3</td><td class="mono">6082258153365</td><td class=""></td><td class="pk-fix-r"><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr><tr data-id="7"><td class="">079@柜门25</td><td class="">079@柜门25</td><td class="mono">800</td><td class="mono">400</td><td class="mono">18</td><td class="mono">3</td><td class="mono">6082258153366</td><td class=""></td><td class="pk-fix-r"><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr><tr data-id="8"><td class="">082@层板01</td><td class="">082@层板01</td><td class="mono">800</td><td class="mono">400</td><td class="mono">18</td><td class="mono">3</td><td class="mono">6082258153367</td><td class=""></td><td class="pk-fix-r"><a class="lnk" data-act="scan">➕ 计入</a> <a class="lnk" data-act="label">🔖标签</a></td></tr></tbody></table></div></div><div class="pk-right"><h3>📝 扫码记录（本次作业）<span id="pk-entcount" class="pk-count"></span></h3><div id="pk-entries" class="pk-empty-line">还没有扫码。扫一次记一件，同板件重复扫 = 数量+1。</div><h3>📋 本捆（待成捆）<span id="pk-draftcount" class="pk-count"></span></h3><div id="pk-draftbox" class="pk-empty-line">本捆是空的 — 扫码或点待打包板件的「计入本捆」。</div><div class="pk-bundletitle"><h3>✅ 已打捆</h3><span style="flex:1"></span><button class="np-btn sm" id="pk-bundlefind">🔍 查板件在哪一捆</button> <button class="np-btn sm" id="pk-exportlist">⬇ 导出打包清单 Excel</button></div><div id="pk-bundlefilter" style="display:none"><div class="pk-filter"><div class="pk-frow2"><button class="np-btn sm" data-fadd="">➕ 添加条件</button><button class="np-btn sm" data-fclear="">重置</button><span style="flex:1"></span><span class="hint">多条件之间：</span><button class="np-btn sm pri" data-logic="and">全部满足</button><button class="np-btn sm" data-logic="or">任一满足</button></div></div></div><div class="card" id="pk-bundlebox" style="max-height:30vh;overflow:auto"><div class="bundle-card" data-id="1" style="border:1px solid #d0d8e0;background:transparent;border-radius:8px;padding:8px 10px;margin-bottom:8px"><div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:16px">B009</b><span class="hint">6 块 · 2400×700×387 · 纸皮 2498×784</span><span style="flex:1"></span><span class="hint">2026-12-26 17:11 · 刘师傅</span></div><div class="hint" style="margin-top:2px">038@柜门11_右×3、040@柜门12×3</div><div style="margin-top:6px"><a class="lnk" data-bact="label">🖨 捆包标签</a> <a class="lnk" data-bact="panelslabel">🔖 板件标签</a> <a class="lnk" data-bact="edit">编辑</a> <a class="lnk" data-bact="del" style="color:#d4380d">撤销</a></div></div><div class="bundle-card" data-id="2" style="border:1px solid #d0d8e0;background:transparent;border-radius:8px;padding:8px 10px;margin-bottom:8px"><div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:16px">B008</b><span class="hint">3 块 · 800×400×75 · 纸皮 842×459</span><span style="flex:1"></span><span class="hint">2026-12-26 17:11 · 刘师傅</span></div><div class="hint" style="margin-top:2px">043@抽屉401×3</div><div style="margin-top:6px"><a class="lnk" data-bact="label">🖨 捆包标签</a> <a class="lnk" data-bact="panelslabel">🔖 板件标签</a> <a class="lnk" data-bact="edit">编辑</a> <a class="lnk" data-bact="del" style="color:#d4380d">撤销</a></div></div></div></div></div></div></div></div></body></html>
