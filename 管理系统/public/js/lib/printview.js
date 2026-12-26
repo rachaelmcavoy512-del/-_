@@ -111,12 +111,20 @@
     //   值=板实际长/宽，采购据此区分板型）；对纹标识 = 引擎对纹组号（自动）；对纹组 = 卡片输入框手动输入（sh.sheetTag）；
     //   备注 = 纹沿短边（横贴大板）自动标「横贴」。需购张数列删除（用户 2026-12-24 定）。
     const sum = [['分组', '产线', '第几张', '板长', '板宽', '厚度', '利用率', '数量', '纹路标识', '对纹标识', '对纹组', '备注']];
-    let gn = 0;
+    /* M1-72（用户 2026-12-26 确认）：第几张 = 产线分段编号——电子锯/雕刻机各自从 1 编号
+       （先统计后编号），与界面卡片/排版图 PDF 的 sheetNos 完全同口径。
+       此前全板连续计数，双产线订单从第一张雕刻机板起与排版图错位。 */
+    const totals = {}, seq = {};
     groups.forEach(function (g) {
+      const route = routeOf(g) || '电子锯';
+      totals[route] = (totals[route] || 0) + (g.sheets || []).length;
+    });
+    groups.forEach(function (g) {
+      const route = routeOf(g) || '电子锯';
+      seq[route] = seq[route] || 0;
       const sheets = g.sheets || [];
-      const route = routeOf(g);
-      sheets.forEach(function (sh, si) {
-        gn++;
+      sheets.forEach(function (sh) {
+        const gn = ++seq[route];
         const grains = [];
         (sh.parts || []).forEach(function (p) { if (p.grainGroup && grains.indexOf(p.grainGroup) < 0) grains.push(p.grainGroup); });
         const gd = sh.grainDir || opts.defaultGrainDir || 'long';

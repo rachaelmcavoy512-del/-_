@@ -700,6 +700,17 @@
   function fillFrontSheets(sheets, params) {
     const kerf = Math.max(0, +params.kerf || 0);
     const tr = Math.max(0, Math.min(200, +params.trim || 0));
+    /* M1-72：行带总高复算（与 sawFixOverflow 1093-1099 完全同口径：y±1 聚带、Σ带最高件高
+       + (带数-1)×锯缝）——回填采纳迁移前的双保险校验用 */
+    const bandStackH = function (sh) {
+      const bands = [];
+      (sh.parts || []).slice().sort((a, b) => a.y - b.y || a.x - b.x).forEach(p => {
+        const b = bands.find(x => Math.abs(x[0].y - p.y) <= 1);
+        if (b) b.push(p); else bands.push([p]);
+      });
+      if (!bands.length) return 0;
+      return bands.reduce((s, b) => s + Math.max.apply(null, b.map(p => p.h)), 0) + (bands.length - 1) * kerf;
+    };
     // 末板移除件后重算 free（从修边后可用区挖除剩余板件，与 normalizeSawOrder 同法）
     const rebuildFree = function (sh) {
       let free = [{ x: tr, y: tr, w: sh.L - 2 * tr, h: sh.W - 2 * tr }];
@@ -724,8 +735,11 @@
             id: item.id, pid: item.pid, name: item.name, L: item.L, W: item.W,
             grain: item.grain, grainGroup: item.grainGroup || '', excl: item.excl || '',
             route: item.route || '', data: item.data || {},
-          }], Object.assign({}, params, { _noFill: true }));   // ★ 防递归：迁移试算内禁止再触发回填
+          }], Object.assign({}, params, { _noFill: true, bandOnly: true }));   // ★ 防递归 _noFill；M1-72 bandOnly 禁非行带兜底
           if ((trial.unplaced || []).length || !(trial.parts || []).length) continue;   // 装不下 → 换下一张前板
+          /* M1-72 双保险：采纳前按 sawFixOverflow 同口径复算行带总高，超界一律拒绝迁移
+             （bandOnly 已保证行带结构，此校验防御未来重排路径的回归——宁可少回填一件） */
+          if (bandStackH(trial) > trial.W - 2 * tr + 0.01) continue;
           // 迁移成功：前板应用整板重排结果（renestSheet 内部已归一+finalize）
           front.parts = trial.parts; front.free = trial.free;
           front.util = trial.util; front.usedArea = trial.usedArea; front.waste = trial.waste; front.remnants = trial.remnants;
@@ -767,6 +781,19 @@
         tmp.id = sheet.id; tmp.specId = sheet.specId; tmp.label = sheet.label;
         tmp.unplaced = [];
         return tmp;
+      }
+      /* M1-72（用户 2026-12-26 确认，订单 261203-187 十九件退回未排事故）：bandOnly=true
+         （满板优先回填 fillFrontSheets 专用）——6 策略行带重排装不下时禁止落到贪心自由矩形兜底。
+         兜底产出「几何合法但非行带」的布局（件嵌进其它行带的空隙），回填照单全收后，
+         收尾 sawFixOverflow 按行带语义（y±1 聚带 Σ带高）把嵌套件判成垂直堆叠超界 → 整带退回未排。
+         bandOnly 直接报全部件放不下，由调用方放弃迁移——回填产出的板 100% 行带结构、锯台可还原。 */
+      if (params.bandOnly) {
+        return {
+          id: sheet.id, specId: sheet.specId, label: sheet.label, L: sheet.L, W: sheet.W,
+          parts: [], free: [], usedArea: 0, util: 0, waste: sheet.L * sheet.W, remnants: [],
+          unplaced: (res.unplaced || []).length ? res.unplaced
+            : moving.map(it => ({ item: it, reason: '行带式重排装不下（满板优先放弃迁移，避免非行带布局）' })),
+        };
       }
       // 多策略也装不下 → 走下面的贪心路径，由调用方报出放不下的件
     }
