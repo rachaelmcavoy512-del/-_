@@ -1536,7 +1536,7 @@
     body.innerHTML = '<div class="np-toolbar">' +
       '<input id="pkp-kw" placeholder="搜名称/板号/柜体/条码" style="width:220px">' +
       '<select id="pkp-st"><option value="">全部状态</option><option>待打包</option><option>已打包</option></select>' +
-      '<button class="np-btn pri" id="pkp-add">➕ 手工加板</button>' +
+      (myRole === 'admin' ? '<button class="np-btn pri" id="pkp-add">➕ 手工加板</button>' : '') +
       '<button class="np-btn" id="pkp-printsel">🔖 打印勾选板件标签</button>' +
       '<button class="np-btn" id="pkp-export">⬇ 导出板件 Excel</button>' +
       '</div>' +
@@ -1545,7 +1545,8 @@
       '</tr></thead><tbody><tr><td colspan="11">加载中…</td></tr></tbody></table></div>';
     $('pkp-kw').oninput = renderPanelsRows;
     $('pkp-st').onchange = renderPanelsRows;
-    $('pkp-add').onclick = () => panelModal(null);
+    const addBtn = $('pkp-add');
+    if (addBtn) addBtn.onclick = () => panelModal(null);
     $('pkp-printsel').onclick = () => {
       const sel = main.querySelectorAll('.pkp-chk:checked');
       const ids = Array.prototype.map.call(sel, c => parseInt(c.getAttribute('data-id'), 10));
@@ -1577,8 +1578,9 @@
         '<td>' + p.qty + '</td>' +
         '<td>' + (remain > 0 ? '<b>' + remain + '</b> 待打包' : '<span class="tag blue">已打包</span>') + '</td>' +
         '<td class="mono" style="font-size:12px">' + esc(p.barcode || p.qrcode || '') + '</td>' +
-        '<td><a class="lnk" data-act="edit">编辑</a> <a class="lnk" data-act="label">🔖</a>' +
-        (p.packed_qty === 0 ? ' <a class="lnk" data-act="del" style="color:#d4380d">删</a>' : '') + '</td></tr>';
+        '<td>' + (myRole === 'admin' ? '<a class="lnk" data-act="edit">编辑</a> ' : '') +
+        '<a class="lnk" data-act="label">🔖</a>' +
+        (myRole === 'admin' && p.packed_qty === 0 ? ' <a class="lnk" data-act="del" style="color:#d4380d">删</a>' : '') + '</td></tr>';
     }).join('');
     tb.querySelectorAll('a[data-act]').forEach(a => {
       const id = parseInt(a.closest('tr').getAttribute('data-id'), 10);
@@ -1882,7 +1884,9 @@
       renderScan, renderPending, renderEntries, renderDraft, renderBundles, setBanner, voiceTemplate, buildSpeakText, decEntry,
       bundleAreaDigits, bundleRowsOf, exportPackingList, bundleLabelPayloads, bundleWatermark,
       bundleItemAsPanel, queryBundledPanels, hasBundleQuery, fstateBundle, enterOrder, importFromAttachment,
+      renderPanelsTab, renderPanelsRows,
       setState(o) {
+        if (o.myRole !== undefined) myRole = o.myRole;
         if (o.panels) panels = o.panels;
         if (o.bundles) bundles = o.bundles;
         if (o.meta) meta = o.meta;

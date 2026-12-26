@@ -391,8 +391,8 @@ function packAutoLock(db, oid) {
     db.prepare('UPDATE pack_meta SET locked = 0, manual_unlock = 0 WHERE order_id = ?').run(oid);
   }
 }
-/* 手工加一块板（板件管理页） */
-route('POST', '/api/orders/:id/panels', {}, async (req, res, p, body, sess) => {
+/* 手工加一块板（板件管理页）· 仅管理员可改板件明细 */
+route('POST', '/api/orders/:id/panels', { roles: ['admin'] }, async (req, res, p, body, sess) => {
   const db = DB.get();
   const oid = parseInt(p.id, 10);
   if (!db.prepare('SELECT id FROM orders WHERE id = ?').get(oid)) return json(res, 404, { error: '订单不存在' });
@@ -417,8 +417,8 @@ route('POST', '/api/orders/:id/panels', {}, async (req, res, p, body, sess) => {
   DB.addAudit(sess.user_id, sess.username, 'pack-panel-add', '手工加板：' + name + '（订单 ' + oid + '）');
   json(res, 200, { panel: db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(info.lastInsertRowid) });
 });
-/* 改板 */
-route('PUT', '/api/pack-panels/:id', {}, async (req, res, p, body, sess) => {
+/* 改板 · 仅管理员可改板件明细 */
+route('PUT', '/api/pack-panels/:id', { roles: ['admin'] }, async (req, res, p, body, sess) => {
   const db = DB.get();
   const panel = db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(parseInt(p.id, 10));
   if (!panel) return json(res, 404, { error: '板件不存在' });
@@ -436,8 +436,8 @@ route('PUT', '/api/pack-panels/:id', {}, async (req, res, p, body, sess) => {
   DB.addAudit(sess.user_id, sess.username, 'pack-panel-edit', '改板：' + (body.name || panel.name) + '（id ' + panel.id + '）');
   json(res, 200, { panel: db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(panel.id) });
 });
-/* 删板（有打包进度的板不允许删，避免账对不上） */
-route('DELETE', '/api/pack-panels/:id', {}, async (req, res, p, body, sess) => {
+/* 删板（有打包进度的板不允许删，避免账对不上）· 仅管理员 */
+route('DELETE', '/api/pack-panels/:id', { roles: ['admin'] }, async (req, res, p, body, sess) => {
   const db = DB.get();
   const panel = db.prepare('SELECT * FROM pack_panels WHERE id = ?').get(parseInt(p.id, 10));
   if (!panel) return json(res, 404, { error: '板件不存在' });
