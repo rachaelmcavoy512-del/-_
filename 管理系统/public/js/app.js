@@ -271,25 +271,33 @@
   function odSawStat(o) {
     const L = lineInfo(o);
     let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
-    let total = 0, cut = 0;
+    let total = 0, cut = 0, routeKnown = false;
     if (cs && Array.isArray(cs.groups)) {
       for (const g of cs.groups) {
-        if (String(g.route || '').includes('电子锯')) { total += +g.total || 0; cut += +g.cut || 0; }
+        if (String(g.route || '').includes('电子锯')) { total += +g.total || 0; cut += +g.cut || 0; routeKnown = true; }
       }
     }
-    if (!total && L.saw > 0 && cs) { total = +cs.total || 0; cut = +cs.cut || 0; }
-    return { total: total, cut: cut };
+    /* 老格式排版数据（key 无产线段）整单兜底：保持列表/筛选旧口径；routeKnown=false 供概览区分「未分线」 */
+    const fallback = !total && L.saw > 0 && cs;
+    if (fallback) { total = +cs.total || 0; cut = +cs.cut || 0; }
+    return { total: total, cut: cut, routeKnown: routeKnown, unsplit: !!(fallback && total > 0) };
   }
   function odSawPending(o) { const L = lineInfo(o); return L.saw > 0 && !L.sawDone && odSawStat(o).cut < odSawStat(o).total; }
   function odCncPending(o) { const L = lineInfo(o); return L.cnc > 0 && !L.cncDone; }
+  /* 电子锯「已开完」判定：有排版数据（产线明确）且全部勾开，或整线完成标记 */
+  function odSawDone(o) {
+    const L = lineInfo(o), st = odSawStat(o);
+    return L.saw > 0 && (L.sawDone || (st.routeKnown && st.total > 0 && st.cut >= st.total));
+  }
   /* M1-71 产线板件面积统计（概览卡）：优先服务端 matAreas（排版保存时逐张精确累加），
-     老订单无新字段用 details 近似兜底（partArea×cut/total）；整线「完成」标记 → 已开=全部（与勾选口径取更全者） */
+     老订单无新字段用 details 近似兜底（partArea×cut/total）；整线「完成」标记 → 已开=全部（与勾选口径取更全者）。
+     M1-72 增加 csExists/routeKnown：老格式排版数据（route=未指定）不再冒充产线张数 */
   function odRouteStat(o, kind) {
     const kw = kind === 'saw' ? '电子锯' : '雕刻机';
     const L = lineInfo(o);
     const done = kind === 'saw' ? L.sawDone : L.cncDone;
     let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
-    const r = { sheetTotal: 0, sheetCut: 0, partTotal: 0, partCut: 0, mats: {} };
+    const r = { sheetTotal: 0, sheetCut: 0, partTotal: 0, partCut: 0, mats: {}, csExists: !!cs, routeKnown: false };
     const matOf = mc => r.mats[mc] || (r.mats[mc] = { sheetTotal: 0, sheetCut: 0, partTotal: 0, partCut: 0 });
     const add = (mc, st, sc, pt, pc) => {
       const m = matOf(mc);
@@ -300,11 +308,13 @@
     if (cs && Array.isArray(cs.matAreas)) {
       for (const ma of cs.matAreas) {
         if (!String(ma.route || '').includes(kw)) continue;
+        r.routeKnown = true;
         add(ma.mat, +ma.sheets || 0, +ma.sheetsCut || 0, +ma.partTotal || 0, +ma.partCut || 0);
       }
     } else if (cs && Array.isArray(cs.details)) {
       for (const d of cs.details) {
         if (!String(d.route || '').includes(kw)) continue;
+        r.routeKnown = true;
         const t = +d.total || 0, c = +d.cut || 0, pa = (+d.partArea || 0) / 1e6;
         add(mcOf(d.mat), t, c, pa, t > 0 ? pa * c / t : 0);
       }
@@ -318,6 +328,7 @@
   function odOverview(orders) {
     const r = { total: orders.length, sawTotal: 0, sawCut: 0, sawPartTotal: 0, sawPartCut: 0, sawMats: {},
       cncTotal: 0, cncCut: 0, cncPartTotal: 0, cncPartCut: 0, cncMats: {}, cncSheets: false,
+      sawUnsplit: 0, cncUnsplit: 0, sawNestOrders: 0, cncNestOrders: 0, sawNestParts: 0, cncNestParts: 0,
       sawOrders: [], sawDoneOrders: [], cncOrders: [], cncDoneOrders: [], status: {} };
     const mergeMats = (dst, mats) => {
       for (const k in mats) {
@@ -332,28 +343,55 @@
       if (L.saw > 0) {
         const st = odSawStat(o);
         const s = odRouteStat(o, 'saw');
-        /* 张数：原 groups 口径；整线「电子锯完成」→ 全开（展示口径与面积一致） */
-        const cutN = (L.sawDone && st.total > 0) ? st.total : st.cut;
-        r.sawTotal += st.total; r.sawCut += cutN;
-        r.sawPartTotal += s.partTotal; r.sawPartCut += s.partCut;
-        mergeMats(r.sawMats, s.mats);
-        if (odSawPending(o)) r.sawOrders.push(o);
-        else if (st.total > 0 || L.sawDone) r.sawDoneOrders.push(o);
+        if (st.routeKnown && st.total > 0) {
+          /* 产线明确：张数按 groups 口径；整线「电子锯完成」→ 全开（展示口径与面积一致） */
+          const cutN = L.sawDone ? st.total : st.cut;
+          r.sawTotal += st.total; r.sawCut += cutN;
+          r.sawPartTotal += s.partTotal; r.sawPartCut += s.partCut;
+          mergeMats(r.sawMats, s.mats);
+          if (odSawPending(o)) r.sawOrders.push(o); else r.sawDoneOrders.push(o);
+        } else if (st.unsplit) {
+          /* M1-72 老格式排版数据（key 无产线段）：不再冒充电子锯张数，单独计入「未分线」 */
+          r.sawUnsplit += st.total;
+        } else {
+          /* 还没进过开料排版：只报单数与板件块数，不进「张」统计 */
+          r.sawNestOrders++; r.sawNestParts += L.saw;
+        }
       }
       if (L.cnc > 0) {
         const s = odRouteStat(o, 'cnc');
-        /* 雕刻机大板张数：有排版数据按张（与电子锯同口径）；没排版过的老单退回块数 */
-        if (s.sheetTotal > 0) { r.cncSheets = true; r.cncTotal += s.sheetTotal; r.cncCut += s.sheetCut; }
-        else { r.cncTotal += L.cnc; r.cncCut += L.cncDone ? L.cnc : 0; }
-        r.cncPartTotal += s.partTotal; r.cncPartCut += s.partCut;
-        mergeMats(r.cncMats, s.mats);
-        if (odCncPending(o)) r.cncOrders.push(o);
-        else r.cncDoneOrders.push(o);
+        if (s.sheetTotal > 0) {
+          /* 有产线明确的排版数据：按大板张（与电子锯同口径） */
+          r.cncSheets = true; r.cncTotal += s.sheetTotal; r.cncCut += s.sheetCut;
+          r.cncPartTotal += s.partTotal; r.cncPartCut += s.partCut;
+          mergeMats(r.cncMats, s.mats);
+          if (odCncPending(o)) r.cncOrders.push(o); else r.cncDoneOrders.push(o);
+        } else if (s.csExists) {
+          /* M1-72 老格式排版数据（key 无产线段）：单独计入「未分线」张数，块数不冒充张数 */
+          const u = odOldUnsplitSheets(o);
+          if (u > 0) r.cncUnsplit += u;
+          else { r.cncNestOrders++; r.cncNestParts += L.cnc; }
+        } else {
+          r.cncNestOrders++; r.cncNestParts += L.cnc;
+        }
       }
     }
     r.sawLeft = Math.max(0, r.sawTotal - r.sawCut);
     r.cncLeft = Math.max(0, r.cncTotal - r.cncCut);
     return r;
+  }
+  /* 老格式排版数据（M1-53 前格式，key 无产线段解析为「未指定」）的大板张数；非老格式返回 0 */
+  function odOldUnsplitSheets(o) {
+    let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+    if (!cs) return 0;
+    const noRoute = v => { const rt = String(v || '').trim(); return !rt || rt === '未指定'; };
+    let old = false;
+    if (Array.isArray(cs.matAreas) && cs.matAreas.length) old = cs.matAreas.every(m => noRoute(m.route));
+    else if (Array.isArray(cs.details) && cs.details.length) old = cs.details.every(d => noRoute(d.route));
+    else if (Array.isArray(cs.groups) && cs.groups.length) {
+      old = cs.groups.every(g => { const rt = String((g.key || '').split('|')[2] || g.route || '').trim(); return noRoute(rt); });
+    }
+    return old ? (+cs.total || 0) : 0;
   }
   /* 详情页统计表（开料去向 × 材质，样式与清单转换页统计表一致） */
   function areaStatsTableHtml(s) {
@@ -825,18 +863,20 @@
     let orders = [], page = 1, quickFilter = null, size = parseInt(localStorage.getItem(OD_SIZE_KEY) || '10', 10) || 10;
     if (![10, 20, 50, 100].includes(size)) size = 10;
 
-    /* 概览统计卡：电子锯/雕刻机已开与剩余 + 在手订单，点击卡片筛选对应订单 */
+    /* 概览统计卡：电子锯/雕刻机已开与剩余 + 未开完/已开完筛选按钮，点击卡片/按钮筛选对应订单 */
     function renderOverview() {
       const box = document.getElementById('od-overview');
       if (!box) return;
       const v = odOverview(orders);
-      /* M1-71 未开完/已开完单号分段（最多列 3 个，多的报总数） */
-      const listHtml = (pend, done, emptyTxt) => {
-        const fmt = arr => arr.slice(0, 3).map(o => esc(o.order_no)).join('、');
-        const seg = [];
-        if (pend.length) seg.push('未开完：<b>' + fmt(pend) + '</b>' + (pend.length > 3 ? ' 等 ' + pend.length + ' 单' : ''));
-        if (done.length) seg.push('<span class="ok">已开完：' + fmt(done) + '</span>' + (done.length > 3 ? ' 等 ' + done.length + ' 单' : ''));
-        return '<div class="ov-list">' + (seg.length ? seg.join('　') : emptyTxt) + '</div>';
+      /* M1-72 未开完/已开完改两个筛选按钮（原文字单号清单删除）：点击 → 下方表格筛出对应订单明细 */
+      const btnRow = (kind, pend, done, emptyTxt) => {
+        if (!pend.length && !done.length) return '<div class="ov-list">' + emptyTxt + '</div>';
+        const b = (cls, f, label, n) =>
+          '<button class="ov-fbtn' + cls + (quickFilter === f ? ' on' : '') + '" data-kind="' + kind + '" data-f="' + f + '">' + label + ' ' + n + ' 单</button>';
+        return '<div class="ov-btns">' +
+          (pend.length ? b('', kind + '-pend', '⏳ 未开完', pend.length) : '') +
+          (done.length ? b(' ok', kind + '-done', '✅ 已开完', done.length) : '') +
+          '</div>';
       };
       /* 材质行：木皮/混油/免漆板件面积（已开/总 ㎡），没料的材质不显示 */
       const matRow = mats => {
@@ -845,6 +885,13 @@
         return parts.length ? '<div class="ov-mats">板件面积 ' + parts.join(' · ') + ' ㎡</div>' : '';
       };
       const areaCell = (cut, total) => total > 0 ? ' · 板件 <span class="ok">' + cut.toFixed(1) + '</span>/' + total.toFixed(1) + ' ㎡' : '';
+      /* M1-72 待排版/未分线提示行（不混进「张」统计） */
+      const extraRow = (unsplit, nestOrders, nestParts) => {
+        const seg = [];
+        if (unsplit > 0) seg.push('另有 ' + unsplit + ' 张老排版未分产线');
+        if (nestOrders > 0) seg.push(nestOrders + ' 单待排版（' + nestParts + ' 块板件）');
+        return seg.length ? '<div class="ov-extra">' + seg.join(' · ') + '</div>' : '';
+      };
       const active = orders.filter(o => o.status !== '已发货' && o.status !== '已取消');
       const ovList = active.length
         ? '<div class="ov-list">在手订单：<b>' + active.slice(0, 3).map(o => esc(o.order_no)).join('、') + '</b>' + (active.length > 3 ? ' 等 ' + active.length + ' 单' : '（' + active.length + ' 单）') + '</div>'
@@ -861,18 +908,29 @@
           '<div class="ov-top"><span class="ov-title">🪚 电子锯开料</span><span class="ov-num">' + v.sawLeft + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">张待开</small></span></div>' +
           '<div class="ov-sub">已开 <span class="ok">' + v.sawCut + '</span> 张 / 共 ' + v.sawTotal + ' 张' + areaCell(v.sawPartCut, v.sawPartTotal) + '</div>' +
           matRow(v.sawMats) +
-          listHtml(v.sawOrders, v.sawDoneOrders, '电子锯暂无排版订单') +
+          extraRow(v.sawUnsplit, v.sawNestOrders, v.sawNestParts) +
+          btnRow('saw', v.sawOrders, v.sawDoneOrders, '电子锯暂无排版订单') +
         '</div>' +
         '<div class="ov-card' + (quickFilter === 'cnc' ? ' on' : '') + '" data-ov="cnc" title="点击筛选雕刻机手上的订单">' +
           '<div class="ov-top"><span class="ov-title">🪛 雕刻机开料</span><span class="ov-num">' + v.cncLeft + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">' + (v.cncSheets ? '张待开' : '块待开') + '</small></span></div>' +
           '<div class="ov-sub">已开 <span class="ok">' + v.cncCut + '</span> ' + (v.cncSheets ? '张' : '块') + ' / 共 ' + v.cncTotal + ' ' + (v.cncSheets ? '张' : '块') + areaCell(v.cncPartCut, v.cncPartTotal) + '</div>' +
           matRow(v.cncMats) +
-          listHtml(v.cncOrders, v.cncDoneOrders, '雕刻机暂无排版订单') +
+          extraRow(v.cncUnsplit, v.cncNestOrders, v.cncNestParts) +
+          btnRow('cnc', v.cncOrders, v.cncDoneOrders, '雕刻机暂无排版订单') +
         '</div>';
       box.querySelectorAll('.ov-card').forEach(c => {
         c.onclick = () => {
           const k = c.getAttribute('data-ov');
           quickFilter = k === 'all' ? null : k;
+          page = 1; renderOverview(); renderPage();
+        };
+      });
+      /* M1-72 未开完/已开完按钮：点击 → 下方表格筛出对应订单明细；再点一次取消筛选 */
+      box.querySelectorAll('.ov-fbtn').forEach(b => {
+        b.onclick = (e) => {
+          e.stopPropagation();   // 不触发卡片本身的下钻
+          const f = b.getAttribute('data-f');
+          quickFilter = quickFilter === f ? null : f;
           page = 1; renderOverview(); renderPage();
         };
       });
@@ -922,6 +980,11 @@
       return orders.filter(o => {
         if (quickFilter === 'saw' && !odSawPending(o)) return false;
         if (quickFilter === 'cnc' && !odCncPending(o)) return false;
+        /* M1-72 未开完/已开完按钮的四种筛选态 */
+        if (quickFilter === 'saw-pend' && !odSawPending(o)) return false;
+        if (quickFilter === 'saw-done' && !odSawDone(o)) return false;
+        if (quickFilter === 'cnc-pend' && !odCncPending(o)) return false;
+        if (quickFilter === 'cnc-done' && !(lineInfo(o).cnc > 0 && lineInfo(o).cncDone)) return false;
         if (kw && !((o.order_no || '').toLowerCase().includes(kw) || (o.customer || '').toLowerCase().includes(kw) ||
           (o.address || '').toLowerCase().includes(kw) || (o.designer || '').toLowerCase().includes(kw))) return false;
         if (status && o.status !== status) return false;
@@ -943,7 +1006,10 @@
       const slice = rows.slice((page - 1) * size, page * size);
       const tb = document.querySelector('#od-tbl tbody');
       if (!rows.length) { tb.innerHTML = '<tr><td colspan="10" class="empty">' +
-        (quickFilter === 'saw' ? '🪚 电子锯手上暂无待开订单' : quickFilter === 'cnc' ? '🪛 雕刻机手上暂无待开订单' :
+        (quickFilter === 'saw' || quickFilter === 'saw-pend' ? '🪚 电子锯手上暂无待开订单' :
+         quickFilter === 'saw-done' ? '🪚 电子锯暂无已开完的订单' :
+         quickFilter === 'cnc' || quickFilter === 'cnc-pend' ? '🪛 雕刻机手上暂无待开订单' :
+         quickFilter === 'cnc-done' ? '🪛 雕刻机暂无已开完的订单' :
           (orders.length ? '没有符合条件的订单 — 换个筛选条件试试' : '还没有订单 — 点右上角「导入清单建订单」或「新建补单」')) +
         '</td></tr>'; }
       else tb.innerHTML = slice.map(o => {

@@ -51,8 +51,8 @@ async function main() {
   ok(txt.includes('订单总览') && txt.includes('3') && txt.includes('生产中 2'), '总览卡显示总单数与状态分布');
   ok(txt.includes('电子锯开料') && txt.includes('6') && txt.includes('已开 9 张 / 共 15 张') && txt.includes('ZD-OV-1'),
     '电子锯卡：已开 9 张 / 共 15 张 / 剩 6 张，显示在手订单号');
-  ok(txt.includes('雕刻机开料') && txt.includes('10') && txt.includes('已开 8 块 / 共 18 块') && txt.includes('ZD-OV-1'),
-    '雕刻机卡：已开 8 块 / 共 18 块 / 剩 10 块，显示在手订单号');
+  ok(txt.includes('雕刻机开料') && txt.includes('0 块待开') && txt.includes('2 单待排版（18 块板件）'),
+    '雕刻机卡（M1-72 口径）：无排版数据的雕刻机单进「待排版」（10+8=18 块），不再冒充块数');
 
   /* 卡片下钻 */
   document.querySelector('.ov-card[data-ov="saw"]').click();

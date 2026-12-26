@@ -96,6 +96,15 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .ov-list .ok { color: #389e0d; font-weight: 600; }
 .ov-mats { font-size: 11px; color: #7a8a9c; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
 .ov-mats b { color: #389e0d; font-weight: 600; }
+/* M1-72 未开完/已开完筛选按钮 + 待排版/未分线提示行 */
+.ov-btns { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.ov-fbtn { padding: 3px 12px; border: 1px solid #d5dde6; border-radius: 14px; background: #fff; color: #5d6b7c; font-size: 12px; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.ov-fbtn:hover { border-color: var(--accent); color: var(--accent); background: #f5f9ff; }
+.ov-fbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.ov-fbtn.ok { border-color: #b7eb8f; color: #389e0d; }
+.ov-fbtn.ok:hover { border-color: #389e0d; background: #f6ffed; }
+.ov-fbtn.ok.on { background: #389e0d; border-color: #389e0d; color: #fff; }
+.ov-extra { font-size: 11px; color: #b8860b; margin-bottom: 8px; }
 
 /* 订单/开料排版长表：表头纵向吸顶 + 整表横向滚动 + 内容单行整齐 */
 #od-wrap { max-height: calc(100vh - 340px); min-height: 320px; overflow: auto; }

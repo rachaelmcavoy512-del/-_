@@ -117,15 +117,15 @@ async function partB() {
   ok(sawTxt.includes('板件 44.0/128.0 ㎡'), '电子锯卡板件面积：已开 44.0 / 总 128.0 ㎡（产线合计含木皮 20㎡，老单 details 近似兜底生效）');
   ok(sawTxt.includes('木皮 0.0/20.0') && sawTxt.includes('免漆 44.0/108.0'),
     '材质分列：木皮 0/20 · 免漆 44/108（已开/总）');
-  ok(sawTxt.includes('未开完：SAW-OV-1、SAW-OV-4'), '电子锯卡：未开完单号列出');
+  ok(sawTxt.includes('⏳ 未开完') && sawTxt.includes('2 单'), '电子锯卡：未开完改按钮（⏳ 未开完 2 单）');
   const cncTxt = cards[2].textContent;
   /* 雕刻机：o2 5/2 + o3 3/1→done 覆盖 3/3 = 8 张已开 5；面积 20+30=50 / 50+30=80（覆盖后） */
   ok(cncTxt.includes('3') && cncTxt.includes('张待开') && cncTxt.includes('已开 5 张 / 共 8 张'),
     '雕刻机卡改大板口径：3 张待开，已开 5 张 / 共 8 张');
   ok(cncTxt.includes('板件 50.0/80.0 ㎡'),
     '雕刻机卡板件面积 50/80 ㎡ —— o3 整线「雕刻机完成」覆盖生效（否则只有 40.0）');
-  ok(cncTxt.includes('未开完：CNC-OV-2') && cncTxt.includes('已开完：CNC-OV-3'),
-    '雕刻机卡：未开完/已开完单号分段');
+  ok(cncTxt.includes('⏳ 未开完') && cncTxt.includes('✅ 已开完') && cncTxt.includes('1 单'),
+    '雕刻机卡：未开完/已开完改两个筛选按钮');
   /* 点击下钻仍工作 */
   cards[1].click();
   await new Promise(r => setTimeout(r, 30));
