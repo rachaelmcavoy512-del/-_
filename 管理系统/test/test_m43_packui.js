@@ -234,22 +234,25 @@ console.log('=== 7. 捆包标签打印模板守护 ===');
     '水印=纯黑细线空心（字号130 单位、线宽2 单位≈1.5% 字号，板件标签同款）');
   ok(src.indexOf('maxW * 130 / vw') >= 0 && src.indexOf('Math.min(maxH, maxW * 130 / vw)') >= 0 && src.indexOf('Math.max(6,') < 0,
     '整串宽度硬约束等比缩、无缩放下限（再长也不会出框）');
-  ok(src.indexOf("(5 * f).toFixed(1)") >= 0 && /id="mMulti"/.test(src) && /id="mSingle"/.test(src),
-    '测量模板（单页+多页）都预留 5mm 空行给「明细」页码');
+  ok(src.indexOf("(4 * f).toFixed(1)") >= 0 && /id="mMulti"/.test(src) && /id="mSingle"/.test(src),
+    '测量模板（单页+多页）都预留 4mm 行给「明细」页码');
   const pg = src.match(/\.pgno\{[^}]*\}/);
   ok(pg && pg[0].indexOf('background') < 0 && /color:#000/.test(pg[0]) && pg[0].indexOf('position:absolute') < 0,
     '明细页码无白底垫片、保持纯黑且非绝对定位（不会撑出标签）');
   ok(/th\{background:rgba\(240,240,240,0\.45\);\}/.test(src),
     '表头底色半透明');
-  ok(pg && /height:' \+ \(5 \* f\)\.toFixed\(1\) \+ 'mm/.test(pg[0]) && /justify-content:flex-end/.test(pg[0]),
-    '明细页码=文档流内表格正下方 5mm 右对齐行（与测量模板预留同高，不压条码不出框）');
+  ok(pg && /height:' \+ \(4 \* f\)\.toFixed\(1\) \+ 'mm/.test(pg[0]) && /margin-top:auto/.test(pg[0]) && /justify-content:flex-end/.test(pg[0]),
+    '明细页码=文档流内 4mm 右对齐行 + margin-top:auto 紧贴标签最底部（与测量预留同高，不压条码不出框）');
   ok(src.indexOf('var pgap=') < 0 && src.indexOf('+"</tbody></table>"+("<div class=') >= 0,
-    '打印输出表格后直接跟页码行（无重复 5mm 空行把内容顶出标签）');
+    '打印输出表格后直接跟页码行（无重复空行把内容顶出标签）');
   ok(src.indexOf('明细 "+(pi+1)+"/"+bPages+"</div>")') >= 0 && src.indexOf('bPages>1?"<div class=\\"pgno\\">明细') < 0,
     '明细 x/y 每页都显示（含单页 1/1），无条件渲染在右下角，包数行不带明细');
   ok(src.indexOf('var tLong=""') >= 0 && src.indexOf('document.getElementById("tMulti").textContent=tLong||"X"') >= 0 &&
-    src.indexOf('document.getElementById("tSingle").textContent=tLong||"X"') >= 0 && src.indexOf('Math.ceil(4*96/25.4)') >= 0,
-    '测量模板填最长真实标题（修旧版占位X少算一行标题高度致页码出框）+ 4mm 安全余量');
+    src.indexOf('document.getElementById("tSingle").textContent=tLong||"X"') >= 0 && src.indexOf('Math.ceil(1*96/25.4)') >= 0,
+    '测量模板填最长真实标题（修旧版占位X少算一行标题高度致页码出框）+ 1mm 安全余量（一页尽量多放）');
+  ok(src.indexOf('function packRows(hs,avail)') >= 0 && src.indexOf('b._hs=hs.slice') >= 0 &&
+    src.indexOf('var sizes=s1.length===1?s1:packRows(hs,availMulti)') >= 0,
+    '逐行量真实高度 + 逐捆贪心装箱填满每页（替代最长行高×行数粗算，不留多余空白）');
 }
 
 /* ===== 8. 水印缩放数值验证：绝不出标签（直接调用 bundleWatermark 纯函数） ===== */

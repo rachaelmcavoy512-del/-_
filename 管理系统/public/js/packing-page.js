@@ -628,9 +628,9 @@
          水印绝对居中、z-index 压在文字上层（细线只从字缝穿过，不挡阅读）；整串宽度硬约束等比缩，绝不出标签 */
       '.area-row{display:flex;align-items:flex-start;}' +
       '.wm{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;line-height:1;pointer-events:none;}' +
-      /* 明细页码：文档流内表格正下方 5mm 右对齐行（与测量模板预留的 5mm 完全同高），
-         不用 absolute 贴底以免撑出标签；保持纯黑，落在留白里不压条码也不出框 */
-      '.pgno{height:' + (5 * f).toFixed(1) + 'mm;flex-shrink:0;display:flex;align-items:flex-end;justify-content:flex-end;font-size:' + rowFs + 'mm;font-weight:bold;color:#000;}' +
+      /* 明细页码：文档流内 4mm 右对齐行，margin-top:auto 把剩余空白推到表格与页码之间，
+         页码紧贴标签底部（仅留 padding），不压条码、不出框；行高与测量模板预留同高 */
+      '.pgno{height:' + (4 * f).toFixed(1) + 'mm;flex-shrink:0;margin-top:auto;display:flex;align-items:flex-end;justify-content:flex-end;font-size:' + rowFs + 'mm;font-weight:bold;color:#000;}' +
       '.body{flex:1;display:flex;flex-direction:column;position:relative;}' +
       '.row{font-size:' + rowFs + 'mm;line-height:1.4;margin:' + (0.7 * f).toFixed(1) + 'mm 0;word-break:break-all;position:relative;z-index:2;} .row b{display:inline-block;}' +
       'table{width:100%;border-collapse:collapse;margin-top:' + (1 * f).toFixed(1) + 'mm;font-size:' + tblFs + 'mm;table-layout:fixed;position:relative;z-index:2;}' +
@@ -646,12 +646,12 @@
       '<div class="label" id="probe"><div class="body"></div></div>' +
       '<div class="label-auto" id="mMulti"><div class="title" id="tMulti">X</div><div class="body">' +
       '<div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b><span id="oMulti">X</span></div><div class="row"><b>包数:</b>第99包　板件：999件</div></div></div>' +
-      '<div style="height:' + (5 * f).toFixed(1) + 'mm"></div>' +
+      '<div style="height:' + (4 * f).toFixed(1) + 'mm"></div>' +
       '<table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody id="bMulti"></tbody></table>' +
       '</div></div>' +
       '<div class="label-auto" id="mSingle"><div class="title" id="tSingle">X</div><div class="body">' +
       '<div class="area-row"><div class="ar-l"><div class="row"><b>订单号:</b><span id="oSingle">X</span></div><div class="row"><b>客户:</b><span id="cSingle">X</span></div><div class="row"><b>包数:</b>第99包　板件：999件</div></div></div>' +
-      '<div style="height:' + (5 * f).toFixed(1) + 'mm"></div>' +
+      '<div style="height:' + (4 * f).toFixed(1) + 'mm"></div>' +
       '<table><thead><tr><th style="width:22%">区域</th><th style="width:34%">名称</th><th style="width:18%">尺寸</th><th style="width:26%">条码</th></tr></thead><tbody id="bSingle"></tbody></table>' +
       '</div></div></div><div id="out"></div>' +
       '<script>' +
@@ -665,24 +665,27 @@
       'var tLong="";D.list.forEach(function(b){if((b.title||"").length>tLong.length)tLong=b.title;});' +
       'document.getElementById("tMulti").textContent=tLong||"X";' +
       'document.getElementById("tSingle").textContent=tLong||"X";' +
-      'var allPanels=[];D.list.forEach(function(b){allPanels=allPanels.concat(b.panels);});' +
+      /* 逐行量真实高度 + 逐捆贪心装箱：比「最长行高×行数」更精确，一页能塞到最满而不越界 */
+      'var allPanels=[],offs=[];D.list.forEach(function(b){offs.push(allPanels.length);allPanels=allPanels.concat(b.panels);});' +
       'document.getElementById("bMulti").innerHTML=allPanels.map(rowHtml).join("");' +
-      'var trs=document.getElementById("bMulti").querySelectorAll("tr");var maxRow=1;' +
-      'for(var i=0;i<trs.length;i++){var h=trs[i].offsetHeight;if(h>maxRow)maxRow=h;}' +
-      'var safety=Math.ceil(4*96/25.4);' +
+      'var trs=document.getElementById("bMulti").querySelectorAll("tr"),hs=[];' +
+      'for(var i=0;i<trs.length;i++)hs.push(trs[i].offsetHeight);' +
+      'D.list.forEach(function(b,i){b._hs=hs.slice(offs[i],offs[i]+b.panels.length);});' +
+      'var safety=Math.ceil(1*96/25.4);' +
       'document.getElementById("bMulti").innerHTML="";document.getElementById("bSingle").innerHTML="";' +
       'var Hpx=document.getElementById("probe").clientHeight;' +
       'var fixedMulti=document.getElementById("mMulti").offsetHeight;' +
       'var fixedSingle=document.getElementById("mSingle").offsetHeight;' +
-      'var perMulti=Math.max(1,Math.floor((Hpx-fixedMulti-safety)/maxRow));' +
-      'var perSingle=Math.max(1,Math.floor((Hpx-fixedSingle-safety)/maxRow));' +
+      'var availMulti=Hpx-fixedMulti-safety,availSingle=Hpx-fixedSingle-safety;' +
+      'function packRows(hs,avail){var sizes=[],cur=0,st=0;for(var k=0;k<hs.length;k++){' +
+      'if(cur+hs[k]>avail&&k>st){sizes.push(k-st);st=k;cur=hs[k];}else{cur+=hs[k];}}sizes.push(hs.length-st);return sizes;}' +
       'var head="<thead><tr><th style=\\"width:22%\\">区域</th><th style=\\"width:34%\\">名称</th><th style=\\"width:18%\\">尺寸</th><th style=\\"width:26%\\">条码</th></tr></thead>";' +
       'var pages=[];' +
       'D.list.forEach(function(b){' +
-      'var N=b.panels.length,bPages,per;' +
-      'if(N<=perSingle){bPages=1;per=N;}else{per=perMulti;bPages=Math.ceil(N/per);}' +
+      'var hs=b._hs||[],s1=packRows(hs,availSingle);' +
+      'var sizes=s1.length===1?s1:packRows(hs,availMulti),bPages=sizes.length,st=0;' +
       'for(var pi=0;pi<bPages;pi++){' +
-      'var slice=b.panels.slice(pi*per,pi*per+per);' +
+      'var slice=b.panels.slice(st,st+sizes[pi]);st+=sizes[pi];' +
       'var info="<div class=\\"row\\"><b>订单号:</b>"+esc(b.orderNo)+"</div>";' +
       'if(bPages===1&&b.customer)info+="<div class=\\"row\\"><b>客户:</b>"+esc(b.customer)+"</div>";' +
       'info+="<div class=\\"row\\"><b>包数:</b>第"+b.packNo+"包　板件："+b.panelCount+"件</div>";' +
