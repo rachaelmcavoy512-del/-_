@@ -120,7 +120,11 @@ function migrate() {
     cnc_cut_by TEXT NOT NULL DEFAULT '',
     saw_done INTEGER NOT NULL DEFAULT 0,         -- 电子锯指定完成（整单人工打勾，需独立密码）
     saw_done_at TEXT NOT NULL DEFAULT '',
-    saw_done_by TEXT NOT NULL DEFAULT ''
+    saw_done_by TEXT NOT NULL DEFAULT '',
+    due_date TEXT NOT NULL DEFAULT '',           -- M1-73 交期 YYYY-MM-DD（空=未设）
+    mat_ready TEXT NOT NULL DEFAULT '',          -- M1-73 材质大板到位覆盖 JSON（{"混油":{"ready":1,"at":""}}，空=默认规则）
+    lock_trace TEXT NOT NULL DEFAULT '',         -- M1-73 锁定/解锁/SAW导出留痕 JSON 数组（最近30条）
+    saw_ver INTEGER NOT NULL DEFAULT 0           -- M1-73 SAW 包累计导出次数
   );
   CREATE TABLE IF NOT EXISTS order_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -298,6 +302,11 @@ function migrate() {
   }
   // 老库升级：orders 补 saw_done_*（M1-63 电子锯指定完成，独立密码防误点）
   for (const [col, def] of [['saw_done', 'INTEGER NOT NULL DEFAULT 0'], ['saw_done_at', "TEXT NOT NULL DEFAULT ''"], ['saw_done_by', "TEXT NOT NULL DEFAULT ''"]]) {
+    try { db.exec('ALTER TABLE orders ADD COLUMN ' + col + ' ' + def + ';'); } catch (e) { /* 列已存在 */ }
+  }
+  // 老库升级：orders 补 M1-73 排产字段（交期 / 材质大板到位 / 锁定解锁留痕 / SAW 导出次数）
+  for (const [col, def] of [['due_date', "TEXT NOT NULL DEFAULT ''"], ['mat_ready', "TEXT NOT NULL DEFAULT ''"],
+    ['lock_trace', "TEXT NOT NULL DEFAULT ''"], ['saw_ver', 'INTEGER NOT NULL DEFAULT 0']]) {
     try { db.exec('ALTER TABLE orders ADD COLUMN ' + col + ' ' + def + ';'); } catch (e) { /* 列已存在 */ }
   }
   // 老库升级：order_items 补全字段列（M1-59：补单全字段编辑 / 标签地址·颜色·区域 / 条码一致）

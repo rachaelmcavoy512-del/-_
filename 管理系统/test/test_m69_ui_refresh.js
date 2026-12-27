@@ -49,10 +49,10 @@ async function main() {
   ok(cards.length === 3, '订单管理顶部新增 3 张概览统计卡');
   const txt = document.getElementById('od-overview').textContent;
   ok(txt.includes('订单总览') && txt.includes('3') && txt.includes('生产中 2'), '总览卡显示总单数与状态分布');
-  ok(txt.includes('电子锯开料') && txt.includes('6') && txt.includes('已开 9 张 / 共 15 张') && txt.includes('ZD-OV-1'),
-    '电子锯卡：已开 9 张 / 共 15 张 / 剩 6 张，显示在手订单号');
-  ok(txt.includes('雕刻机开料') && txt.includes('0 块待开') && txt.includes('2 单待排版（18 块板件）'),
-    '雕刻机卡（M1-72 口径）：无排版数据的雕刻机单进「待排版」（10+8=18 块），不再冒充块数');
+  ok(txt.includes('电子锯开料') && txt.includes('等大板 10 张') && txt.includes('✅ 已开完 1 单'),
+    '电子锯卡（M1-73 车间口径）：只算已交车间，免漆等大板 10 张、已开完 1 单');
+  ok(txt.includes('雕刻机开料') && txt.includes('0 张 / 0.0 ㎡ 还剩') && txt.includes('可下 0 张'),
+    '雕刻机卡（M1-73 车间口径）：无排版数据的雕刻机单不计入车间张数');
 
   /* 卡片下钻 */
   document.querySelector('.ov-card[data-ov="saw"]').click();
@@ -61,8 +61,8 @@ async function main() {
   ok(ids.join(',') === '1', '点电子锯卡 → 只筛出电子锯手上的订单 ZD-OV-1');
   document.querySelector('.ov-card[data-ov="cnc"]').click();
   await new Promise(r => setTimeout(r, 30));
-  ok(Array.prototype.map.call(document.querySelectorAll('#od-tbl tbody tr[data-id]'), tr => tr.getAttribute('data-id')).join(',') === '1',
-    '点雕刻机卡 → 只筛出雕刻机手上的订单 ZD-OV-1');
+  ok(Array.prototype.map.call(document.querySelectorAll('#od-tbl tbody tr[data-id]'), tr => tr.getAttribute('data-id')).join(',') === '',
+    '点雕刻机卡 → 雕刻机手上暂无未开完订单（原块数兜底已移除）');
   document.querySelector('.ov-card[data-ov="all"]').click();
   await new Promise(r => setTimeout(r, 30));
   ok(document.querySelectorAll('#od-tbl tbody tr[data-id]').length === 3, '点总览卡 → 恢复显示全部订单');

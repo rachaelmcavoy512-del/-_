@@ -853,6 +853,17 @@ function autoStatus(db, oid, target) {
 }
 /* M1-13 开料进度统计：解析排版项目JSON，按组（厚度|材质）统计大板总数/已勾「已开料」数 */
 /* M1-71 材质归类（与前端排序规则一致）：含「混油」→混油、含「木皮」→木皮、含「免漆」→免漆、其余→其它 */
+/* M1-73 材质大板到位判定：默认混油有库存可直接开，木皮/免漆/其它外购等大板；orders.mat_ready 可逐材质覆盖 */
+function matReadyOf(o, mat) {
+  const mc = matClassOf(mat);
+  let ov = {};
+  try { ov = o && o.mat_ready ? JSON.parse(o.mat_ready) : {}; } catch (e) { ov = {}; }
+  const cfg = ov && ov[mc];
+  const ready = cfg && typeof cfg === 'object' ? cfg.ready : cfg;
+  if (ready === 0 || ready === 1) return !!ready;
+  if (ready === false || ready === true) return ready;
+  return mc === '混油';
+}
 function matClassOf(m) {
   const s = String(m || '');
   if (s.includes('混油')) return '混油';
@@ -1061,6 +1072,19 @@ route('PUT', '/api/orders/:id', {}, async (req, res, p, body, sess) => {
   for (const f of ['customer', 'address', 'designer', 'remark']) {
     if (body[f] != null) { sets.push(f + ' = ?'); args.push(esc(body[f])); }
   }
+  /* M1-73 交期与材质大板到位（例外手动覆盖默认规则） */
+  if (body.due_date != null) {
+    const d = esc(body.due_date).trim();
+    if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: '交期格式应为 YYYY-MM-DD' });
+    sets.push('due_date = ?'); args.push(d);
+  }
+  if (body.mat_ready != null) {
+    const t = typeof body.mat_ready === 'string' ? body.mat_ready : JSON.stringify(body.mat_ready);
+    if (t.length > 4000) return json(res, 400, { error: '材质到位数据过大' });
+    try { const obj = JSON.parse(t); if (!obj || Array.isArray(obj) || typeof obj !== 'object') throw new Error(); }
+    catch (e) { return json(res, 400, { error: '材质到位格式不对' }); }
+    sets.push('mat_ready = ?'); args.push(t);
+  }
   if (!sets.length) return json(res, 400, { error: '没有要改的内容' });
   args.push(o.id);
   db.prepare('UPDATE orders SET ' + sets.join(', ') + ' WHERE id = ?').run(...args);
@@ -1136,6 +1160,35 @@ route('POST', '/api/orders/:id/saw-done', {}, async (req, res, p, body, sess) =>
     o.order_no + ' 电子锯指定完成标记设为「' + (done ? '已完成' : '未完成') + '」');
   const fresh = db.prepare('SELECT saw_done, saw_done_at, saw_done_by FROM orders WHERE id = ?').get(o.id);
   json(res, 200, { ok: true, saw_done: fresh.saw_done, saw_done_at: fresh.saw_done_at, saw_done_by: fresh.saw_done_by });
+});
+/* M1-73 锁定/解锁/SAW 导出留痕：锁定→已出料单、解锁→排版中（仅未打包/未发货区间可回退），
+   SAW 导出次数 +1；全部写操作日志，可按天回看。状态写入与留痕收口在服务端，保证各端一致 */
+route('POST', '/api/orders/:id/lock-trace', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const act = String(body.act || '');
+  if (!['lock', 'unlock', 'saw'].includes(act)) return json(res, 400, { error: '未知的留痕动作' });
+  let trace = [];
+  try { trace = o.lock_trace ? JSON.parse(o.lock_trace) : []; } catch (e) { trace = []; }
+  if (!Array.isArray(trace)) trace = [];
+  /* 已在「排版中」且上一条也是解锁 → 不重复刷留痕（车间连续微调只记首次进入重排） */
+  if (act === 'unlock' && o.status === '排版中' && trace.length && trace[trace.length - 1].act === 'unlock') {
+    return json(res, 200, { ok: true, status: o.status, lock_trace: trace, saw_ver: +o.saw_ver || 0, dedup: true });
+  }
+  const now = db.prepare("SELECT datetime('now','localtime') AS t").get().t;
+  const sawVer = act === 'saw' ? (+o.saw_ver || 0) + 1 : (+o.saw_ver || 0);
+  trace.push({ t: now, by: sess.username, act, v: +body.v || 0, saw: act === 'saw' ? sawVer : 0 });
+  if (trace.length > 30) trace = trace.slice(-30);
+  let status = o.status;
+  const editable = ['已导入', '排版中', '已出料单'].includes(o.status);
+  if (editable && act === 'lock') status = '已出料单';
+  if (editable && act === 'unlock') status = '排版中';
+  db.prepare('UPDATE orders SET status = ?, status_at = ?, status_by = ?, lock_trace = ?, saw_ver = ? WHERE id = ?')
+    .run(status, editable ? now : o.status_at, editable ? sess.username : o.status_by, JSON.stringify(trace), sawVer, o.id);
+  const label = act === 'lock' ? '锁定全部板件（可交车间）' : act === 'unlock' ? '解锁重新排版' : '导出 SAW 包（第 ' + sawVer + ' 版）';
+  DB.addAudit(sess.user_id, sess.username, 'lock-trace-' + act, o.order_no + ' ' + label + (body.v ? ' · 云端 v' + body.v : ''));
+  json(res, 200, { ok: true, status, lock_trace: trace, saw_ver: sawVer });
 });
 route('POST', '/api/orders/:id/status', { roles: ['admin', 'designer'] }, async (req, res, p, body, sess) => {
   const db = DB.get();
@@ -1686,4 +1739,4 @@ async function handle(req, res, pathname, url) {
   json(res, 404, { error: '接口不存在：' + pathname });
 }
 
-module.exports = { handle, findPython, computeCutStats, matClassOf };
+module.exports = { handle, findPython, computeCutStats, matClassOf, matReadyOf };

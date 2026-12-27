@@ -105,6 +105,29 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .ov-fbtn.ok:hover { border-color: #389e0d; background: #f6ffed; }
 .ov-fbtn.ok.on { background: #389e0d; border-color: #389e0d; color: #fff; }
 .ov-extra { font-size: 11px; color: #b8860b; margin-bottom: 8px; }
+/* M1-73 下发看板 + 排产小标（交期/等大板/留痕） */
+.ov-sub .warn, .ov-fbtn.warn { color: #d4380d; }
+.ov-fbtn.warn { border-color: #ffccc7; }
+.ov-fbtn.warn.on { background: #d4380d; border-color: #d4380d; color: #fff; }
+.dp-bar { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; box-shadow: var(--shadow); }
+.dp-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dp-row + .dp-row { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.dp-btn { padding: 5px 12px; border: 1px solid #d5dde6; border-radius: 6px; background: #fff; color: #5d6b7c; font-size: 12px; cursor: pointer; }
+.dp-btn b { color: var(--accent); font-size: 14px; }
+.dp-btn.big { font-size: 13px; padding: 7px 14px; }
+.dp-btn.ok { border-color: #b7eb8f; color: #389e0d; }
+.dp-btn.ok b { color: #389e0d; }
+.dp-btn.warn { border-color: #ffccc7; color: #d4380d; }
+.dp-btn.warn b { color: #d4380d; }
+.dp-btn:hover, .dp-btn.on { border-color: var(--accent); background: #f5f9ff; }
+.dp-btn.on { box-shadow: 0 0 0 1px var(--accent); }
+.dp-hint { font-size: 11px; color: var(--muted); margin-left: auto; }
+.od-row-extras { font-size: 11px; margin-top: 4px; line-height: 1.5; display: flex; gap: 6px; flex-wrap: wrap; }
+.od-due { color: #5d6b7c; }
+.od-due.soon { color: #d48806; font-weight: 600; }
+.od-due.warn { color: #d4380d; font-weight: 600; }
+.od-wait { color: #d4380d; background: #fff2f0; padding: 0 5px; border-radius: 3px; }
+.od-log { color: #1677ff; }
 
 /* 订单/开料排版长表：表头纵向吸顶 + 整表横向滚动 + 内容单行整齐 */
 #od-wrap { max-height: calc(100vh - 340px); min-height: 320px; overflow: auto; }

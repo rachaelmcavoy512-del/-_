@@ -466,6 +466,19 @@
       toast('订单状态已改为「' + st + '」');
     } catch (e) { toast('状态修改失败：' + e.message, 1); }
   }
+  /* M1-73 锁定/解锁/SAW 导出留痕与状态联动（服务端统一收口，页面零额外弹窗）：
+     lock→已出料单（可交车间）、unlock→排版中（重排中）、saw→SAW 版本 +1，均写操作日志 */
+  async function traceLock(act) {
+    if (!orderId || !active) return;
+    try {
+      const d = await api('/api/orders/' + orderId + '/lock-trace', { method: 'POST', json: { act: act, v: cloudVersion || 1 } });
+      if (order) {
+        if (d.status) order.status = d.status;
+        if (d.lock_trace) order.lock_trace = JSON.stringify(d.lock_trace);
+        if (d.saw_ver != null) order.saw_ver = d.saw_ver;
+      }
+    } catch (e) { toast('留痕记录失败：' + e.message, 1); }
+  }
   /** 产出归档：SAW/PDF/ZIP 上传到订单文件库（服务端同时写 exports 表） */
   async function uploadArchive(blob, name, kind) {
     try {
@@ -2102,18 +2115,18 @@
     /* M1-53g 整体排版图一键锁定（用户 2026-12-24）：排完版调好后锁住全部板上件，防误点打乱布局。
        全部已锁定时再点=全部解锁（confirm 确认）。ulock+locked 双标记：归一冻结口径（ulock||locked）与
        一键排版锁定带都认这组标记，锁定优先级最高。 */
-    $('npBtnLockAll').onclick = function () {
+    $('npBtnLockAll').onclick = async function () {
       let total = 0, un = 0;
       state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { total++; if (!p.locked) un++; })));
       if (!total) { toast('还没有已排版的板件（先排版再锁定）'); return; }
       if (un) {
         state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = true; p.ulock = true; })));
-        dirty = true; saveNow(); render();
-        toast('🔒 已锁定全部 ' + total + ' 块已排版板件的板内布局：重排/一键排版/锯台序归一不会改动板内位置；大板顺序仍按规格从小到大聚拢；需要解锁再点一次本按钮');
-      } else if (confirm('全部 ' + total + ' 块板件已处于锁定状态。\n\n要全部解锁吗？（解锁后重排/一键排版会重新分配它们的位置）')) {
+        dirty = true; await saveNow(); await traceLock('lock'); render();
+        toast('🔒 已锁定全部 ' + total + ' 块板件并交车间（订单状态→已出料单）：排版图已冻结，重排/归一不改动板内位置；需要重排请再点本按钮解锁');
+      } else if (confirm('全部 ' + total + ' 块板件已处于锁定状态。\n\n要全部解锁吗？\n解锁后订单状态将回到「排版中」并留痕，重排/一键排版会重新分配板件位置。')) {
         state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = false; delete p.ulock; })));
-        dirty = true; saveNow(); render();
-        toast('🔓 已解锁全部 ' + total + ' 块板件');
+        dirty = true; await saveNow(); await traceLock('unlock'); render();
+        toast('🔓 已解锁全部 ' + total + ' 块板件（订单状态→排版中，已留痕）');
       }
     };
     $('npBtnSawOrder').onclick = function () {
@@ -2275,6 +2288,7 @@
       });
       if (!total) { toast('当前排版里没有对纹板件'); return; }
       dirty = true; saveNow(); render();
+      if (n) traceLock('unlock');   /* M1-73 对纹件解锁 → 回排版中并留痕 */
       $('npGrainModal').className = 'np-modal';
       toast('已解锁对纹板件 ' + total + ' 件' + (n ? '（本次清掉 ' + n + ' 件锁定标记）' : '（原本就没有锁定的）') + '：一键排版/锯台序归一会重新分配它们');
     };
@@ -2477,7 +2491,8 @@
         a.click();
         toast('SAW包已生成并开始下载，正在归档到订单…');
         uploadArchive(blob, batch + '_SAW包.zip', 'saw').then(() => {
-          if (order.status === '已导入' || order.status === '排版中') setStatus('已出料单', true);
+          /* M1-73：SAW 可反复导出（车间核对库存后重导），只记版本留痕，不再改订单状态 */
+          traceLock('saw');
           settleRemnants().catch(() => {});
         });
       });
@@ -3136,7 +3151,9 @@
       if (act === 'sheetLock') {
         const sh = g.sheets[si]; sh.locked = !sh.locked;
         sh.parts.forEach(p => { p.locked = sh.locked; });
-        save(); render(); return;
+        save(); render();
+        if (!sh.locked) traceLock('unlock');   /* M1-73 单张板解锁 → 回排版中并留痕 */
+        return;
       }
       if (act === 'cutToggle') {
         const sh = g.sheets[si];
@@ -3624,6 +3641,7 @@
       if (ctx.p.locked) ctx.p.ulock = true;   // M1-38 用户锁定标记：归一也不准移动
       else delete ctx.p.ulock;
       save(); render();
+      if (!ctx.p.locked) traceLock('unlock');   /* M1-73 单板件解锁 → 回排版中并留痕 */
     };
     $('ppRemove').onclick = function () {
       const ctx = findSel(); if (!ctx) return;

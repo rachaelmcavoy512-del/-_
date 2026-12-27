@@ -110,34 +110,30 @@ async function partB() {
   const cards = document.querySelectorAll('#od-overview .ov-card');
   ok(cards.length === 3, '三张概览卡渲染');
   const sawTxt = cards[1].textContent;
-  /* 张数：o1 groups 10/4 + o4 groups 2/1 = 12 张已开 5 */
-  ok(sawTxt.includes('7') && sawTxt.includes('张待开') && sawTxt.includes('已开 5 张 / 共 12 张'),
-    '电子锯卡：7 张待开，已开 5 张 / 共 12 张（张数口径不变）');
-  /* 面积：o1 40/100 + o4 兜底 4/8 = 44/108 */
-  ok(sawTxt.includes('板件 44.0/128.0 ㎡'), '电子锯卡板件面积：已开 44.0 / 总 128.0 ㎡（产线合计含木皮 20㎡，老单 details 近似兜底生效）');
-  ok(sawTxt.includes('木皮 0.0/20.0') && sawTxt.includes('免漆 44.0/108.0'),
-    '材质分列：木皮 0/20 · 免漆 44/108（已开/总）');
-  ok(sawTxt.includes('⏳ 未开完') && sawTxt.includes('2 单'), '电子锯卡：未开完改按钮（⏳ 未开完 2 单）');
+  /* M1-73 车间口径：只算已交车间（o4 排版中不计）；免漆/木皮默认外购→12 张进「等大板」 */
+  ok(sawTxt.includes('等大板 12 张') && sawTxt.includes('可下 0 张') && sawTxt.includes('1 单待排版（2 块板件）'),
+    '电子锯卡（M1-73）：已交车间 12 张等大板，排版中的 o4 不计车间张数');
+  ok(sawTxt.includes('木皮 0.0/20.0⏳') && sawTxt.includes('免漆 40.0/100.0⏳'),
+    '材质分列 + 等大板标记：木皮 0/20 · 免漆 40/100（o4 未交车间不计入）');
+  ok(sawTxt.includes('等大板 1 单') && sawTxt.includes('✅ 已开完 0 单'), '电子锯卡：等大板/已开完按钮');
   const cncTxt = cards[2].textContent;
-  /* 雕刻机：o2 5/2 + o3 3/1→done 覆盖 3/3 = 8 张已开 5；面积 20+30=50 / 50+30=80（覆盖后） */
-  ok(cncTxt.includes('3') && cncTxt.includes('张待开') && cncTxt.includes('已开 5 张 / 共 8 张'),
-    '雕刻机卡改大板口径：3 张待开，已开 5 张 / 共 8 张');
-  ok(cncTxt.includes('板件 50.0/80.0 ㎡'),
-    '雕刻机卡板件面积 50/80 ㎡ —— o3 整线「雕刻机完成」覆盖生效（否则只有 40.0）');
-  ok(cncTxt.includes('⏳ 未开完') && cncTxt.includes('✅ 已开完') && cncTxt.includes('1 单'),
-    '雕刻机卡：未开完/已开完改两个筛选按钮');
+  /* 雕刻机：o2 混油 5 张已开 2（正在下，还剩 3 张）+ o3 免漆 3 张整线完成（已开完，面积覆盖 30/30） */
+  ok(cncTxt.includes('3 张 / 30.0 ㎡ 还剩') && cncTxt.includes('正在下 5 张（已开 2 张）'),
+    '雕刻机卡（M1-73）：正在下 5 张已开 2、还剩 3 张/30㎡');
+  ok(cncTxt.includes('混油 20.0/50.0') && cncTxt.includes('✅ 已开完 1 单'),
+    '雕刻机卡：o3 整线完成→已开完 1 单，与面积同步覆盖');
   /* 点击下钻仍工作 */
   cards[1].click();
   await new Promise(r => setTimeout(r, 30));
   const ids = Array.prototype.map.call(document.querySelectorAll('#od-tbl tbody tr[data-id]'), tr => tr.getAttribute('data-id'));
-  ok(ids.join(',') === '1,4', '点电子锯卡 → 筛出两张未开完的电子锯单（整线完成判定参与筛选）');
+  ok(ids.join(',') === '1', '点电子锯卡 → 筛出已交车间未开完的电子锯单（o4 排版中不计）');
 
   /* 版本守卫 */
   const idx = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const ver = (idx.match(/FMS_FE_VERSION = '(200m\d+)'/) || [])[1];
   ok(/window\.FMS_FE_VERSION = '200m\d+'/.test(idx), '前端版本号存在（打包脚本自动递增）；当前 ' + (ver || '未知'));
   const apiSrc = fs.readFileSync(path.join(ROOT, 'src/api.js'), 'utf8');
-  ok(apiSrc.includes('const matAreas = Object.keys(maMap)') && apiSrc.includes('module.exports = { handle, findPython, computeCutStats, matClassOf }'),
+  ok(apiSrc.includes('const matAreas = Object.keys(maMap)') && apiSrc.includes('module.exports = { handle, findPython, computeCutStats, matClassOf, matReadyOf }'),
     '服务端只新增 matAreas 字段并导出测试入口');
 }
 
