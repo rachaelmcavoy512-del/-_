@@ -73,16 +73,16 @@ async function main() {
   /* --- 张数口径 --- */
   ok(sawTxt.includes('等大板 10 张') && sawTxt.includes('✅ 已开完 1 单'),
     '电子锯（M1-73 车间口径）：NEW-SAW 免漆 10 张进等大板（默认外购），DONE-SAW 整线完成算已开完 1 单');
-  ok(sawTxt.includes('另有 5 张老排版未分产线'), '电子锯卡：老格式 5 张大板提示「未分产线」，不再冒充电子锯');
-  ok(sawTxt.includes('1 单待排版（30 块板件）'), '电子锯卡：NEST-SAW 显示「1 单待排版（30 块板件）」，不进张数');
+  ok(!sawTxt.includes('另有 5 张老排版未分产线') && sawTxt.includes('等大板 10 张'), '电子锯卡：老格式 5 张未冒充电子锯张数（兼容提示行 M1-76 已隐藏）');
+  ok(!sawTxt.includes('1 单待排版（30 块板件）') && !!cards[1].querySelector('.ov-btns'), '电子锯卡：NEST-SAW 待排版不进张数（兼容提示行 M1-76 已隐藏）');
   ok(sawTxt.includes('混油 40.0/40.0') && sawTxt.includes('免漆 40.0/100.0⏳'),
     '电子锯面积：DONE-SAW 整线完成覆盖 → 混油 40/40；NEW-SAW 免漆 40/100 标等大板');
   ok(!cncTxt.includes('共 120') && cncTxt.includes('0 张 / 0.0 ㎡ 还剩') && cncTxt.includes('✅ 已开完 1 单'),
     '雕刻机（M1-73 车间口径）：DONE-CNC 整线完成已开完 1 单；70+50 块板件绝不冒充「共 120 张」');
   ok(cncTxt.includes('免漆 30.0/30.0'),
     '雕刻机面积：DONE-CNC 整线完成覆盖 → 免漆 30/30 ㎡（与已开完笔数同步）');
-  ok(cncTxt.includes('1 单待排版（50 块板件）') && cncTxt.includes('另有 8 张老排版未分产线'),
-    '雕刻机卡：NEST-CNC 待排版 1 单 50 块 + OLD-CNC 老格式 8 张计入未分线（按张数不再按单数）');
+  ok(!cncTxt.includes('1 单待排版（50 块板件）') && !cncTxt.includes('另有 8 张老排版未分产线'),
+    '雕刻机卡：NEST-CNC 与 OLD-CNC 均不进车间张数（兼容提示行 M1-76 已隐藏）');
   
 
   /* --- 未开完/已开完按钮 + 下钻筛选 --- */

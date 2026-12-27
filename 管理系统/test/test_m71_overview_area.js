@@ -111,8 +111,8 @@ async function partB() {
   ok(cards.length === 3, '三张概览卡渲染');
   const sawTxt = cards[1].textContent;
   /* M1-73 车间口径：只算已交车间（o4 排版中不计）；免漆/木皮默认外购→12 张进「等大板」 */
-  ok(sawTxt.includes('等大板 12 张') && sawTxt.includes('可下 0 张') && sawTxt.includes('1 单待排版（2 块板件）'),
-    '电子锯卡（M1-73）：已交车间 12 张等大板，排版中的 o4 不计车间张数');
+  ok(sawTxt.includes('等大板 12 张') && sawTxt.includes('可下 0 张') && !sawTxt.includes('1 单待排版') && !sawTxt.includes('老排版未分产线'),
+    '电子锯卡（M1-73/M1-76）：已交车间 12 张等大板，排版中的 o4 不计车间张数，兼容提示行已隐藏');
   ok(sawTxt.includes('木皮 0.0/20.0⏳') && sawTxt.includes('免漆 40.0/100.0⏳'),
     '材质分列 + 等大板标记：木皮 0/20 · 免漆 40/100（o4 未交车间不计入）');
   ok(sawTxt.includes('等大板 1 单') && sawTxt.includes('✅ 已开完 0 单'), '电子锯卡：等大板/已开完按钮');

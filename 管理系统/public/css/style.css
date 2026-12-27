@@ -104,7 +104,7 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .ov-fbtn.ok { border-color: #b7eb8f; color: #389e0d; }
 .ov-fbtn.ok:hover { border-color: #389e0d; background: #f6ffed; }
 .ov-fbtn.ok.on { background: #389e0d; border-color: #389e0d; color: #fff; }
-.ov-extra { font-size: 11px; color: #b8860b; margin-bottom: 8px; }
+.ov-extra { display: none; font-size: 11px; color: #b8860b; margin-bottom: 8px; }
 /* M1-73 下发看板 + 排产小标（交期/等大板/留痕） */
 .ov-sub .warn, .ov-fbtn.warn { color: #d4380d; }
 .ov-fbtn.warn { border-color: #ffccc7; }
@@ -148,6 +148,7 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .od-ready-tbl th { background: #f7f9fc; white-space: nowrap; }
 .od-ready-tbl td { height: 40px; vertical-align: middle; }
 .od-ready-tbl .od-reason { color: #5d6b7c; font-size: 11px; }
+.od-ready-waitmat { font-size: 10px; color: #d4380d; margin-top: 2px; }
 .od-advice { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;
   white-space: nowrap; background: #e6f4ff; color: #0958d9; border: 1px solid #91caff; }
 .od-advice.urgent { background: #fff1f0; color: #cf1322; border-color: #ffa39e; }

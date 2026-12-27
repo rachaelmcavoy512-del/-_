@@ -502,7 +502,7 @@
       return { kind: kind, orders: Object.keys(ids).length, sheets: Math.round(L.leftSheets), part: L.leftPart };
     };
     const load = { saw: lineStat('saw'), cnc: lineStat('cnc') };
-    const pend = [], wait = [];
+    const pend = [], wait = [], waitByOrder = {};
     for (const o of orders) {
       if (!odDelivered(o)) continue;
       for (const kind of ['saw', 'cnc']) {
@@ -519,12 +519,16 @@
           if (!odMatReady(o, mc)) {
             base.waitDays = at ? Math.max(0, Math.floor((Date.now() - new Date(at + 'T00:00:00').getTime()) / 86400000)) : 0;
             wait.push(base);
+            const wm = waitByOrder[base.id] || (waitByOrder[base.id] = {});
+            wm[mc] = 1;
           } else if (m.sheetCut <= 0) {
             pend.push(base);
           }
         }
       }
     }
+    /* M1-76 D：到位材质旁提示同单另在等大板的材质，避免误以为整单齐料 */
+    for (const it of pend) it.waitMats = Object.keys(waitByOrder[it.id] || {}).filter(mc => mc !== it.mat);
     pend.sort((a, b) => {
       const da = a.due || '9999-99-99', db = b.due || '9999-99-99';
       if (da !== db) return da < db ? -1 : 1;
@@ -1067,6 +1071,34 @@
           }
         }
       }
+      /* M1-76 B：老格式排版（cut_stats 仅 groups、无产线段/材质明细）兜底按 groups 材质拆，
+         消除「已排好可交车间 N 单」与「暂无材质数据」自相矛盾；只补显示与筛选，不改统计源与导出 */
+      for (const o of readyOrders) {
+        if (odRouteStat(o, 'saw').sheetTotal > 0 || odRouteStat(o, 'cnc').sheetTotal > 0) continue;
+        let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+        if (!cs || !Array.isArray(cs.groups) || !cs.groups.length) continue;
+        const gm = {};
+        for (const g of cs.groups) {
+          const mat = String(g.material || (g.key || '').split('|')[1] || '').trim();
+          if (!mat || /^\d+(\.\d+)?$/.test(mat)) continue;
+          const mc = odMatClass(mat);
+          gm[mc] = (gm[mc] || 0) + (+g.total || (Array.isArray(g.sheets) ? g.sheets.length : 0));
+        }
+        const id = o.order_no || o.id;
+        for (const mc in gm) {
+          if (gm[mc] <= 0) continue;
+          const d = matStat[mc] || (matStat[mc] = { ok: [], wait: [], okSheets: 0, waitSheets: 0, waitDays: 0 });
+          if (odMatReady(o, mc)) {
+            if (d.ok.indexOf(id) < 0) d.ok.push(id);
+            d.okSheets += gm[mc];
+          } else {
+            if (d.wait.indexOf(id) < 0) d.wait.push(id);
+            d.waitSheets += gm[mc];
+            const at = odMatArrival(o, mc);
+            if (at) { const days = Math.max(0, Math.floor((Date.now() - new Date(at + 'T00:00:00').getTime()) / 86400000)); d.waitDays = Math.max(d.waitDays, days); }
+          }
+        }
+      }
       const traced = orders.filter(o => odLockLog(o).some(t => t.act === 'unlock' || t.act === 'saw'));
       ovSets['q-todo'] = todo.map(o => o.order_no || o.id);
       ovSets['q-ready-order'] = readyOrders.map(o => o.order_no || o.id);
@@ -1088,7 +1120,7 @@
             '<button class="dp-btn' + (quickFilter === 'q-trace' ? ' on' : '') + '" data-f="q-trace">车间调整留痕 <b>' + traced.length + '</b> 单</button>' +
             '<span class="dp-hint">按材质拆（看哪些现在能开、哪些等大板回来）</span>' +
           '</div>' +
-          '<div class="dp-row">' + (matHtml || '<span class="dp-hint">暂无已定稿订单的材质数据</span>') + '</div>' +
+          '<div class="dp-row">' + (matHtml || '<span class="dp-hint">暂无已定稿订单的材质明细（老排版未记录材质分组）</span>') + '</div>' +
         '</div>';
       bindFilterBtns(box);
     }
@@ -1105,23 +1137,22 @@
         const matRow = () => {
           const parts = ['木皮', '混油', '免漆', '其它'].filter(k => L.mats[k] && L.mats[k].part > 0)
             .map(k => k + ' <b>' + L.mats[k].partCut.toFixed(1) + '</b>/' + L.mats[k].part.toFixed(1) + (L.mats[k].ready ? '' : '⏳'));
-          return parts.length ? '<div class="ov-mats">板件面积 ' + parts.join(' · ') + ' ㎡</div>' : '';
+          /* M1-76 C：明确「已开/总」，避免 0.0/4.8 被误读成已开比总数大 */
+          return parts.length ? '<div class="ov-mats">已开/总板件面积（㎡）：' + parts.join(' · ') + '</div>' : '';
         };
-        const extra = kind === 'saw' ? (v.sawUnsplit ? '另有 ' + v.sawUnsplit + ' 张老排版未分产线' : '') : (v.cncUnsplit ? '另有 ' + v.cncUnsplit + ' 张老排版未分产线' : '');
-        const nestO = kind === 'saw' ? v.sawNestOrders : v.cncNestOrders, nestP = kind === 'saw' ? v.sawNestParts : v.cncNestParts;
-        const extraTxt = [extra, nestO ? nestO + ' 单待排版（' + nestP + ' 块板件）' : ''].filter(Boolean).join(' · ');
+        /* M1-76 隐藏老排版/待排版兼容提示行（.ov-extra），避免挤占概览卡首屏；统计口径与筛选不变 */
         return '<div class="ov-card' + (quickFilter === kind ? ' on' : '') + '" data-ov="' + kind + '" title="点击筛选该产线手上未开完的订单">' +
           '<div class="ov-top"><span class="ov-title">' + icon + ' ' + title + '</span><span class="ov-num">' + Math.round(L.leftSheets) + ' <small style="font-size:12px;font-weight:normal;color:#8593a4">张 / ' + L.leftPart.toFixed(1) + ' ㎡ 还剩</small></span></div>' +
           '<div class="ov-sub">可下 <b>' + L.pend.sheets + '</b> 张 · 正在下 <b>' + L.working.sheets + '</b> 张（已开 ' + L.ready.sheetsCut + ' 张） · 等大板 <span class="warn">' + L.waiting.sheets + '</span> 张</div>' +
           matRow() +
-          (extraTxt ? '<div class="ov-extra">' + extraTxt + '</div>' : '') +
           '<div class="ov-btns">' + set('pend', L.pend.orders) + set('working', L.working.orders) + set('wait', L.waiting.orders) + set('done', L.done.orders) + '</div>' +
         '</div>';
       };
       ovSets['saw'] = v.saw.pendingOrders; ovSets['cnc'] = v.cnc.pendingOrders;
       const active = orders.filter(o => o.status !== '已发货' && o.status !== '已取消');
+      /* M1-76 A：在手订单清单简化为一行单数，省首屏高度 */
       const ovList = active.length
-        ? '<div class="ov-list">在手订单：<b>' + active.slice(0, 3).map(o => esc(o.order_no)).join('、') + '</b>' + (active.length > 3 ? ' 等 ' + active.length + ' 单' : '（' + active.length + ' 单）') + '</div>'
+        ? '<div class="ov-list">在手 <b>' + active.length + '</b> 单</div>'
         : '<div class="ov-list">暂无进行中的订单</div>';
       const prod = (v.status['生产中'] || 0) + (v.status['车间生产'] || 0);
       const done = (v.status['开料完成'] || 0) + (v.status['已发货'] || 0);
@@ -1156,7 +1187,7 @@
             '<tr><td><span class="od-advice' + (it.days != null && it.days <= 2 ? ' urgent' : it.days == null ? ' none' : '') + '">' + it.tag + '</span></td>' +
             '<td><b>' + esc(it.id) + '</b></td>' +
             '<td>' + (it.due ? '<span class="od-due-badge ' + odDueInfo(it.order).cls + '">' + esc(it.due) + '</span>' : '<span class="hint">未设</span>') + '</td>' +
-            '<td>✅ ' + esc(it.mat) + '</td><td>' + it.routeName + '</td><td><b>' + it.sheets + '</b> 张</td>' +
+            '<td>✅ ' + esc(it.mat) + (it.waitMats && it.waitMats.length ? '<div class="od-ready-waitmat">另等大板：' + esc(it.waitMats.join('/')) + '</div>' : '') + '</td><td>' + it.routeName + '</td><td><b>' + it.sheets + '</b> 张</td>' +
             '<td>' + it.part.toFixed(1) + ' ㎡</td><td class="od-reason">' + esc(it.reason) + '</td>' +
             '<td><a class="lnk" data-locate="' + esc(it.id) + '">定位</a>' +
             (canDetail ? ' <a class="lnk" data-open-id="' + it.order.id + '">详情</a>' : '') + '</td></tr>').join('') +
