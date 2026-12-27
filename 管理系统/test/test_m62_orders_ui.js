@@ -174,7 +174,7 @@ async function pagePart() {
   await new Promise(r => setTimeout(r, 90));
   const tbl = document.querySelector('#od-tbl');
   ok(tbl.textContent.includes('设计师'), '订单列表新增「设计师」列');
-  ok(tbl.querySelectorAll('thead th .col-grip').length === 10, '表头 10 列均有列宽拖拽柄');
+  ok(tbl.querySelectorAll('thead th .col-grip').length === 11, '表头 11 列均有列宽拖拽柄（M1-74 新增交期列）');
   ok(document.querySelectorAll('#od-tbl tbody tr[data-id]').length === 10 && document.getElementById('od-pager').textContent.includes('第 1 / 2 页 · 共 12 单'),
     '底部分页条：每页 10 单、共 2 页 12 单');
   document.getElementById('od-next').click();

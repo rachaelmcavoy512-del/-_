@@ -306,14 +306,24 @@
   function odMatArrival(o, mat) { return odMatCfg(o, mat).at || ''; }
   function odDelivered(o) { return !!(o && !['已导入', '排版中', '已取消'].includes(o.status)); }
   function odLockLog(o) { try { const a = JSON.parse(o.lock_trace || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-  /* M1-73 订单列表状态列下方的排产小标：交期 / 等大板材质 / 车间调整留痕 */
+  /* M1-74 订单列表独立「交期」列：逾期红底 / 2 天内橙底 / 已排蓝底 / 未设灰，表头可点排序 */
+  function odDueInfo(o) {
+    const d = (o && o.due_date) || '';
+    if (!d) return { text: '—', cls: 'none', days: null, tip: '' };
+    const days = Math.floor((new Date(d + 'T00:00:00').getTime() - Date.now()) / 86400000);
+    const cls = days < 0 ? 'over' : days <= 2 ? 'soon' : 'ok';
+    const tip = days < 0 ? '逾期' + (-days) + '天' : days === 0 ? '今天' : days <= 2 ? days + '天后' : '';
+    return { text: '交期 ' + d, cls: cls, days: days, tip: tip };
+  }
+  function odDueCell(o) {
+    const d = odDueInfo(o);
+    if (d.days == null) return '<span class="od-due-badge none">—</span>';
+    return '<span class="od-due-badge ' + d.cls + '"' + (d.tip ? ' title="' + esc(d.tip) + '"' : '') + '>' +
+      esc(d.text) + (d.tip ? '<small>' + esc(d.tip) + '</small>' : '') + '</span>';
+  }
+  /* M1-73 订单列表状态列下方的排产小标：等大板材质 / 车间调整留痕（交期已独立成列） */
   function odRowExtras(o) {
     const parts = [];
-    if (o.due_date) {
-      const days = Math.floor((new Date(o.due_date + 'T00:00:00').getTime() - Date.now()) / 86400000);
-      const cls = days < 0 ? ' warn' : days <= 2 ? ' soon' : '';
-      parts.push('<span class="od-due' + cls + '">交期 ' + esc(o.due_date) + (days < 0 ? '（逾期' + (-days) + '天）' : days <= 2 ? '（' + (days === 0 ? '今天' : days + '天后') + '）' : '') + '</span>');
-    }
     const mats = {};
     for (const kind of ['saw', 'cnc']) {
       const s = odRouteStat(o, kind);
@@ -478,6 +488,58 @@
     r.sawOrders = r.saw.pendingOrders; r.cncOrders = r.cnc.pendingOrders;
     r.sawDoneOrders = r.saw.done.orders; r.cncDoneOrders = r.cnc.done.orders;
     return r;
+  }
+  /* M1-74 可下清单与建议优先级（纯显示/排序，不改订单状态、不碰排版引擎与 SAW 导出链）
+     load = 各产线当前「可下 + 正在下」未开完活量（订单数/未开大板张数/板件面积）
+     pend = 已交车间 + 大板到位 + 一张未开 的「订单 × 产线 × 材质」条目（与概览卡「可下」同口径）
+     wait = 等大板条目（不进可下，附到货日期与已等天数）
+     排序：①交期升序（无交期排后）②同交期时该产线当前在手张数较少者优先 ③订单号稳定 */
+  function computeDispatch(orders) {
+    const lineStat = kind => {
+      const L = odLineOverview(orders, kind);
+      const ids = {};
+      (L.pend.orders || []).concat(L.working.orders || []).forEach(k => { ids[k] = 1; });
+      return { kind: kind, orders: Object.keys(ids).length, sheets: Math.round(L.leftSheets), part: L.leftPart };
+    };
+    const load = { saw: lineStat('saw'), cnc: lineStat('cnc') };
+    const pend = [], wait = [];
+    for (const o of orders) {
+      if (!odDelivered(o)) continue;
+      for (const kind of ['saw', 'cnc']) {
+        const s = odRouteStat(o, kind);
+        if (s.sheetTotal <= 0 || s.done) continue;
+        for (const mc in s.mats) {
+          const m = s.mats[mc];
+          if (!m.sheetTotal) continue;
+          const due = odDueInfo(o), at = odMatArrival(o, mc);
+          const base = { order: o, id: o.order_no || o.id, kind: kind, mat: mc,
+            routeName: kind === 'saw' ? '🪚 电子锯' : '🪛 雕刻机',
+            sheets: m.sheetTotal, part: m.partTotal, due: o.due_date || '', days: due.days,
+            loadSheets: load[kind].sheets, at: at, waitDays: 0 };
+          if (!odMatReady(o, mc)) {
+            base.waitDays = at ? Math.max(0, Math.floor((Date.now() - new Date(at + 'T00:00:00').getTime()) / 86400000)) : 0;
+            wait.push(base);
+          } else if (m.sheetCut <= 0) {
+            pend.push(base);
+          }
+        }
+      }
+    }
+    pend.sort((a, b) => {
+      const da = a.due || '9999-99-99', db = b.due || '9999-99-99';
+      if (da !== db) return da < db ? -1 : 1;
+      if (a.loadSheets !== b.loadSheets) return a.loadSheets - b.loadSheets;
+      return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
+    });
+    for (const it of pend) {
+      const other = it.kind === 'saw' ? load.cnc : load.saw;
+      const lighter = other.orders > 0 && it.loadSheets < other.sheets ? '（较轻）' : '';
+      it.tag = it.days != null && it.days <= 2 ? '🔥 建议先开' : it.days != null ? '✅ 可排' : '📌 待定交期';
+      const dueTxt = it.due ? '交期 ' + it.due + (it.days < 0 ? '（逾期' + (-it.days) + '天）' : it.days === 0 ? '（今天）' : it.days <= 2 ? '（' + it.days + '天后）' : '')
+        : '未设交期';
+      it.reason = dueTxt + ' · ' + it.mat + '到位 · ' + it.routeName + '在手' + it.loadSheets + '张' + lighter;
+    }
+    return { load: load, pend: pend, wait: wait };
   }
   /* 老格式排版数据（M1-53 前格式，key 无产线段解析为「未指定」）的大板张数；非老格式返回 0 */
   function odOldUnsplitSheets(o) {
@@ -937,6 +999,7 @@
       '<p class="page-sub">按订单跟踪分流、排版、开料与打包状态；顶部三张概览卡可点击筛选对应订单，下方表格支持列宽拖拽（自动保存）。</p>' +
       '<div class="ov-row" id="od-overview"></div>' +
       '<div id="od-dispatch"></div>' +
+      '<div id="od-ready"></div>' +
       '<div class="toolbar">' +
       '<input id="od-kw" placeholder="搜订单号/客户/地址/设计师" style="width:220px">' +
       '<select id="od-status"><option value="">全部状态</option></select>' +
@@ -951,16 +1014,18 @@
       '<div id="od-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">' +
       '<table class="tbl" id="od-tbl" style="min-width:1360px"><thead><tr>' +
       '<th data-k="no">订单号</th><th data-k="src">来源</th><th data-k="cus">客户</th><th data-k="addr">地址</th>' +
-      '<th data-k="dsg">设计师</th><th data-k="st">状态</th><th data-k="line">产线 / 开料</th>' +
+      '<th data-k="dsg">设计师</th><th data-k="st">状态</th>' +
+      '<th data-k="due" class="od-sortable" title="点击按交期排序（无交期排最后）"><span id="od-due-arrow">↕</span> 交期</th>' +
+      '<th data-k="line">产线 / 开料</th>' +
       '<th data-k="area">总面积</th><th data-k="time">更新时间</th><th data-k="ops">操作</th>' +
-      '</tr></thead><tbody><tr><td colspan="10">加载中…</td></tr></tbody></table></div>' +
+      '</tr></thead><tbody><tr><td colspan="11">加载中…</td></tr></tbody></table></div>' +
       '<div class="toolbar" id="od-pager" style="border-top:1px solid #f0f0f0;padding-top:8px"></div></div>';
     const sel = document.getElementById('od-status');
     sel.innerHTML = '<option value="">全部状态</option>' + ['已导入', '排版中', '已出料单', '生产中', '开料完成', '车间生产', '打包中', '已全部打包', '已发货', '已取消'].map(s => '<option>' + s + '</option>').join('');
     const canDetail = ['admin', 'designer', 'sales'].includes(me.role);   // M1-61 详情权限：车间/打包不可进
     let canEditDesigner = false;
     try { const dr = await api('/api/settings/designer-roles'); canEditDesigner = (dr.roles || []).includes(me.role); } catch (e) { }
-    let orders = [], page = 1, quickFilter = null, size = parseInt(localStorage.getItem(OD_SIZE_KEY) || '10', 10) || 10;
+    let orders = [], page = 1, quickFilter = null, dueSort = null, size = parseInt(localStorage.getItem(OD_SIZE_KEY) || '10', 10) || 10;
     if (![10, 20, 50, 100].includes(size)) size = 10;
 
     /* 概览统计卡：电子锯/雕刻机已开与剩余 + 未开完/已开完筛选按钮，点击卡片/按钮筛选对应订单 */
@@ -1073,6 +1138,44 @@
       });
       bindFilterBtns(box);
       renderDispatch(v);
+      renderReadyList(computeDispatch(orders));
+    }
+    /* M1-74 可见的「📋 可下清单（建议优先级）」：直接列出当前可开订单，附交期/到位材质/产线/在手负载/建议原因，
+       不混入等大板；点「定位」在下方表格筛出该单，点「详情」进排产卡。纯显示层，不改状态与导出链 */
+    function renderReadyList(disp) {
+      const box = document.getElementById('od-ready');
+      if (!box) return;
+      const L = disp.load;
+      const loadTxt = '车间在手：🪚 电子锯 ' + L.saw.orders + ' 单 / ' + L.saw.sheets + ' 张 / ' + L.saw.part.toFixed(1) +
+        ' ㎡ · 🪛 雕刻机 ' + L.cnc.orders + ' 单 / ' + L.cnc.sheets + ' 张 / ' + L.cnc.part.toFixed(1) + ' ㎡';
+      const items = disp.pend;
+      const body = items.length
+        ? '<div style="overflow-x:auto"><table class="tbl od-ready-tbl"><thead><tr>' +
+          '<th>建议</th><th>订单号</th><th>交期</th><th>到位材质</th><th>产线</th><th>大板</th><th>板件面积</th><th>排活依据</th><th>操作</th>' +
+          '</tr></thead><tbody>' + items.map(it =>
+            '<tr><td><span class="od-advice' + (it.days != null && it.days <= 2 ? ' urgent' : it.days == null ? ' none' : '') + '">' + it.tag + '</span></td>' +
+            '<td><b>' + esc(it.id) + '</b></td>' +
+            '<td>' + (it.due ? '<span class="od-due-badge ' + odDueInfo(it.order).cls + '">' + esc(it.due) + '</span>' : '<span class="hint">未设</span>') + '</td>' +
+            '<td>✅ ' + esc(it.mat) + '</td><td>' + it.routeName + '</td><td><b>' + it.sheets + '</b> 张</td>' +
+            '<td>' + it.part.toFixed(1) + ' ㎡</td><td class="od-reason">' + esc(it.reason) + '</td>' +
+            '<td><a class="lnk" data-locate="' + esc(it.id) + '">定位</a>' +
+            (canDetail ? ' <a class="lnk" data-open-id="' + it.order.id + '">详情</a>' : '') + '</td></tr>').join('') +
+          '</tbody></table></div>'
+        : '<p class="hint" style="margin:8px 0">当前没有可下的订单（只有「已交车间 + 大板到位 + 尚未开料」的才进这里）。</p>';
+      const waitTip = disp.wait.length
+        ? '<div class="od-ready-wait">⏳ 另有 ' + disp.wait.length + ' 条等大板（不进可下）：' +
+          disp.wait.slice(0, 6).map(w => esc(w.id) + '·' + esc(w.mat) +
+            (w.at ? '（到货 ' + esc(w.at) + (w.waitDays ? '，已等' + w.waitDays + '天' : '') + '）' : '')).join('、') +
+          (disp.wait.length > 6 ? ' 等' : '') + '</div>'
+        : '';
+      box.innerHTML = '<div class="od-ready"><div class="od-ready-head"><b>📋 可下清单（建议优先级）</b>' +
+        '<span class="od-ready-load">' + loadTxt + '</span></div>' + body + waitTip + '</div>';
+      box.querySelectorAll('a[data-locate]').forEach(a => {
+        a.onclick = () => { document.getElementById('od-kw').value = a.getAttribute('data-locate'); page = 1; renderPage(); };
+      });
+      box.querySelectorAll('a[data-open-id]').forEach(a => {
+        a.onclick = () => renderOrderDetail(main, +a.getAttribute('data-open-id'));
+      });
     }
 
     /* 列宽：有保存过就按保存的宽度锁定布局；表头右缘拖拽可调，松手自动保存（独立键，不碰开料排版选单页） */
@@ -1112,6 +1215,15 @@
         });
       });
     })();
+    /* M1-74 点「交期」表头切换升序/降序/默认，无交期始终排最后；不重建表头、不影响列宽拖拽 */
+    const dueTh = document.querySelector('#od-tbl thead th[data-k="due"]');
+    if (dueTh) dueTh.onclick = e => {
+      if (e.target.closest && e.target.closest('.col-grip')) return;
+      dueSort = dueSort === 'asc' ? 'desc' : dueSort === 'desc' ? null : 'asc';
+      const arrow = document.getElementById('od-due-arrow');
+      if (arrow) arrow.textContent = dueSort === 'asc' ? '↑' : dueSort === 'desc' ? '↓' : '↕';
+      page = 1; renderPage();
+    };
 
     function filtered() {
       const kw = document.getElementById('od-kw').value.trim().toLowerCase();
@@ -1132,12 +1244,27 @@
         }
         return true;
       });
-      /* M1-73「可下」清单按交期升序（有交期在前，无交期排后），方便按交期排班；一单一单排版出 SAW 不变 */
+      /* M1-74「可下」按钮与「📋 可下清单」同序：交期优先→同交期产线在手较轻者优先（无交期排后）；
+         一单一单排版出 SAW 不变。显式点交期表头排序时以表头为准 */
       if (quickFilter && (quickFilter.indexOf('-pend') > 0 || quickFilter.indexOf('q-mat-ready-') === 0)) {
+        const disp = computeDispatch(orders), best = {};
+        for (const it of disp.pend) {
+          const k = it.id, cur = best[k];
+          if (!cur || (it.due || '9999-99-99') < (cur.due || '9999-99-99') ||
+            ((it.due || '9999-99-99') === (cur.due || '9999-99-99') && it.loadSheets < cur.loadSheets)) best[k] = it;
+        }
         rows.sort((a, b) => {
-          const da = a.due_date || '9999-99-99', db = b.due_date || '9999-99-99';
-          return da < db ? -1 : da > db ? 1 : 0;
+          const ka = best[a.order_no || a.id], kb = best[b.order_no || b.id];
+          const da = ka ? (ka.due || '9999-99-99') : '9999-99-99', db = kb ? (kb.due || '9999-99-99') : '9999-99-99';
+          if (da !== db) return da < db ? -1 : 1;
+          const la = ka ? ka.loadSheets : 1e9, lb = kb ? kb.loadSheets : 1e9;
+          return la - lb;
         });
+      }
+      if (dueSort) {
+        const withDue = rows.filter(o => o.due_date), noDue = rows.filter(o => !o.due_date);
+        withDue.sort((a, b) => (a.due_date < b.due_date ? -1 : a.due_date > b.due_date ? 1 : 0) * (dueSort === 'asc' ? 1 : -1));
+        rows = withDue.concat(noDue);
       }
       return rows;
     }
@@ -1147,7 +1274,7 @@
       if (page > pages) page = pages;
       const slice = rows.slice((page - 1) * size, page * size);
       const tb = document.querySelector('#od-tbl tbody');
-      if (!rows.length) { tb.innerHTML = '<tr><td colspan="10" class="empty">' +
+      if (!rows.length) { tb.innerHTML = '<tr><td colspan="11" class="empty">' +
         (quickFilter === 'saw' || quickFilter === 'saw-pend' ? '🪚 电子锯暂无可下的订单' :
          quickFilter === 'saw-working' ? '🪚 电子锯暂无正在下的订单' :
          quickFilter === 'saw-wait' ? '🪚 电子锯暂无等大板的订单' :
@@ -1166,6 +1293,7 @@
           '<td>' + (o.designer ? esc(o.designer) : '<span class="hint">—</span>') +
             (canEditDesigner ? ' <a class="lnk" data-act="designer" title="修改设计师">✏️</a>' : '') + '</td>' +
           '<td><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span>' + odRowExtras(o) + '</td>' +
+          '<td>' + odDueCell(o) + '</td>' +
           '<td>' + lineCell(o) + '</td>' +
           '<td>' + areaCell(o) + '</td>' +
           '<td>' + fmtTime(o.status_at) + '</td>' +

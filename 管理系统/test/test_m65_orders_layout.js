@@ -45,7 +45,7 @@ async function main() {
   const wrap = document.getElementById('od-wrap'), tbl = document.getElementById('od-tbl');
   ok(!!wrap && wrap.style.overflowX === 'auto', '订单表格外包横向滚动容器（放大后右侧「操作」不再被裁）');
   ok(!!tbl && tbl.style.minWidth === '1360px', '订单表格设定最小宽度，列不被挤压变形');
-  ok(tbl.querySelectorAll('thead th .col-grip').length === 10, '10 列列宽拖拽柄保留');
+  ok(tbl.querySelectorAll('thead th .col-grip').length === 11, '11 列列宽拖拽柄保留（M1-74 新增交期列）');
   ok(tbl.querySelector('tr[data-id="1"] td:last-child').style.whiteSpace === 'nowrap', '操作列「详情」不折行');
   ok(!!document.querySelector('#od-tbl a[data-act=open]'), '详情入口正常');
   ok(!!document.querySelector('#od-tbl a[data-act=designer]'), '设计师编辑入口正常');
