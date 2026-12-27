@@ -96,8 +96,8 @@ function oldStats(mat, sheets) {
   /* 红线：纯显示层，版本同步，引擎/导出零改动 */
   const idx = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const ver = (idx.match(/FMS_FE_VERSION = '(200m\d+)'/) || [])[1];
-  ok(ver === '200m136' && idx.includes('/js/lib/sawexport.js?v=' + ver) && idx.includes('/js/lib/printview.js?v=' + ver),
-    '前端版本 200m136 与引擎/导出 lib 引用同步');
+  ok(!!ver && Number(ver.slice(3)) >= 136 && idx.includes('/js/lib/sawexport.js?v=' + ver) && idx.includes('/js/lib/printview.js?v=' + ver),
+    '前端版本 ' + ver + ' 与引擎/导出 lib 引用同步（不写死版本号，打包递增不影响）');
   const css = fs.readFileSync(path.join(ROOT, 'public/css/style.css'), 'utf8');
   ok(/\.ov-extra\s*\{\s*display:\s*none/.test(css) && css.includes('.od-ready-waitmat'), '样式兜底隐藏 .ov-extra 且新增另等大板提示样式');
 
