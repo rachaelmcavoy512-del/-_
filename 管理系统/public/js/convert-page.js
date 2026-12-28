@@ -216,6 +216,17 @@
     bar.querySelector('#cv-import-order').onclick = () => importToOrders(r);
   }
 
+  /* M1-82 板件守恒自检：原始行数 = 标准清单行数 = 各去向分流 CSV 行数之和。
+     分流只改「开料去向」列，板件长宽/数量/板号等原始字段一字不动；不守恒就中止写入，
+     杜绝定线后电子锯/雕刻机小板件数据对不上。 */
+  function routeConservation(r) {
+    const n = r.recs.length;
+    const fullN = (r.fullAoa || []).length - 1;
+    let cncN = 0;
+    Object.keys(r.cncAoa || {}).forEach(name => { cncN += Math.max(0, r.cncAoa[name].length - 1); });
+    return { ok: n === fullN && n === cncN, n: n, fullN: fullN, cncN: cncN };
+  }
+
   /* 一键导入订单管理：调整好开料去向 → 创建/覆盖订单 + 自动挂三件套附件 */
   async function importToOrders(r) {
     const first = r.recs[0];
@@ -228,23 +239,30 @@
       try {
         btn.disabled = true; btn.textContent = isRoute ? '⏳ 定线中…' : '⏳ 应用中…';
         const sup = state.supplementOrder;
+        const cons = routeConservation(r);
+        if (!cons.ok) throw new Error('板件守恒校验失败：原始 ' + cons.n + ' 块、标准清单 ' + cons.fullN + ' 行、分流合计 ' + cons.cncN + ' 行，已中止写入');
         const wb = window.ConvertEngine.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
         await rawUpload(sup.id, sup.order_no + '_标准清单.xlsx', 'checklist', window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), '', false);
         /* M1-81 定线不重传 csv-src：原始清单保持设计师导入时原件，AI 工具报价单/生产单不受影响 */
         if (!isRoute) await rawUpload(sup.id, state.csvName, 'csv-src', window.__gbkEncode ? window.__gbkEncode(state.csvText) : new TextEncoder().encode(state.csvText), '', false);
-        for (const name of Object.keys(r.cncText)) {
-          const bytes = window.__gbkEncode ? window.__gbkEncode(r.cncText[name]) : new TextEncoder().encode(r.cncText[name]);
+        /* M1-82：每个已配置去向都回写一份 CSV；0 块的去向也上传「仅表头」空文件，
+           覆盖掉旧的同名分流 CSV，防止车间按文件名取到上一版已作废的板件清单 */
+        for (const c of ((r.rules && r.rules.categories) || [])) {
+          const name = c.name;
+          const csv = r.cncText[name] != null ? r.cncText[name] : window.ConvertEngine.buildCsv([r.csvHeaders || []]);
+          const bytes = window.__gbkEncode ? window.__gbkEncode(csv) : new TextEncoder().encode(csv);
           await rawUpload(sup.id, sup.order_no + '_' + name + '.csv', 'cnc-csv', bytes, '', false);
         }
         const st = window.ConvertEngine.computeAreaStats(r.fullAoa);
         if (st && st.total.n) { try { await api('/api/orders/' + sup.id + '/area-stats', { method: 'POST', json: { stats: st } }); } catch (e2) { } }
         if (isRoute) {
           await api('/api/orders/' + sup.id + '/route-confirm', { method: 'POST' });
-          toast('✅ 订单「' + sup.order_no + '」已定线：标准清单与分流 CSV 已更新，进排版按提示重新导入');
+          toast('✅ 订单「' + sup.order_no + '」已定线：' + cons.n + ' 块板件守恒（标准清单与分流 CSV 一致），进排版按提示重新导入');
         } else {
           toast('✅ 已应用到补单「' + sup.order_no + '」：标准清单与分流 CSV 已更新，进排版时按提示重新导入');
         }
-        if (sup.onApplied) sup.onApplied();
+        /* M1-82：保存已完成，页面刷新回调单独兜底，绝不让回页面异常误报「定线失败」 */
+        if (sup.onApplied) { try { sup.onApplied(); } catch (e3) { } }
       } catch (e) { toast((isRoute ? '定线失败：' : '应用失败：') + e.message, 1); }
       finally { btn.disabled = false; btn.textContent = label; }
       return;

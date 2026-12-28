@@ -1341,7 +1341,9 @@
         a.onclick = () => showPage('orderDetail', parseInt(a.closest('tr').getAttribute('data-id'), 10));
       });
       tb.querySelectorAll('a[data-act=route]').forEach(a => {
-        a.onclick = () => openOrderRoute(parseInt(a.closest('tr').getAttribute('data-id'), 10), renderPage);
+        /* M1-82 修复：回调必须整页重进订单管理，不能直接调订单页局部 renderPage——
+           此刻 DOM 还在清单转换页，#od-kw 等筛选框不存在，读 .value 会报 null 并把已成功的定线误报成失败 */
+        a.onclick = () => openOrderRoute(parseInt(a.closest('tr').getAttribute('data-id'), 10), () => showPage('orders'));
       });
       tb.querySelectorAll('a[data-act=designer]').forEach(a => {
         a.onclick = () => {
