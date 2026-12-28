@@ -75,7 +75,7 @@ function oldStats(mat, sheets) {
   ok(ovTxt.includes('可下 3 张') && ovTxt.includes('正在下 2 张（已开 1 张）'), '电子锯/雕刻机两卡原有数字与按钮不受影响');
 
   /* C：已开/总板件面积标注 */
-  ok(ovTxt.includes('已开/总板件面积（㎡）：'), '板件面积行明确标注「已开/总」，防误读');
+  ok(ovTxt.includes('已开/总板件成品面积（㎡）：'), '板件成品面积行明确标注「已开/总」，防误读');
 
   /* B：老格式排版按材质拆兜底，不再自相矛盾 */
   ok(dpTxt.includes('已排好可交车间 2 单') && dpTxt.includes('混油 可开 2 单 / 5 张'),
@@ -86,10 +86,10 @@ function oldStats(mat, sheets) {
 
   /* D：可下清单到位材质旁提示同单另等大板 */
   const rows = Array.from(ready.querySelectorAll('.od-ready-tbl tbody tr'));
-  const rowA = rows.find(tr => tr.children[1].textContent.trim() === 'P-A');
+  const rowA = rows.find(tr => tr.children[1].getAttribute('title').trim() === '地址A');
   ok(!!rowA && rowA.children[3].textContent.includes('✅ 混油') && rowA.children[3].textContent.includes('另等大板：木皮'),
     '可下清单「到位材质」旁标出同单另等大板材质');
-  ok(!rows.some(tr => tr.children[1].textContent.trim() === 'P-OLD'),
+  ok(!rows.some(tr => tr.children[1].getAttribute('title').trim() === '地址B'),
     '老格式未分产线排版只在按材质拆兜底显示，不硬塞进按产线排活的可下清单');
   ok(readyTxt.includes('另有 1 条等大板（不进可下）'), '等大板仍不混入可下清单');
 

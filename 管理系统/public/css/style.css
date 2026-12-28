@@ -39,7 +39,7 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: #eef1f5; color: #5d6b7c; font-style: normal; font-weight: 500; }
 .tag.orange { background: #fff4e6; color: #c96a08; }
 .tag.blue { background: var(--accent-soft); color: var(--accent); }
-.main { flex: 1; min-width: 0; padding: 22px 28px; }
+.main { flex: 1; min-width: 0; max-width: 1496px; margin: 0 auto; padding: 22px 28px; }
 .main h2 { margin-bottom: 18px; font-size: 21px; color: #16283c; font-weight: 600; letter-spacing: .3px; }
 .main h3 { font-size: 15px; margin-bottom: 12px; color: #24384d; }
 
@@ -146,10 +146,12 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .od-ready-head b { font-size: 14px; color: #1b2a41; }
 .od-ready-load { font-size: 12px; color: #5d6b7c; background: #f2f6fc; border: 1px solid #e3ecf8;
   padding: 3px 10px; border-radius: 14px; }
-.od-ready-tbl { font-size: 12px; }
+.od-ready-tbl { font-size: 12px; min-width: 960px; }
 .od-ready-tbl th { background: #f7f9fc; white-space: nowrap; }
 .od-ready-tbl td { height: 40px; vertical-align: middle; }
-.od-ready-tbl .od-reason { color: #5d6b7c; font-size: 11px; }
+.od-ready-tbl .od-reason { color: #5d6b7c; font-size: 11px; min-width: 260px; max-width: 340px; white-space: normal; line-height: 1.55; }
+.od-ready-tbl .od-ready-addr { display: block; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.od-ready-head .od-fold { margin-left: auto; }
 .od-ready-waitmat { font-size: 10px; color: #d4380d; margin-top: 2px; }
 .od-advice { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;
   white-space: nowrap; background: #e6f4ff; color: #0958d9; border: 1px solid #91caff; }
@@ -180,6 +182,29 @@ input, select, button { font-family: inherit; font-size: 14px; }
 #od-tbl tbody td:not([colspan]):last-child { z-index: 2; background: #fff; box-shadow: -8px 0 8px -8px rgba(7,23,41,.22); }
 #od-tbl tbody tr:nth-child(even) td:not([colspan]):last-child { background: #fbfcfe; }
 #od-tbl tbody tr:hover td:not([colspan]):last-child { background: #f0f6ff; }
+
+/* M1-83 开料排版选单页「操作」列同样固定右侧（原只有订单管理冻结） */
+#ns-tbl { border-collapse: separate; border-spacing: 0; }
+#ns-tbl thead th:last-child, #ns-tbl tbody td:not([colspan]):last-child { position: sticky; right: 0; }
+#ns-tbl thead th:last-child { z-index: 5; background: #f8fafc; box-shadow: -1px 0 0 #e8eef2, -8px 0 8px -8px rgba(7,23,41,.22); }
+#ns-tbl tbody td:not([colspan]):last-child { z-index: 2; background: #fff; box-shadow: -8px 0 8px -8px rgba(7,23,41,.22); }
+#ns-tbl tbody tr:nth-child(even) td:not([colspan]):last-child { background: #fbfcfe; }
+#ns-tbl tbody tr:hover td:not([colspan]):last-child { background: #f0f6ff; }
+#od-tbl td.od-ops-cell { white-space: nowrap; }
+#od-tbl td.od-ops-cell a.lnk { display: block; margin: 0 0 4px; text-align: center; padding: 3px 8px; }
+#od-tbl td.od-ops-cell a.lnk:last-child { margin-bottom: 0; }
+
+/* M1-83 醒目「开料提醒」+ 展开/收起按钮 */
+.od-cut-remind { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: #fff4e6; color: #d46b08; border: 1px solid #ffd591; border-radius: 4px; padding: 2px 7px;
+  font-size: 12px; font-weight: 600; cursor: pointer; vertical-align: middle; }
+.od-cut-remind:hover { background: #ffe7ba; border-color: #ffa940; }
+.od-fold { border: 1px solid #d5dde6; background: #fff; color: #33475b; border-radius: 5px; padding: 2px 9px;
+  font-size: 11px; cursor: pointer; white-space: nowrap; }
+.od-fold:hover { border-color: var(--accent); color: var(--accent); background: #f5f9ff; }
+.od-fold-hd { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.od-fold-hd b { font-size: 14px; color: #1b2a41; }
+.od-fold-hidden { display: none; }
 
 /* 页面副说明 + 淡蓝信息条（统一提示层级） */
 .page-sub { color: var(--muted); font-size: 13px; margin: -12px 0 16px; line-height: 1.6; }

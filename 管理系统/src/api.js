@@ -909,6 +909,9 @@ function computeCutStats(text) {
     /* M1-71 产线×材质小板件面积汇总（只新增不改原口径）：逐张精确累加板件开料面积（开料尺寸 w×h），
        partCut 只累计已勾选(sh.cut)大板上的板件——排版界面勾选/取消大板已开料，保存项目后此处即重算 */
     const maMap = {};
+    /* M1-83 新增「成品尺寸面积」汇总（仅统计展示用）：与 matAreas 完全独立，
+       原 matAreas / details / 利用率 / SAW 导出链一字不动，零开料影响 */
+    const faMap = {};
     const uniqPush = (arr, v) => { if (v && arr.indexOf(v) < 0) arr.push(v); };
     for (const g of groups) {
       const sheets = g.sheets || [];
@@ -917,6 +920,7 @@ function computeCutStats(text) {
       const mat = g.material || '', thk = g.thickness || '';
       const mc = matClassOf(mat);
       const ma = maMap[route + '|' + mc] || (maMap[route + '|' + mc] = { route: route, mat: mc, sheets: 0, sheetsCut: 0, partTotal: 0, partCut: 0 });
+      const fa = faMap[route + '|' + mc] || (faMap[route + '|' + mc] = { route: route, mat: mc, sheets: 0, sheetsCut: 0, partTotal: 0, partCut: 0 });
       for (const sh of sheets) {
         if (!sh || !sh.L || !sh.W) continue;
         const gd = sh.grainDir || 'long';
@@ -929,13 +933,15 @@ function computeCutStats(text) {
         d.total++;
         if (sh.cut) d.cut++;
         d.boardArea += sh.L * sh.W;
-        let shPart = 0;
+        let shPart = 0, shFinish = 0;
         for (const p of (sh.parts || [])) {
           if (p && p.w && p.h) { d.partArea += p.w * p.h; shPart += p.w * p.h; }
+          if (p && p.finishL > 0 && p.finishW > 0) shFinish += p.finishL * p.finishW;
           if (p && p.grainGroup) uniqPush(d.grainTags, p.grainGroup);
         }
         ma.sheets++; ma.partTotal += shPart;
-        if (sh.cut) { ma.sheetsCut++; ma.partCut += shPart; }
+        fa.sheets++; fa.partTotal += shFinish;
+        if (sh.cut) { ma.sheetsCut++; ma.partCut += shPart; fa.sheetsCut++; fa.partCut += shFinish; }
         if (sh.sheetTag) uniqPush(d.sheetTags, sh.sheetTag);
         if (gd === 'short') uniqPush(d.notes, '横贴');
       }
@@ -954,7 +960,13 @@ function computeCutStats(text) {
       partTotal: Math.round(maMap[k].partTotal / 1e6 * 100) / 100,
       partCut: Math.round(maMap[k].partCut / 1e6 * 100) / 100,
     }));
-    return { total: total, cut: cut, groups: gs, routes: routes, details: details, matAreas: matAreas };
+    const finishMatAreas = Object.keys(faMap).map(k => ({
+      route: faMap[k].route, mat: faMap[k].mat,
+      sheets: faMap[k].sheets, sheetsCut: faMap[k].sheetsCut,
+      partTotal: Math.round(faMap[k].partTotal / 1e6 * 100) / 100,
+      partCut: Math.round(faMap[k].partCut / 1e6 * 100) / 100,
+    }));
+    return { total: total, cut: cut, groups: gs, routes: routes, details: details, matAreas: matAreas, finishMatAreas: finishMatAreas };
   } catch (e) { return null; }  // 项目数据异常不阻塞保存
 }
 /* M1-13 开料状态联动：有勾选→生产中；全部勾选→开料完成；全部取消勾选→退回排版中。

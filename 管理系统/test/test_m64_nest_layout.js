@@ -92,7 +92,8 @@ async function main() {
   for (const [val, want] of expect) {
     lineSel.value = val; lineSel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     await new Promise(r => setTimeout(r, 20));
-    const got = Array.prototype.map.call(document.querySelectorAll('#ns-tbl tbody tr[data-id] td:first-child'), c => c.textContent.trim());
+    /* M1-83 补单标签并入订单号单元格，取 <b> 中的纯订单号 */
+    const got = Array.prototype.map.call(document.querySelectorAll('#ns-tbl tbody tr[data-id] td:first-child b'), c => c.textContent.trim());
     ok(got.join(',') === want.join(','), '产线筛选「' + (val || '全部产线') + '」→ ' + want.join('、'));
   }
   /* 关键词 + 产线叠加 */

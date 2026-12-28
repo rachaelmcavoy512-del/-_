@@ -281,7 +281,8 @@
         if (!auth) { btn.disabled = false; btn.textContent = label; return; }
         oid = exist.id; pwd = auth.password || '';
       } else {
-        const d = await api('/api/orders/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_no: orderNo, customer: customer, address: address, designer: '', remark: '清单转换一键导入' }) });
+        /* M1-83 一键导入不再塞「清单转换一键导入」占位备注，避免醒目开料提醒全是废话 */
+        const d = await api('/api/orders/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_no: orderNo, customer: customer, address: address, designer: '', remark: '' }) });
         oid = d.order.id;
       }
       /* 附件三件套：标准清单（排版自动读取）/ 原 CSV（留档可重转换）/ 各去向原格式 CSV */

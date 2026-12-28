@@ -90,9 +90,10 @@ function stats(route, mat, sheets, cutCount) {
   ok(readyTxt.includes('车间在手：🪚 电子锯 3 单 / 11 张') && readyTxt.includes('🪛 雕刻机 1 单 / 2 张'),
     '顶部负载条显示两产线在手订单数/未开张数');
   const readyRows = Array.from(ready.querySelectorAll('.od-ready-tbl tbody tr'));
-  const readyIds = readyRows.map(tr => tr.children[1].textContent.trim());
-  ok(readyIds.join(',') === 'D-A,D-C,D-B', '建议顺序＝交期优先 → 同交期(12-28)雕刻机在手2张轻于电子锯11张，D-C 排在 D-B 前');
-  ok(readyRows.every(tr => ['D-A', 'D-C', 'D-B'].includes(tr.children[1].textContent.trim())),
+  /* M1-83 可下清单第 2 列由「订单号」改为「地址」，title 保留完整地址用于定位 */
+  const readyIds = readyRows.map(tr => tr.children[1].getAttribute('title').trim());
+  ok(readyIds.join(',') === '地址A,地址C,地址B', '建议顺序＝交期优先 → 同交期(12-28)雕刻机在手2张轻于电子锯11张，地址C 排在 地址B 前');
+  ok(readyRows.every(tr => ['地址A', '地址C', '地址B'].includes(tr.children[1].getAttribute('title').trim())),
     '等大板 D-D 与正在下 D-E、待排版 D-F 均不混入可下清单');
   ok(readyRows[0].children[0].textContent.includes('🔥 建议先开') && /逾期\d+天/.test(readyRows[0].children[7].textContent),
     '逾期单标「建议先开」并给出逾期原因');
@@ -101,8 +102,8 @@ function stats(route, mat, sheets, cutCount) {
     '等大板单独提示并附到货日期/已等天数');
 
   /* 4. 清单交互 + 按钮筛选同序 */
-  ready.querySelector('a[data-locate="D-C"]').click();
-  ok(document.getElementById('od-kw').value === 'D-C' && ids().join(',') === '3', '点清单「定位」→ 下方表格筛出该单');
+  ready.querySelector('a[data-locate="地址C"]').click();
+  ok(document.getElementById('od-kw').value === '地址C' && ids().join(',') === '3', '点清单「定位」→ 按地址筛出该单');
   document.getElementById('od-kw').value = '';
   const pendBtn = document.querySelector('[data-f="saw-pend"]');
   ok(!!pendBtn, '概览卡「可下」按钮保留');

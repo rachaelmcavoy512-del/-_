@@ -359,15 +359,19 @@
     return [csvHeaders.slice()].concat(rows);
   }
 
-  /* M1-24 材质×去向面积统计：输入标准清单 AOA（首行表头；长度/宽度=开料尺寸已含规则偏移）。
-     面积 = 长×宽×数量 ÷1e6（㎡）；块数按行计（与清单转换页统计表同口径）。
-     缺 开料去向 列时全部归「未分流」（老清单也能算总面积）；缺 材质/长度/宽度 列返回 null。 */
+  /* M1-83 材质×去向面积统计：优先「成品长度/成品宽度」（小板件成品尺寸，给车间看的实际成品面积），
+     缺成品两列时回退「长度/宽度」（开料尺寸，兼容老清单）。面积 = 长×宽×数量 ÷1e6（㎡）；块数按行计。
+     缺 开料去向 列时全部归「未分流」；缺 材质/可用长宽列 返回 null。引擎排版与 SAW 导出零改动。 */
   function computeAreaStats(aoa) {
     if (!aoa || aoa.length < 2) return null;
     const head = aoa[0].map(h => String(h == null ? '' : h).trim());
-    const iMat = head.indexOf('材质'), iL = head.indexOf('长度'), iW = head.indexOf('宽度'), iQty = head.indexOf('数量');
+    const iMat = head.indexOf('材质'), iQty = head.indexOf('数量');
+    const iFL = head.indexOf('成品长度'), iFW = head.indexOf('成品宽度');
+    const iL = head.indexOf('长度'), iW = head.indexOf('宽度');
+    const useFinish = iFL >= 0 && iFW >= 0;
+    const iLUse = useFinish ? iFL : iL, iWUse = useFinish ? iFW : iW;
     const iRoute = head.indexOf(ROUTE_HEADER);
-    if (iMat < 0 || iL < 0 || iW < 0) return null;
+    if (iMat < 0 || iLUse < 0 || iWUse < 0) return null;
     const MATS = ['免漆', '混油', '木皮', '其它'];
     function matGroup(m) {
       m = String(m == null ? '' : m);
@@ -382,7 +386,7 @@
     for (let i = 1; i < aoa.length; i++) {
       const r = aoa[i];
       if (!r || !r.length) continue;
-      const L = parseFloat(r[iL]), W = parseFloat(r[iW]);
+      const L = parseFloat(r[iLUse]), W = parseFloat(r[iWUse]);
       if (!(L > 0) || !(W > 0)) continue;   // 异形/无尺寸行跳过
       const qty = iQty >= 0 ? (parseFloat(r[iQty]) || 1) : 1;
       const g = matGroup(r[iMat]);
