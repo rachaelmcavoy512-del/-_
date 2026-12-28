@@ -44,8 +44,11 @@ const server = http.createServer((req, res) => {
   if (pathname.startsWith('/api/')) {
     API.handle(req, res, pathname, url).catch(err => {
       console.error('[API错误]', pathname, err);
-      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: '服务器内部错误：' + err.message }));
+      /* M1-80：带 err.status 的错误（如 413 超限）是正常业务拒绝，返回对应状态码+原因，
+         不再一律 500——旧实现配合 req.destroy() 致浏览器只看到 Failed to fetch */
+      const code = (err && err.status) || 500;
+      if (!res.headersSent) res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: err && err.status ? err.message : ('服务器内部错误：' + err.message) }));
     });
   } else {
     serveStatic(req, res, pathname);

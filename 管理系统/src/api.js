@@ -15,13 +15,14 @@ function json(res, code, obj) {
 function readBody(req, limit) {
   limit = limit || 2 * 1024 * 1024; // 默认 2MB（JSON）
   return new Promise((resolve, reject) => {
-    const chunks = []; let size = 0;
+    const chunks = []; let size = 0; let over = false;
     req.on('data', c => {
+      if (over) return;   // M1-80：超限后丢弃剩余数据（req.resume 语义），连接正常走完，让 413 响应能写回浏览器
       size += c.length;
-      if (size > limit) { reject(new Error('内容超过大小限制')); req.destroy(); return; }
+      if (size > limit) { over = true; const err = new Error('内容超过大小限制（上限 ' + Math.round(limit / 1024 / 1024) + 'MB）'); err.status = 413; reject(err); return; }
       chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
     req.on('error', reject);
   });
 }
@@ -1434,11 +1435,12 @@ route('GET', '/api/orders/:id/project', {}, async (req, res, p) => {
   const row = DB.get().prepare('SELECT * FROM projects WHERE order_id = ? ORDER BY version DESC LIMIT 1').get(parseInt(p.id, 10));
   json(res, 200, { project: row ? { json: JSON.parse(row.json), version: row.version, saved_by: row.saved_by, saved_at: row.saved_at } : null });
 });
-route('PUT', '/api/orders/:id/project', {}, async (req, res, p, body, sess) => {
+route('PUT', '/api/orders/:id/project', { bodyLimit: 64 * 1024 * 1024 }, async (req, res, p, body, sess) => {
   const db = DB.get();
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
   if (!o) return json(res, 404, { error: '订单不存在' });
-  const text = typeof body.json === 'string' ? body.json : JSON.stringify(body.json);
+  const text = typeof body.json === 'string' ? body.json : (body.json == null ? '' : JSON.stringify(body.json));
+  if (!text) return json(res, 400, { error: '缺少项目数据' });
   if (text.length > 30 * 1024 * 1024) return json(res, 400, { error: '项目数据过大' });
   const ver = (db.prepare('SELECT COUNT(*) AS n FROM projects WHERE order_id = ?').get(o.id).n) + 1;
   db.prepare('INSERT INTO projects (order_id, json, version, saved_by) VALUES (?,?,?,?)').run(o.id, text, ver, sess.username);
@@ -1725,7 +1727,9 @@ async function handle(req, res, pathname, url) {
       }
     }
     const isFileUpload = /^\/api\/orders\/\d+\/files$/.test(pathname);
-    const body = (m === 'POST' || m === 'PUT' || m === 'DELETE') && !isFileUpload ? await readJson(req) : {};
+    /* M1-80：body 上限支持按接口在 opts.bodyLimit 单独放宽（默认 2MB）——
+       排版项目接口 64MB（296 板大订单 JSON 5~15MB，旧 2MB 上限致保存必败+连接被杀=浏览器报 Failed to fetch） */
+    const body = (m === 'POST' || m === 'PUT' || m === 'DELETE') && !isFileUpload ? await readJson(req, r.opts.bodyLimit) : {};
     /* M1-16 实时备份：写操作成功返回（2xx）后 30 秒自动快照数据库（debounce 合并连续写） */
     if (m === 'POST' || m === 'PUT' || m === 'DELETE') {
       const origEnd = res.end.bind(res);
