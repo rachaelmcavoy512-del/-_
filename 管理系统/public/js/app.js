@@ -777,6 +777,7 @@
     else page = { name, orderId: arg || (page.orderId || null) };
     app.querySelectorAll('.mi').forEach(a => a.classList.toggle('on', a.getAttribute('data-page') === name));
     const main = document.getElementById('main');
+    main.onclick = null;   /* M1-86 切页清空订单管理折叠委托，避免残留到其它模块 */
     if (name === 'orders') renderOrders(main);
     else if (name === 'orderDetail') renderOrderDetail(main, page.orderId);
     else if (name === 'settings' || name === 'users') renderSettings(main);   // 账号管理已并入系统设置
@@ -1085,7 +1086,9 @@
   const OD_FOLD_KEY = 'fms_od_fold';
   function odFoldState() { try { return JSON.parse(localStorage.getItem(OD_FOLD_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function odFoldSave(s) { try { localStorage.setItem(OD_FOLD_KEY, JSON.stringify(s)); } catch (e) { } }
+  let odRenderSeq = 0;   /* M1-86 异步渲染序号：旧调用回来后不再覆盖新页面/绑定旧按钮 */
   async function renderOrders(main) {
+    const seq = ++odRenderSeq;
     const fold = odFoldState();
     let readyFold = !!fold.ready, listFold = !!fold.list;   /* 默认展开 */
     main.innerHTML = '<h2>📋 订单管理</h2>' +
@@ -1094,7 +1097,7 @@
       '<div id="od-dispatch"></div>' +
       '<div id="od-ready"></div>' +
       '<div class="od-fold-hd"><b id="od-list-title">📄 订单明细</b><button class="od-fold" id="od-list-fold">' + (listFold ? '展开 ▸' : '收起 ▾') + '</button></div>' +
-      '<div id="od-list-body' + (listFold ? ' od-fold-hidden' : '') + '">' +
+      '<div id="od-list-body" class="' + (listFold ? 'od-fold-hidden' : '') + '">' +
       '<div class="toolbar">' +
       '<input id="od-kw" placeholder="搜订单号/客户/地址/设计师" style="width:220px">' +
       '<select id="od-status"><option value="">全部状态</option></select>' +
@@ -1115,11 +1118,32 @@
       '<th data-k="area">总面积</th><th data-k="time">更新时间</th><th data-k="ops">操作</th>' +
       '</tr></thead><tbody><tr><td colspan="10">加载中…</td></tr></tbody></table></div>' +
       '<div class="toolbar" id="od-pager" style="border-top:1px solid #f0f0f0;padding-top:8px"></div></div></div>';
+    /* M1-86 折叠按钮统一事件委托（赋值式覆盖，不累积监听、不依赖旧按钮引用） */
+    main.onclick = e => {
+      const btn = e.target && e.target.closest && e.target.closest('.od-fold');
+      if (!btn || !main.contains(btn)) return;
+      if (btn.id === 'od-list-fold') {
+        listFold = !listFold;
+        const f = odFoldState(); f.list = listFold; odFoldSave(f);
+        const body = document.getElementById('od-list-body');
+        if (body) {
+          body.classList.toggle('od-fold-hidden', listFold);
+          btn.textContent = listFold ? '展开 ▸' : '收起 ▾';
+        } else renderOrders(main);   /* 容器被异步重建时重绘，绝不再 null.classList */
+        return;
+      }
+      if (btn.id === 'od-ready-fold') {
+        readyFold = !readyFold;
+        const f = odFoldState(); f.ready = readyFold; odFoldSave(f);
+        renderReadyList(computeDispatch(orders));   /* 按折叠状态整块重绘，按钮文字与显隐永一致 */
+      }
+    };
     const sel = document.getElementById('od-status');
     sel.innerHTML = '<option value="">全部状态</option>' + ['已导入', '排版中', '已出料单', '生产中', '开料完成', '车间生产', '打包中', '已全部打包', '已发货', '已取消'].map(s => '<option>' + s + '</option>').join('');
     const canDetail = ['admin', 'designer', 'sales'].includes(me.role);   // M1-61 详情权限：车间/打包不可进
     let canEditDesigner = false;
     try { const dr = await api('/api/settings/designer-roles'); canEditDesigner = (dr.roles || []).includes(me.role); } catch (e) { }
+    if (seq !== odRenderSeq) return;   /* 已有更新的订单管理渲染，旧调用直接退出 */
     let orders = [], routeConfirmed = [], page = 1, quickFilter = null, dueSort = null, size = parseInt(localStorage.getItem(OD_SIZE_KEY) || '10', 10) || 10;
     if (![10, 20, 50, 100].includes(size)) size = 10;
 
@@ -1296,15 +1320,8 @@
       box.innerHTML = '<div class="od-ready"><div class="od-ready-head"><b>📋 可下清单（建议优先级）</b>' +
         '<span class="od-ready-load">' + loadTxt + '</span>' +
         '<button class="od-fold" id="od-ready-fold">' + (readyFold ? '展开 ▸' : '收起 ▾') + '</button></div>' +
-        '<div id="od-ready-body' + (readyFold ? ' od-fold-hidden' : '') + '">' + body + waitTip + '</div></div>';
-      const foldBtn = document.getElementById('od-ready-fold');
-      if (foldBtn) foldBtn.onclick = () => {
-        readyFold = !readyFold;
-        const f = odFoldState(); f.ready = readyFold; odFoldSave(f);
-        foldBtn.textContent = readyFold ? '展开 ▸' : '收起 ▾';
-        const bodyEl = document.getElementById('od-ready-body');
-        if (bodyEl) bodyEl.classList.toggle('od-fold-hidden', readyFold);
-      };
+        '<div id="od-ready-body" class="' + (readyFold ? 'od-fold-hidden' : '') + '">' + body + waitTip + '</div></div>';
+      /* M1-86 折叠按钮由 renderOrders 的 main.onclick 统一委托处理，避免局部重绘后按钮引用失效 */
       box.querySelectorAll('a[data-locate]').forEach(a => {
         a.onclick = () => { document.getElementById('od-kw').value = a.getAttribute('data-locate'); page = 1; renderPage(); };
       });
@@ -1475,7 +1492,9 @@
       };
     }
     const load = async () => {
+      const lseq = odRenderSeq;
       const d = await api('/api/orders');
+      if (lseq !== odRenderSeq) return;   /* 页面已重渲染，丢弃过期响应 */
       orders = d.orders || []; routeConfirmed = d.route_confirmed || []; page = 1;
       renderOverview(); renderPage();
     };
@@ -1483,12 +1502,6 @@
     for (const id of ['od-kw', 'od-status', 'od-source', 'od-line']) document.getElementById(id).onchange = () => load().catch(e => toast(e.message, 1));
     document.getElementById('od-new').onclick = () => orderDialog(null);
     document.getElementById('od-import').onclick = () => importListDialog();
-    document.getElementById('od-list-fold').onclick = () => {
-      listFold = !listFold;
-      const f = odFoldState(); f.list = listFold; odFoldSave(f);
-      document.getElementById('od-list-fold').textContent = listFold ? '展开 ▸' : '收起 ▾';
-      document.getElementById('od-list-body').classList.toggle('od-fold-hidden', listFold);
-    };
     load().catch(e => toast(e.message, 1));
   }
 
