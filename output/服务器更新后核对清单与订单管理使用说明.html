@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>服务器更新后核对清单 & 订单管理系统使用说明 · V2.0.0-M1-74</title>
+<style>
+  :root{--ink:#16283c;--muted:#5d6b7c;--line:#dfe6ee;--accent:#1b4f8c;--bg:#f4f7fb;--card:#fff;--ok:#389e0d;--warn:#cf1322;--soft:#eef4fc;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.7 "Microsoft YaHei","PingFang SC",sans-serif;}
+  .wrap{max-width:1080px;margin:0 auto;padding:26px 22px 60px;}
+  header{background:linear-gradient(135deg,#122b4a,#1b4f8c);color:#fff;border-radius:12px;padding:24px 28px;margin-bottom:18px;}
+  header h1{margin:0 0 6px;font-size:24px;letter-spacing:.3px}
+  header .meta{font-size:12px;opacity:.85}
+  .banner{background:#f6ffed;border:1px solid #b7eb8f;color:#237804;border-radius:8px;padding:10px 14px;margin:14px 0;font-size:13px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 24px;margin-bottom:16px;box-shadow:0 1px 3px rgba(20,40,70,.04);}
+  h2{margin:0 0 12px;font-size:18px;color:#122b4a;border-left:4px solid var(--accent);padding-left:10px;}
+  h3{margin:18px 0 8px;font-size:15px;color:#1b4f8c;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;}
+  th{background:#f2f6fc;color:#24384d;font-weight:600;white-space:nowrap;}
+  tr:nth-child(even) td{background:#fafcff;}
+  .ck{width:22px;text-align:center;font-size:16px;cursor:pointer;user-select:none;}
+  .ck.done{color:var(--ok);font-weight:700;}
+  .tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap;}
+  .t-blue{background:#e6f4ff;color:#0958d9;border:1px solid #91caff;}
+  .t-red{background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;}
+  .t-orange{background:#fffbe6;color:#ad6800;border:1px solid #ffe58f;}
+  .t-green{background:#f6ffed;color:#389e0d;border:1px solid #b7eb8f;}
+  .t-gray{background:#fafafa;color:#8c8c8c;border:1px solid #e8e8e8;}
+  .note{background:var(--soft);border-left:3px solid var(--accent);padding:9px 12px;border-radius:0 6px 6px 0;font-size:12px;color:#334e68;margin:10px 0;}
+  .step-no{display:inline-block;width:24px;height:24px;line-height:24px;text-align:center;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;font-weight:700;margin-right:6px;}
+  ul{margin:6px 0;padding-left:20px}
+  li{margin:4px 0}
+  code{background:#f0f4f9;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace;color:#1b4f8c;}
+  .foot{font-size:12px;color:var(--muted);text-align:center;margin-top:24px;}
+  @media print{body{background:#fff}.card{box-shadow:none;break-inside:avoid}header{background:#122b4a !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}.ck{cursor:default}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>服务器更新后老订单核对清单 &amp; 订单管理系统使用说明</h1>
+  <div class="meta">发布版本 V2.0.0-M1-74 · 前端 200m139 · 2026-12-27 · 适用：从 V2.0.0-M1-71 及更早版本升级</div>
+</header>
+
+<div class="banner">
+  <b>SAW 影响评估：不影响。</b>本次升级未改排版引擎与任何导出文件配置（SAW 包 / 标签 JPG / 锯切清单 Excel / 排版图 PDF / 项目 JSON 字节序零变化）；66 个自动化测试套件全过，含双引擎 SAW 逐字节对比。车间已下载的 SAW 文件继续用，无需重导。
+</div>
+
+<!-- ============ 第一部分：更新与核对 ============ -->
+<div class="card">
+<h2>一、服务器更新怎么做（5 步）</h2>
+<table>
+<tr><th style="width:50px">步骤</th><th style="width:260px">操作</th><th>说明</th></tr>
+<tr><td>1</td><td>先拷一份数据库留底</td><td>复制 <code>D:\工厂管理系统\data\factory.db</code> 到 U 盘或别的文件夹（系统本来就有每日备份保留 30 天 + 实时快照保留 50 份，这一步是双保险）</td></tr>
+<tr><td>2</td><td>把新包拷到服务器</td><td>文件：<code>管理系统_V2.0.0-M1-74.zip</code>（789 KB），放服务器桌面即可</td></tr>
+<tr><td>3</td><td>双击 <code>app\deploy\更新系统.bat</code></td><td>选这个 zip → 自动停服务、把旧版本归档到 <code>history</code>、装新代码、重启并自检。<b>data / files / backup 三个数据目录一个字节都不动</b></td></tr>
+<tr><td>4</td><td>浏览器 <b>Ctrl+F5</b> 强刷</td><td>服务器上次装到 M1-71，这次一次跨过 M1-72/73/74，必须强刷防止浏览器还用旧页面缓存</td></tr>
+<tr><td>5</td><td>照下面清单逐项打勾</td><td>确认无误即可正常开工；有任何一项对不上，双击 <code>app\deploy\回滚系统.bat</code> 退回旧版本，<b>数据依然不受影响</b></td></tr>
+</table>
+<div class="note">本次没有新增程序目录，不需要「连续更新两次」。版本号从 M1-71 直接到 M1-74 是正常跳跃（中间 M1-72/73/74 的改动全部包含在这个包里）。</div>
+</div>
+
+<div class="card">
+<h2>二、服务器更新后老订单核对清单（点方块打勾）</h2>
+<p style="color:var(--muted);margin:0 0 10px;font-size:13px">老订单的订单号、客户、状态、清单附件、排版项目、已开料勾选、打包进度全部原样保留；只有新增的「交期 / 材质到位 / 留痕 / SAW 次数」在老订单里是空的，按默认规则显示，属正常。逐项核对：</p>
+<table>
+<tr><th class="ck">✓</th><th style="width:240px">核对项</th><th style="width:250px">在哪看</th><th>正常应该是什么</th></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>版本号已更新</b></td><td>「ℹ️ 关于系统」或 health 自检</td><td>显示 <code>V2.0.0-M1-74</code>（前端 200m139）；页面已 Ctrl+F5 强刷</td></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>订单总数没变</b></td><td>订单管理 →「📋 订单总览」卡大数字</td><td>与升级前一致（升级不删单、不建单）</td></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>订单状态没变</b></td><td>订单表「状态」列 / 状态筛选下拉</td><td>已导入 / 排版中 / 已出料单 / 生产中 / 开料完成 / 已发货等与升级前一致</td></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>清单附件还在、能下载</b></td><td>任一老订单 →「详情」→ 附件区</td><td>标准清单、电子锯/雕刻机文件、项目 JSON 都在，点击可正常下载</td></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>电子锯 / 雕刻机已开张数没变</b></td><td>顶部「🪚 电子锯开料」「🪛 雕刻机开料」两卡</td><td>「已开 X 张」「✅ 已开完 N 单」「已开/总板件面积」与升级前一致</td></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>老订单交期显示「—」</b></td><td>订单表独立「交期」列</td><td>空交期显示灰色「—」<b>属正常</b>，不是数据丢失；需要排活时进详情补填</td></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>材质到位按默认规则显示</b></td><td>订单详情 →「📅 排产与下发」；下发看板「按材质拆」</td><td>混油默认「到位可开」，木皮/免漆/其它默认「等大板」，来源标注「默认规则」；只在本单有例外时手改</td></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>留痕 / SAW 版本为空或 0</b></td><td>订单表状态列下小标；下发看板「车间调整留痕」</td><td>历史锁定/导出不追溯，<b>属正常</b>；从升级后第一次操作开始记录</td></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>分拣打包进度没变</b></td><td>「📦 分拣打包」→ 对应老订单</td><td>已导入板件、已打捆数量、五金状态与升级前一致</td></tr>
+<tr><td class="ck" onclick="t(this)">☐</td><td><b>排版图与 SAW 导出链正常</b></td><td>「🔨 开料排版」打开任一老订单</td><td>排版图、板件位置与升级前一致；<b>不要重导 SAW</b>，车间继续用已发的包</td></tr>
+</table>
+<div class="note"><b>如果对不上：</b>先双击 <code>app\deploy\回滚系统.bat</code> 退回旧程序（数据不动）；若怀疑数据库本身损坏，才用 <code>D:\工厂管理系统\backup\realtime\</code> 里最近的 <code>factory-日期时间.db</code> 恢复——<b>必须先停服务</b>，再把该备份文件复制改名为 <code>data\factory.db</code> 覆盖，最后重启服务。恢复前先把当前 <code>factory.db</code> 另存一份。</div>
+</div>
+
+<!-- ============ 第二部分：使用说明 ============ -->
+<div class="card">
+<h2>三、先认清界面上三块数字，互不混算</h2>
+<table>
+<tr><th style="width:170px">区域</th><th style="width:220px">统计对象</th><th>数字怎么来</th></tr>
+<tr><td><b>三张概览卡</b><br>订单总览 / 电子锯开料 / 雕刻机开料</td><td>订单总览＝全部订单；两张产线卡＝<b>只算已交车间</b>且有大板数据的订单</td><td>「车间手上还没开完的活」：还剩张数与板件面积、可下 / 正在下 / 等大板 / 已开完，按材质×到位拆；点卡片或按钮筛下方订单表</td></tr>
+<tr><td><b>排版 / 下发看板</b></td><td>你手上要安排、要下发的活</td><td>待我排版＝已导入+排版中；已排好可交车间＝已出料单；按材质拆可开/等大板；车间调整留痕＝有解锁或 SAW 导出记录</td></tr>
+<tr><td><b>📋 可下清单（建议优先级）</b></td><td>已交车间 + 大板到位 + 一张未开 的「订单 × 产线 × 材质」</td><td>交期优先 → 同交期时该产线在手张数较轻者优先；每行给建议标签与一句话原因。等大板不混入，只在底部另列</td></tr>
+</table>
+<div class="note"><b>材质到位默认规则：</b>混油＝有库存，直接「可开」；木皮 / 免漆 / 其它＝外购，默认「等大板」。有例外可在订单详情「📅 排产与下发」逐材质改，并填到货日期。同一单的混油和木皮会分别落进不同桶，不按整单硬归类。<b>一单一项目，不做跨订单混排。</b></div>
+</div>
+
+<div class="card">
+<h2>四、从一个订单导入开始：每一步怎么影响数字</h2>
+<table>
+<tr><th style="width:70px">步骤</th><th style="width:290px">你在哪操作</th><th>对上面数字的影响（逐项）</th></tr>
+<tr><td><span class="step-no">1</span></td><td><b>导入清单建订单</b><br>「清单转换」→「📥 一键导入订单管理」，或订单管理右上「⬆ 导入清单建订单」</td><td>建单状态＝<span class="tag t-blue">已导入</span>，挂标准清单/电子锯/雕刻机三件套。<br>• 订单总览「已导入」+1、「在手 N 单」+1<br>• 下发看板「待我排版」+1<br>• 两张产线卡<b>完全不变</b>（还没有排版大板数据）<br>• 交期列显示灰色「—」</td></tr>
+<tr><td><span class="step-no">2</span></td><td><b>填交期 / 材质到位</b><br>订单详情 →「📅 排产与下发」→ 保存交期、逐材质「大板到位 / 等大板」+ 到货日期</td><td>• <b>交期不改任何统计数字</b>，只决定订单表交期列颜色（<span class="tag t-red">逾期红</span> / <span class="tag t-orange">2天内橙</span> / <span class="tag t-blue">已排蓝</span>）、点「交期」表头排序、可下清单顺序与建议标签<br>• 材质从「等大板」切「到位」→ 该材质从「等大板」挪进「可开 / 可下」，下发看板与可下清单同步变化</td></tr>
+<tr><td><span class="step-no">3</span></td><td><b>排版并保存项目</b><br>「🔨 开料排版」→ 选订单 → 导入清单 / 一键排版 → 保存</td><td>状态自动→<span class="tag t-blue">排版中</span>，服务端算出大板张数与板件面积写入 <code>cut_stats</code>。<br>• 「待我排版」仍包含它（已导入→排版中只是内部换标签）<br>• 两张产线卡<b>仍不统计</b>（还没交车间，隐藏的老排版提示行已不显示）</td></tr>
+<tr><td><span class="step-no">4</span></td><td><b>锁定并交车间</b><br>「🔨 开料排版」→「🔒 一键锁定全部板件」</td><td>状态→<span class="tag t-green">已出料单</span>，写留痕。<br>• 「待我排版」−1，「已排好可交车间」+1<br>• 两张产线卡开始统计这张单：混油进「可下」，木皮/免漆进「等大板」；可下清单出现对应行（附建议标签与原因）<br>• 下发看板「按材质拆」加单数与张数<br>• <b>注意：单张大板的「锁定」只锁布局，不改订单状态</b></td></tr>
+<tr><td><span class="step-no">5</span></td><td><b>导出 SAW 包</b><br>「🔨 开料排版」→ 导出 SAW 包（可反复导出，车间按最新版下载）</td><td>• 只累计 SAW 版本 v1/v2… 并写留痕，<b>不改订单状态、不改车间数字</b><br>• 下发看板「车间调整留痕」+1（首次），订单表状态列下显示「📦 SAW vN」</td></tr>
+<tr><td><span class="step-no">6</span></td><td><b>车间开料打勾</b><br>「🔨 开料排版」→ 每张大板右下角「☐ 未开料」点成「✅ 已开料」→ 自动保存</td><td>勾<b>第 1 张（未全勾）</b>：状态→<span class="tag t-orange">生产中</span>，「可下」减张数、「正在下」出现、「还剩」减少、「已排好可交车间」−1，总览「生产中」+1。<br>全部勾完：状态→<span class="tag t-green">开料完成</span>，该材质进「✅ 已开完」。<br>若用「电子锯指定完成 / 雕刻机已开料」整线密码打勾，则整条产线直接进「已开完」，<b>跳过「正在下」</b>。</td></tr>
+<tr><td><span class="step-no">7</span></td><td><b>车间调整回退</b><br>单张板 / 单板件 / 对纹件「解锁」，或「一键锁定全部」再点一次解锁</td><td>状态回<span class="tag t-blue">排版中</span>并留痕（已打包/发货不再回退）。<br>• 「已排好可交车间」−1、「待我排版」+1，车间两卡把该单撤出<br>• 「车间调整留痕」+1，订单表状态列下「🔓 调整过」<br>• 重排完再点第 4 步重新下发</td></tr>
+<tr><td><span class="step-no">8</span></td><td><b>打包 / 发货</b><br>「📦 分拣打包」推进状态</td><td>已开完的留在「✅ 已开完」，不再受解锁回退影响；订单总览「已开料完成/已发货」增加。</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h2>五、几个容易看不懂的地方</h2>
+<h3>1）「正在下」为什么经常是 0？</h3>
+<p>它只认一个很窄的中间态：<b>已交车间 + 大板到位 + 该材质已勾开 ≥1 张、但还没勾完</b>。一张没勾＝还没开始；全部勾完＝「✅ 已开完」；用整线密码打勾＝直接「已开完」。所以只有「开到一半」才显示数字。想看到它：找一张已交车间、混油到位的单，挑<b>一张</b>大板点「✅ 已开料」（别全勾），回订单管理就能看到。</p>
+<h3>2）「可下清单」怎么看顺序？</h3>
+<p>顶部负载条先告诉你车间现在压了多少活：<code>车间在手：🪚 电子锯 X 单 / Y 张 / Z ㎡ · 🪛 雕刻机 …</code>。下面每行一个「订单 × 产线 × 材质」，顺序＝<b>交期从早到晚</b>（没填交期排最后）→ <b>同交期时该产线在手张数轻者优先</b>；标签 <span class="tag t-red">🔥 建议先开</span>（逾期或 2 天内）、<span class="tag t-blue">✅ 可排</span>、<span class="tag t-gray">📌 待定交期</span>。「排活依据」写清原因。点「定位」筛下方表格，点「详情」进排产卡。这只是<b>建议顺序</b>，不会自动改状态或替车间分配，最终先开哪单还是你定。</p>
+<h3>3）「到位材质」旁边为什么还有「另等大板：木皮」？</h3>
+<p>同一订单可能混油已到、木皮还在路上；清单只显示能开的混油，旁边小字提醒同单另在等大板的材质，避免误以为整单齐料。等大板的条目不进可下清单，只在清单底部另列「⏳ 另有 N 条等大板（到货日期 / 已等天数）」。</p>
+<h3>4）「按材质拆」和「已排好可交车间」对不上怎么办？</h3>
+<p>新版已对老格式排版（只记录材质分组、没分产线的老订单）做兜底，按材质拆能显示出来；如果仍显示「暂无已定稿订单的材质明细（老排版未记录材质分组）」，说明这批已定稿单确实没有材质分组信息，不是系统坏了，也不用重排。</p>
+<h3>5）表头怎么排序？列宽怎么调？</h3>
+<p>点订单表「↕ 交期」表头：一次升序、再点降序、第三次取消，<b>没填交期的单永远排最后</b>；表头右缘拖拽可调列宽并自动保存。订单表右侧「详情」列固定不动，地址悬停可看全文。</p>
+</div>
+
+<!-- ============ 第六部分：数据库备份与磁盘 ============ -->
+<div class="card">
+<h2>六、factory.db 备份怎么用、为什么会变大、磁盘不够怎么办</h2>
+<div class="note">先纠正一个称呼：<code>factory.db</code> 占的是<b>硬盘空间（D 盘）</b>，不是内存。它变大是正常现象，但真正把硬盘塞满的往往不是它本身，而是下面说的「备份副本」。</div>
+
+<h3>1）data 文件夹里三个文件分别是什么</h3>
+<table>
+<tr><th style="width:190px">文件</th><th>作用</th><th>能不能动</th></tr>
+<tr><td><code>factory.db</code></td><td>主数据库：订单、板件、排版项目、留痕、设置等全在这里</td><td><span class="tag t-red">绝不能手动删</span></td></tr>
+<tr><td><code>factory.db-wal</code><br><code>factory.db-shm</code></td><td>SQLite 运行时的临时日志和索引，服务会自动维护、自动合并回主库</td><td><span class="tag t-red">绝不能手动删</span>（删了可能丢最近几分钟的数据）</td></tr>
+<tr><td><code>backup\realtime\factory-日期时间.db</code><br><code>backup\YYYY-MM-DD\factory-….db</code></td><td>系统自动做的备份快照：写操作后 30 秒 + 每 10 分钟一份实时快照（自动留最近 50 份）；每日一份（自动留 30 天）</td><td><span class="tag t-green">可以清理旧份</span>（见第 4 步）</td></tr>
+</table>
+
+<h3>2）备份文件怎么用（恢复做法）</h3>
+<p>平时<b>不用管备份</b>，只有数据库坏了、或误删了订单才需要恢复。严格按这三步：</p>
+<ul>
+<li><b>① 停服务</b>：双击 <code>app\deploy\停止服务.bat</code>（或在任务管理器结束 node 进程），确保系统没在写库；</li>
+<li><b>② 先另存当前库</b>：把现在的 <code>data\factory.db</code> 复制到别处留底（万一选错备份还能回来）；再把选中的备份文件（如 <code>backup\realtime\factory-20261227-180000.db</code>）复制一份到 <code>data\</code>，<b>改名为 <code>factory.db</code></b> 覆盖原文件；</li>
+<li><b>③ 重启服务</b>：双击 <code>启动系统-无窗口.vbs</code>，进系统核对订单数与状态。</li>
+</ul>
+<div class="note">恢复会回到备份那个时间点，之后的改动会丢失，所以<b>选最新的一份正常快照</b>；覆盖前务必先另存当前库。注意：恢复只动 <code>data\factory.db</code>，<code>files\</code> 里的附件不用动。</div>
+
+<h3>3）它为什么会一直变大？</h3>
+<p>最主要的是 <b><code>projects</code> 表</b>：每保存一次排版项目，系统就存一份完整的项目 JSON（含所有大板、板件坐标和图片引用信息），方便随时回退到上一版排版。订单越多、调整次数越多，它就越大。本机开发库实测：<code>factory.db</code> 460 MB 中 <b>projects 占 414 MB（约 90%）</b>，其余订单/板件/日志加起来不到 2 MB。服务器那份 1.0 GB 也是同样原因。</p>
+<p><b>结论：</b>主库会随业务量缓慢持续增长，这是正常的，<b>不能随手删 projects 历史行</b>（会影响排版回退与核对）。附件（清单、SAW 包、标签 JPG）都存在 <code>files\</code> 目录，不占 <code>factory.db</code> 的空间。</p>
+
+<h3>4）真正吃硬盘的是备份副本——安全清理步骤</h3>
+<p>按本机实测：主库 460 MB，但 <code>backup\realtime</code> 50 份快照占 <b>19.3 GB</b>、每日备份 20 天占 <b>20.4 GB</b>，合计 <b>约 40 GB</b>。服务器主库 1.0 GB 时，按默认保留量推算备份可达 <b>70～80 GB</b>。所以清理备份是最有效、也最安全的省空间办法。</p>
+
+<p><b>第 1 步：先只读体检（不改任何东西）</b><br>
+把随附的 <code>查库与备份占用.js</code> 拷到服务器 <code>D:\工厂管理系统\</code> 下，在服务器打开 PowerShell 运行：</p>
+<p><code>node "D:\工厂管理系统\查库与备份占用.js"</code></p>
+<p>它会列出：各表占多少 MB、空闲页多少、实时快照份数与总大小、每日备份天数与总大小、<code>files</code> 目录大小。先看一眼最新的快照时间是不是今天/昨天——<b>是的话才继续清理</b>。</p>
+
+<p><b>第 2 步：清理实时快照，只保留最近 5 份</b>（在 PowerShell 中先预览、再删除）</p>
+<p>预览将删哪些：<br><code>$d='D:\工厂管理系统\backup\realtime'; $f=Get-ChildItem $d -Filter 'factory-*.db' | Sort-Object Name; $f | Select-Object -First ($f.Count-5) | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}</code></p>
+<p>确认列表无误后，<b>在同一个 PowerShell 窗口</b>执行删除：<br><code>$f | Select-Object -First ($f.Count-5) | ForEach-Object { Remove-Item $_.FullName -Force }</code>（实时快照不足 5 份时无需清理）</p>
+
+<p><b>第 3 步：清理每日备份，只保留最近 14 天</b></p>
+<p><code>$cut=(Get-Date).AddDays(-14).ToString('yyyy-MM-dd'); Get-ChildItem 'D:\工厂管理系统\backup' -Directory | Where-Object { $_.Name -match '^\d{4}-\d{2}-\d{2}$' -and $_.Name -lt $cut } | ForEach-Object { Remove-Item $_.FullName -Recurse -Force }</code></p>
+
+<p><b>第 4 步：再跑一次只读体检</b>，确认占用已降下来。清理备份<b>不需要停服务</b>，系统之后会继续按 50 份 / 30 天滚动，不会把已删的旧文件补回来。</p>
+
+<div class="note"><b>清理红线：</b>只删 <code>backup</code> 目录下的旧快照和旧日期文件夹；<b>绝不碰</b> <code>data\factory.db</code>、<code>factory.db-wal</code>、<code>factory.db-shm</code> 和 <code>files\</code>；也别把 <code>backup</code> 整个删空，至少留最近 3 份实时快照 + 最近 3 天每日备份。若 D 盘还是很紧，再考虑把系统的自动保留份数调小（那属于改程序，需要另行确认后再做）。</div>
+</div>
+
+<div class="foot">V2.0.0-M1-74 · 前端 200m139 · 仅订单管理显示与排产字段升级，排版/SAW 导出链零改动</div>
+</div>
+<script>
+function t(el){el.classList.toggle('done');el.textContent=el.classList.contains('done')?'☑':'☐';}
+</script>
+</body>
+</html>

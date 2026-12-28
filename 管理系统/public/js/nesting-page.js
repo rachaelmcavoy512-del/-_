@@ -1345,6 +1345,12 @@
     }
     return note && /对纹/.test(String(note)) ? '对纹' : '';
   }
+  /* M1-75 纹路箭头方向（用户 2026-12-28 确认）：木皮/免漆大板才有纹路——材质含「混油」的板无纹路不画；
+     每板独立（手动切换的 grainDir 优先），未设用参数设置的全局方向。 */
+  function grainDirFor(g, sh) {
+    if ((g.material || '').indexOf('混油') >= 0) return null;
+    return sh.grainDir || state.params.sheetGrain || 'long';
+  }
   function sheetSvgInteractive(g, sh, si, width) {
     const scale = width / sh.L;
     const W = sh.L * scale, H = sh.W * scale, pad = 6;
@@ -1415,6 +1421,26 @@
       if (gw > 46 && gh > 13) svg += '<text x="' + (gx + 3) + '" y="' + (gy + 11) + '" font-size="9" fill="#b25e00" pointer-events="none">✂ 待粘贴</text>';
       svg += '</g>';
     });
+    /* M1-75 大板纹路双箭头虚线（木皮/免漆画，混油不画；横=纹沿板长/竖=纹沿板宽；半透明不遮板件、无文字） */
+    const gd = grainDirFor(g, sh);
+    if (gd) {
+      const m2 = 10, hh2 = 6;
+      if (gd === 'long') {
+        const cy = pad + H / 2, x1 = pad + m2, x2 = pad + W - m2;
+        svg += '<g class="np-grain-line" pointer-events="none" opacity="0.5">';
+        svg += '<line x1="' + x1 + '" y1="' + cy + '" x2="' + x2 + '" y2="' + cy + '" stroke="#333" stroke-width="1.6" stroke-dasharray="9,6"/>';
+        svg += '<polyline points="' + (x1 + hh2) + ',' + (cy - hh2) + ' ' + x1 + ',' + cy + ' ' + (x1 + hh2) + ',' + (cy + hh2) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        svg += '<polyline points="' + (x2 - hh2) + ',' + (cy - hh2) + ' ' + x2 + ',' + cy + ' ' + (x2 - hh2) + ',' + (cy + hh2) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        svg += '</g>';
+      } else {
+        const cx = pad + W / 2, y1 = pad + m2, y2 = pad + H - m2;
+        svg += '<g class="np-grain-line" pointer-events="none" opacity="0.5">';
+        svg += '<line x1="' + cx + '" y1="' + y1 + '" x2="' + cx + '" y2="' + y2 + '" stroke="#333" stroke-width="1.6" stroke-dasharray="9,6"/>';
+        svg += '<polyline points="' + (cx - hh2) + ',' + (y1 + hh2) + ' ' + cx + ',' + y1 + ' ' + (cx + hh2) + ',' + (y1 + hh2) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        svg += '<polyline points="' + (cx - hh2) + ',' + (y2 - hh2) + ' ' + cx + ',' + y2 + ' ' + (cx + hh2) + ',' + (y2 - hh2) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        svg += '</g>';
+      }
+    }
     svg += '</svg>';
     return svg;
   }
@@ -2359,7 +2385,7 @@
           const mm = (sh.parts || []).length > 1 ? Nesting.sawOrderMismatch(sh, state.params.kerf) : 0;
           /* M1-53g：排版图页眉加纹向+对纹组（与卡片按钮同式「沿{板长/板宽}」，手动输入的
              对纹组标识一并印上，车间对照/采购核对用；与单机版逐字一致） */
-          sheets.push({ label: '第' + nos.map[g.key + '|' + si] + '张/共' + nos.totals[nos.devOf[g.key + '|' + si]] + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W, grainText: '纹:沿' + ((sh.grainDir || state.params.sheetGrain || 'long') === 'short' ? sh.W : sh.L) + (sh.sheetTag ? '｜' + sh.sheetTag : '') });
+          sheets.push({ label: '第' + nos.map[g.key + '|' + si] + '张/共' + nos.totals[nos.devOf[g.key + '|' + si]] + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W, grainDir: grainDirFor(g, sh), grainText: '纹:沿' + ((sh.grainDir || state.params.sheetGrain || 'long') === 'short' ? sh.W : sh.L) + (sh.sheetTag ? '｜' + sh.sheetTag : '') });
         });
       });
       if (!sheets.length) { toast('没有可打印的排版图'); return; }
@@ -2829,7 +2855,7 @@
           (g.sheets || []).forEach(function (sh, si) {
             // M1-38：手动序板在 PDF 排版图标题上标注
             const mm = (sh.parts || []).length > 1 ? Nesting.sawOrderMismatch(sh, state.params.kerf) : 0;
-            sheets.push({ label: '第' + nosPdf.map[g.key + '|' + si] + '张/共' + nosPdf.totals.saw + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W });
+            sheets.push({ label: '第' + nosPdf.map[g.key + '|' + si] + '张/共' + nosPdf.totals.saw + '张（本组第' + (si + 1) + '张）' + (mm ? ' ⚠手动序' : ''), specText: sh.L + '×' + sh.W + (g.thickness ? '×' + g.thickness : ''), util: sh.util, parts: sh.parts, remnants: sh.remnants, groupName: g.key, L: sh.L, W: sh.W, grainDir: grainDirFor(g, sh) });
           });
         });
         setOverall(4, '生成锯切清单 Excel…');
@@ -2841,7 +2867,7 @@
         const jsonData = JSON.stringify(state);
         setOverall(5, '生成排版图 PDF…');
         const pdfBlob = await PdfGen.buildLayoutPdf(sheets, state.orderName, function (sh) {
-          return PrintView.sheetSvg(sh, sh.L > 2600 ? 0.155 : 0.175, true);
+          return PrintView.sheetSvg(sh, sh.L > 2600 ? 0.155 : 0.175, true, sh.grainDir);   /* M1-75 纹路箭头 */
         }, function (d, t) {
           setOverall(5 + 40 * d / t, '生成排版图 PDF：第 ' + d + ' / ' + t + ' 页');
         });

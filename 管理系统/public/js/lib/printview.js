@@ -14,7 +14,7 @@
    * sheet: {label,L,W,parts,util,remnants}
    * scale: px per mm
    */
-  function sheetSvg(sheet, scale, showParts) {
+  function sheetSvg(sheet, scale, showParts, grainDir) {
     scale = scale || 0.12;
     const W = sheet.L * scale, H = sheet.W * scale;
     const pad = 30;
@@ -61,6 +61,25 @@
       svg += '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="#f6f6ee" stroke="#b8a848" stroke-width="0.6" stroke-dasharray="3,2"/>';
       if (w > 60 && h > 14) svg += '<text x="' + (x + 3) + '" y="' + (y + 10) + '" font-size="8" fill="#887733">余料 ' + r.w + '×' + r.h + '</text>';
     });
+    /* M1-75 木皮/免漆大板纹路双箭头虚线（用户 2026-12-28 确认方案A）：沿纹路方向贯穿板面中央，
+       两端箭头=木纤维延伸方向（横=纹沿板长/竖=纹沿板宽），半透明虚线不遮挡板件，黑白打印清晰。
+       无文字标注（用户定）；混油大板无纹路不画（调用方传 grainDir=null）。 */
+    if (grainDir === 'long' || grainDir === 'short') {
+      const m = 14, hh = 6;
+      svg += '<g class="np-grain-line" pointer-events="none" opacity="0.5">';
+      if (grainDir === 'long') {
+        const cy = pad + H / 2, x1 = pad + m, x2 = pad + W - m;
+        svg += '<line x1="' + x1 + '" y1="' + cy + '" x2="' + x2 + '" y2="' + cy + '" stroke="#333" stroke-width="1.6" stroke-dasharray="9,6"/>';
+        svg += '<polyline points="' + (x1 + hh) + ',' + (cy - hh) + ' ' + x1 + ',' + cy + ' ' + (x1 + hh) + ',' + (cy + hh) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        svg += '<polyline points="' + (x2 - hh) + ',' + (cy - hh) + ' ' + x2 + ',' + cy + ' ' + (x2 - hh) + ',' + (cy + hh) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+      } else {
+        const cx = pad + W / 2, y1 = pad + m, y2 = pad + H - m;
+        svg += '<line x1="' + cx + '" y1="' + y1 + '" x2="' + cx + '" y2="' + y2 + '" stroke="#333" stroke-width="1.6" stroke-dasharray="9,6"/>';
+        svg += '<polyline points="' + (cx - hh) + ',' + (y1 + hh) + ' ' + cx + ',' + y1 + ' ' + (cx + hh) + ',' + (y1 + hh) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        svg += '<polyline points="' + (cx - hh) + ',' + (y2 - hh) + ' ' + cx + ',' + y2 + ' ' + (cx + hh) + ',' + (y2 - hh) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+      }
+      svg += '</g>';
+    }
     svg += '</svg>';
     return svg;
   }
@@ -77,7 +96,7 @@
         '　|　<b>' + esc(sh.label) + '</b>' + (sh.specText ? '（' + esc(sh.specText) + '）' : '') +
         (sh.grainText ? '　|　<b style="color:#1a5276">' + esc(sh.grainText) + '</b>' : '') +
         '　|　板件 ' + (sh.parts ? sh.parts.length : 0) + ' 块　|　利用率 <b>' + (sh.util * 100).toFixed(1) + '%</b></div>' +
-        '<div class="pg-svg">' + sheetSvg(sh, 0.28) + '</div>' +
+        '<div class="pg-svg">' + sheetSvg(sh, 0.28, true, sh.grainDir) + '</div>' +
         '<table class="pg-tbl"><tr><th>#</th><th>板件名称</th><th>X起点</th><th>Y起点</th><th>切长</th><th>切宽</th><th>旋转</th></tr>';
       (sh.parts || []).forEach(function (p, i) {
         body += '<tr><td>' + (i + 1) + '</td><td class="nm">' + esc(p.name) + '</td><td>' + p.x + '</td><td>' + p.y + '</td><td>' + p.w + '</td><td>' + p.h + '</td><td>' + (p.rot ? '是' : '否') + '</td></tr>';
