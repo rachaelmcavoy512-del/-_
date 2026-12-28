@@ -174,7 +174,7 @@ async function pagePart() {
   await new Promise(r => setTimeout(r, 90));
   const tbl = document.querySelector('#od-tbl');
   ok(tbl.textContent.includes('设计师'), '订单列表新增「设计师」列');
-  ok(tbl.querySelectorAll('thead th .col-grip').length === 11, '表头 11 列均有列宽拖拽柄（M1-74 新增交期列）');
+  ok(tbl.querySelectorAll('thead th .col-grip').length === 10, '表头 10 列均有列宽拖拽柄（M1-85 提醒并入地址下方）');
   ok(document.querySelectorAll('#od-tbl tbody tr[data-id]').length === 10 && document.getElementById('od-pager').textContent.includes('第 1 / 2 页 · 共 12 单'),
     '底部分页条：每页 10 单、共 2 页 12 单');
   document.getElementById('od-next').click();
@@ -190,14 +190,14 @@ async function pagePart() {
   grip.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, clientX: 100 }));
   document.dispatchEvent(new dom.window.MouseEvent('mousemove', { bubbles: true, clientX: 220 }));
   document.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true, clientX: 220 }));
-  const savedW = JSON.parse(localStorage.getItem('fms_od_colw') || '{}');
+  const savedW = JSON.parse(localStorage.getItem('fms_od_colw_v2') || '{}');
   ok(savedW.addr === 240, '拖动表头右缘 → 列宽自动保存（240px）');
   document.querySelector('.mi[data-page="settings"]').click();
   await new Promise(r => setTimeout(r, 60));
   document.querySelector('.mi[data-page="orders"]').click();
   await new Promise(r => setTimeout(r, 90));
   const cg = document.querySelector('#od-tbl colgroup');
-  ok(!!cg && cg.children[3].style.width === '240px', '重新进入订单管理 → 按保存的列宽显示');
+  ok(!!cg && cg.children[2].style.width === '240px', '重新进入订单管理 → 按保存的列宽显示（地址列第3列）');
 
   /* 设计师编辑与本机历史候选 */
   ok(!!document.querySelector('#od-tbl tr[data-id="1"] a[data-act=designer]'), '管理员可见设计师编辑入口');

@@ -167,7 +167,12 @@ input, select, button { font-family: inherit; font-size: 14px; }
 #od-tbl td, #ns-tbl td { height: 56px; }
 #od-tbl td:nth-child(1), #ns-tbl td:nth-child(1), #ns-tbl td:nth-child(2) { white-space: nowrap; }
 /* 地址列：单行省略号 + 悬停看全文（title），固定布局靠 overflow 截断、自动布局靠 max-width，两种模式都不越界压邻居 */
-#od-tbl td:nth-child(4) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+#od-tbl td:nth-child(3) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
+/* M1-85 地址列两行：上行地址省略+悬停全文，下行醒目开料提醒 */
+#od-tbl td.od-addr-cell { white-space: normal; max-width: 300px; }
+#od-tbl .od-addr-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+#od-tbl .od-addr-remind { margin-top: 2px; }
+#od-tbl .od-addr-remind .od-cut-remind { max-width: 100%; font-size: 11px; padding: 1px 6px; }
 /* 分拣打包 / 开料排版选单表「订单名」（含长地址）：同款单行省略 + 悬停看全文 */
 #pk-tbl td:nth-child(2), #ns-tbl td:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
 #od-tbl td .ns-line, #od-tbl td[data-col="line"] { line-height: 1.45; }

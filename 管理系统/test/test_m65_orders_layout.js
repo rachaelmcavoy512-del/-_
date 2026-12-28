@@ -45,7 +45,7 @@ async function main() {
   const wrap = document.getElementById('od-wrap'), tbl = document.getElementById('od-tbl');
   ok(!!wrap && wrap.style.overflowX === 'auto', '订单表格外包横向滚动容器（放大后右侧「操作」不再被裁）');
   ok(!!tbl && tbl.style.minWidth === '1360px', '订单表格设定最小宽度，列不被挤压变形');
-  ok(tbl.querySelectorAll('thead th .col-grip').length === 11, '11 列列宽拖拽柄保留（M1-74 新增交期列）');
+  ok(tbl.querySelectorAll('thead th .col-grip').length === 10, '10 列列宽拖拽柄保留（M1-85 提醒并入地址下方）');
   ok(tbl.querySelector('tr[data-id="1"] td:last-child').classList.contains('od-ops-cell'), '操作列固定窄列，定产线/详情两按钮竖排不折行');
   ok(!!document.querySelector('#od-tbl a[data-act=open]'), '详情入口正常');
   ok(!!document.querySelector('#od-tbl a[data-act=designer]'), '设计师编辑入口正常');
@@ -56,13 +56,13 @@ async function main() {
   grip.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, clientX: 100 }));
   document.dispatchEvent(new dom.window.MouseEvent('mousemove', { bubbles: true, clientX: 260 }));
   document.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true, clientX: 260 }));
-  ok(JSON.parse(localStorage.getItem('fms_od_colw') || '{}').addr === 280, '列宽拖拽仍自动保存');
+  ok(JSON.parse(localStorage.getItem('fms_od_colw_v2') || '{}').addr === 280, '列宽拖拽仍自动保存');
   document.querySelector('.mi[data-page="nesting"]').click();
   await new Promise(r => setTimeout(r, 40));
   document.querySelector('.mi[data-page="orders"]').click();
   const t1 = Date.now();
   while (!document.querySelector('#od-tbl tr[data-id="1"]') && Date.now() - t1 < 3000) await new Promise(r => setTimeout(r, 25));
-  ok(document.querySelector('#od-tbl colgroup').children[3].style.width === '280px', '重进订单管理按保存列宽显示');
+  ok(document.querySelector('#od-tbl colgroup').children[2].style.width === '280px', '重进订单管理按保存列宽显示（地址列第3列）');
 
   /* 产线筛选仍正常 */
   const lineSel = document.getElementById('od-line');

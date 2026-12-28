@@ -1775,31 +1775,39 @@
     const isManual = order.source === 'manual';
     root.innerHTML =
       '<div class="np-toolbar">' +
+      '<div class="np-row np-row-main">' +
       '<span class="np-order">🔨 ' + esc(order.order_no) + '</span>' +
       (isManual ? '<span class="tag orange">补单</span>' : '<span class="tag blue">导入</span>') +
       '<span class="st st-' + esc(order.status) + '">' + esc(order.status) + '</span>' +
-      '<button class="np-btn" id="npBtnImport">' + (isManual ? '⬇ 重载板件明细' : '⬆ 导入清单') + '</button>' +
+      '<input id="npSearch" placeholder="🔍 件名/编号，回车定位" title="M1-40：按板件名称或编号搜索，回车跳到所在大板并高亮；再按回车跳下一个命中" style="width:240px;padding:5px 8px;border:1px solid #d9dfe6;border-radius:5px;font-size:13px">' +
       '<button class="np-btn pri" id="npBtnNestAll">一键排版全部</button>' +
+      '<button class="np-btn pri-em" id="npBtnSaw">导出豪德SAW包</button>' +
+      '<button class="np-btn pri-em" id="npBtnExportExcel">导出锯切清单Excel</button>' +
+      '<button class="np-btn" id="npBtnVerify" title="M1-53 数据完整性校验（只读不改数据）：条码唯一/板件守恒/幽灵件/清单行丢失/清单去向与实际排版一致性——这是拿去开料的数据，多重身份都要对得上">✓ 数据校验</button>' +
+      '<span class="np-cloud" id="npCloud">☁ 未保存</span>' +
+      '<span class="np-stats" id="npStats"></span>' +
+      '</div>' +
+      '<div class="np-row np-row-sub">' +
+      '<button class="np-btn" id="npBtnImport">' + (isManual ? '⬇ 重载板件明细' : '⬆ 导入清单') + '</button>' +
+      '<button class="np-btn" id="npBtnParams">参数设置</button>' +
       '<button class="np-btn" id="npBtnLockAll" title="M1-68 锁定全部已排版板件的板内布局：重排/一键排版/锯台序归一不会改动板内小板件位置与板属性；大板顺序仍按规格从小到大聚拢。全部已锁定时再点一次=全部解锁">🔒 一键锁定全部板件</button>' +
       '<button class="np-btn" id="npBtnSawOrder" title="M1-38 锯台序归一：把每张板行带内的顺序按锯台切割规则重排（深度最大垫底/长度降序/同长高度降序）。锯台导入后会自行重排行带内顺序，归一后系统排版图=锯台样图">⇄ 锯台序归一</button>' +
       '<button class="np-btn" id="npBtnGrain" title="板件备注含「对纹N」的板件组自动排到同一张板上相邻排列；点击随时开关">🎯 对纹排版：开</button>' +
       '<button class="np-btn" id="npBtnGrainChk" title="列出全部对纹组板件的数量与位置，人工检查有无遗漏、排错">✅ 对纹检查</button>' +
       '<button class="np-btn" id="npBtnFilter" title="只排部分板件：按材质/厚度等条件筛选，被排除的板件不进排版、不进SAW、不打印标签（打包不受影响）">🎯 筛选板件</button>' +
-      '<input id="npSearch" placeholder="🔍 件名/编号，回车定位" title="M1-40：按板件名称或编号搜索，回车跳到所在大板并高亮；再按回车跳下一个命中" style="width:170px;padding:5px 8px;border:1px solid #d9dfe6;border-radius:5px;font-size:13px">' +
-      '<button class="np-btn" id="npBtnParams">参数设置</button>' +
-      '<button class="np-btn" id="npBtnExportExcel">导出锯切清单Excel</button>' +
+      '<button class="np-btn" id="npBtnCncCsv" title="M1-39：把「雕刻机」大板上的板件导出为雕刻机优化开料清单（cnc-csv 原格式，行数据与原始表逐字节一致）。先把大板用「设备」按钮标好归属">⬇ 雕刻机清单</button>' +
+      '<button class="np-btn" id="npBtnSave">保存到云端</button>' +
+      '<button class="np-btn" id="npBtnDownloadAll">一键下载全部</button>' +
+      '<div class="np-more" id="npMoreWrap">' +
+      '<button class="np-btn" id="npBtnMore">更多工具 ▾</button>' +
+      '<div class="np-more-menu" id="npMoreMenu">' +
       '<button class="np-btn" id="npBtnPrintLayout">打印排版图</button>' +
       '<button class="np-btn" id="npBtnPrintLabels">打印标签</button>' +
       '<button class="np-btn" id="npBtnRemIn" title="把已排版大板剩下的可用余料登记入库（自动算好候选尺寸），供下一个订单排版选用">📦 余料入库</button>' +
-      '<button class="np-btn" id="npBtnSaw">导出豪德SAW包</button>' +
-      '<button class="np-btn" id="npBtnCncCsv" title="M1-39：把「雕刻机」大板上的板件导出为雕刻机优化开料清单（cnc-csv 原格式，行数据与原始表逐字节一致）。先把大板用「设备」按钮标好归属">⬇ 雕刻机清单</button>' +
-      '<button class="np-btn pri" id="npBtnDownloadAll">一键下载全部</button>' +
-      '<button class="np-btn" id="npBtnSave">保存到云端</button>' +
-      '<button class="np-btn" id="npBtnVerify" title="M1-53 数据完整性校验（只读不改数据）：条码唯一/板件守恒/幽灵件/清单行丢失/清单去向与实际排版一致性——这是拿去开料的数据，多重身份都要对得上">✓ 数据校验</button>' +
       '<button class="np-btn" id="npBtnSnap" title="M1-40 第二批：每次「排版/一键排版全部/重排本板/锯台序归一/改规格」前会自动存一份布局快照（保留最近 3 帧，随项目存云端）。手动调整被重排覆盖时，点这里一键找回">⟲ 恢复布局</button>' +
       '<button class="np-btn" id="npBtnOpen" title="导入单机版排版工具导出的项目 json（应急/迁移用）">打开项目文件</button>' +
-      '<span class="np-cloud" id="npCloud">☁ 未保存</span>' +
-      '<div class="np-stats" id="npStats" style="flex-basis:100%"></div>' +
+      '</div></div>' +
+      '</div>' +
       '</div>' +
       '<div class="np-route-banner" id="npRouteBanner" style="display:none"></div>' +
       '<div class="np-layout">' +
@@ -2116,6 +2124,17 @@
   }
 
   function bindToolbar() {
+    /* M1-85 低频工具收进「更多工具」下拉；用 addEventListener 不影响各按钮原有 onclick */
+    const moreBtn = $('npBtnMore'), moreMenu = $('npMoreMenu');
+    if (moreBtn && moreMenu) {
+      moreBtn.onclick = e => {
+        e.stopPropagation();
+        const open = moreMenu.classList.toggle('on');
+        moreBtn.textContent = open ? '更多工具 ▴' : '更多工具 ▾';
+      };
+      moreMenu.addEventListener('click', e => { e.stopPropagation(); moreMenu.classList.remove('on'); moreBtn.textContent = '更多工具 ▾'; });
+      document.addEventListener('click', () => { moreMenu.classList.remove('on'); moreBtn.textContent = '更多工具 ▾'; });
+    }
     $('npBtnImport').onclick = async function () {
       if (order.source === 'manual') {
         if (state.groups.length && !confirm('重新载入板件明细会按当前明细重建分组（手动排版结果会清空，云端会存新版本）。确定？')) return;

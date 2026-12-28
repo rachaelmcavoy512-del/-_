@@ -55,8 +55,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     '主内容区居中收窄 + 开料排版选单页右侧操作列固定');
   ok(css.includes('.od-cut-remind') && css.includes('.od-ready-tbl .od-ready-addr') && css.includes('.od-ready-tbl .od-reason { color: #5d6b7c; font-size: 11px; min-width: 260px;'),
     '醒目开料提醒、地址省略号、排活依据加宽样式齐备');
-  ok(appSrc.includes("data-k=\"rmd\">⚠️ 开料提醒") && !appSrc.includes('<th data-k="src">来源</th>'),
-    '订单管理与开料排版两表均去「来源」列、加「⚠️ 开料提醒」列');
+  ok(appSrc.includes('data-k="addr">地址 / 开料提醒') && appSrc.includes('data-k="oname">订单名 / 开料提醒')
+    && !appSrc.includes('<th data-k="src">来源</th>'),
+    '两表均去「来源」列，提醒分别并入订单管理地址列与开料排版订单名列');
   ok(appSrc.includes("remark: ''") && !cvSrc.includes("remark: '清单转换一键导入'"),
     '设计师一键导入不再写「清单转换一键导入」占位备注');
   ok(!!ver && parseInt(ver.split('m')[1], 10) >= 146 && idx.includes('/js/lib/sawexport.js?v=' + ver),
@@ -98,11 +99,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await sleep(40);
 
   const hd = Array.from(document.querySelectorAll('#od-tbl thead th')).map(th => th.textContent.trim());
-  ok(hd.includes('⚠️ 开料提醒') && !hd.includes('来源'), '订单列表表头去来源、含开料提醒');
+  ok(hd.includes('地址 / 开料提醒') && !hd.includes('来源') && hd.length === 10, '订单列表 10 列：去来源、提醒并入地址列');
   const row1 = document.querySelector('#od-tbl tbody tr[data-id="1"]');
-  ok(row1.children[1].textContent.includes('台面需对纹拼板') && row1.children[0].textContent.includes('补单'),
-    '开料提醒醒目显示，补单标签并入订单号不丢信息');
-  ok(row1.children[10].classList.contains('od-ops-cell') && row1.querySelectorAll('a[data-act=route],a[data-act=open]').length === 2,
+  ok(row1.children[2].querySelector('.od-addr-remind').textContent.includes('台面需对纹拼板')
+    && row1.children[2].querySelector('.od-addr-line').textContent.includes('很长的地址')
+    && row1.children[0].textContent.includes('补单'),
+    '地址列两行：上行地址、下行醒目开料提醒，补单标签并入订单号不丢信息');
+  ok(row1.children[9].classList.contains('od-ops-cell') && row1.querySelectorAll('a[data-act=route],a[data-act=open]').length === 2,
     '固定操作列两按钮竖排（定产线/详情）');
   ok(!document.getElementById('od-list-body').classList.contains('od-fold-hidden')
     && !document.getElementById('od-ready-body').classList.contains('od-fold-hidden'),

@@ -17,8 +17,8 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 async function main() {
   /* ---------- 1. CSS 规则核验 ---------- */
   const css = read('public/css/style.css');
-  ok(css.includes('#od-tbl td:nth-child(4) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }'),
-    '订单表地址列：单行省略号截断，不再溢出压住设计师列');
+  ok(css.includes('#od-tbl td:nth-child(3) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }'),
+    '订单表地址列（第3列）：单行省略号截断，不再溢出压住设计师列');
   ok(!css.includes('#od-tbl td:nth-child(1), #od-tbl td:nth-child(4), #ns-tbl td:nth-child(1), #ns-tbl td:nth-child(2)'),
     '旧的无截断 nowrap 规则已移除（地址列不再原样裸奔）');
   ok(css.includes('#od-tbl thead th:last-child, #od-tbl tbody td:not([colspan]):last-child { position: sticky; right: 0; }'),

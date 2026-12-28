@@ -998,7 +998,7 @@
   }
 
   /* ---------------- 订单管理 ---------------- */
-  const OD_COLW_KEY = 'fms_od_colw', OD_SIZE_KEY = 'fms_od_pagesize', OD_DES_KEY = 'fms_od_designers';
+  const OD_COLW_KEY = 'fms_od_colw_v2', OD_SIZE_KEY = 'fms_od_pagesize', OD_DES_KEY = 'fms_od_designers';   /* M1-85 列结构改版，独立新键避免旧列宽错配 */
   function odSavedColw() { try { return JSON.parse(localStorage.getItem(OD_COLW_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function odDesigners() { try { const a = JSON.parse(localStorage.getItem(OD_DES_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
   function odDesignersSave(a) { try { localStorage.setItem(OD_DES_KEY, JSON.stringify(a)); } catch (e) { } }
@@ -1108,12 +1108,12 @@
       '<div class="card"><div class="info-bar">列宽在表头右缘拖拽调整，自动保存；右侧「操作」列固定不动，地址悬停可看全文。</div>' +
       '<div id="od-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">' +
       '<table class="tbl" id="od-tbl" style="min-width:1360px"><thead><tr>' +
-      '<th data-k="no">订单号</th><th data-k="rmd">⚠️ 开料提醒</th><th data-k="cus">客户</th><th data-k="addr">地址</th>' +
+      '<th data-k="no">订单号</th><th data-k="cus">客户</th><th data-k="addr">地址 / 开料提醒</th>' +
       '<th data-k="dsg">设计师</th><th data-k="st">状态</th>' +
       '<th data-k="due" class="od-sortable" title="点击按交期排序（无交期排最后）"><span id="od-due-arrow">↕</span> 交期</th>' +
       '<th data-k="line">产线 / 开料</th>' +
       '<th data-k="area">总面积</th><th data-k="time">更新时间</th><th data-k="ops">操作</th>' +
-      '</tr></thead><tbody><tr><td colspan="11">加载中…</td></tr></tbody></table></div>' +
+      '</tr></thead><tbody><tr><td colspan="10">加载中…</td></tr></tbody></table></div>' +
       '<div class="toolbar" id="od-pager" style="border-top:1px solid #f0f0f0;padding-top:8px"></div></div></div>';
     const sel = document.getElementById('od-status');
     sel.innerHTML = '<option value="">全部状态</option>' + ['已导入', '排版中', '已出料单', '生产中', '开料完成', '车间生产', '打包中', '已全部打包', '已发货', '已取消'].map(s => '<option>' + s + '</option>').join('');
@@ -1409,7 +1409,7 @@
       if (page > pages) page = pages;
       const slice = rows.slice((page - 1) * size, page * size);
       const tb = document.querySelector('#od-tbl tbody');
-      if (!rows.length) { tb.innerHTML = '<tr><td colspan="11" class="empty">' +
+      if (!rows.length) { tb.innerHTML = '<tr><td colspan="10" class="empty">' +
         (quickFilter === 'saw' || quickFilter === 'saw-pend' ? '🪚 电子锯暂无可下的订单' :
          quickFilter === 'saw-working' ? '🪚 电子锯暂无正在下的订单' :
          quickFilter === 'saw-wait' ? '🪚 电子锯暂无等大板的订单' :
@@ -1424,8 +1424,10 @@
         return '<tr data-id="' + o.id + '">' +
           '<td title="' + esc(o.order_no) + '"><b>' + esc(o.order_no) + '</b>' +
             (o.source === 'manual' ? ' <span class="tag orange">补单</span>' : '') + '</td>' +
-          '<td>' + odRemindHtml(o, ['admin', 'designer'].includes(me.role)) + '</td>' +
-          '<td title="' + esc(o.customer) + '">' + esc(o.customer) + '</td><td title="' + esc(o.address) + '">' + esc(o.address) + '</td>' +
+          '<td title="' + esc(o.customer) + '">' + esc(o.customer) + '</td>' +
+          '<td class="od-addr-cell"><div class="od-addr-line" title="' + esc(o.address) + '">' +
+            (o.address ? esc(o.address) : '<span class="hint">—</span>') + '</div>' +
+            '<div class="od-addr-remind">' + odRemindHtml(o, ['admin', 'designer'].includes(me.role)) + '</div></td>' +
           '<td>' + (o.designer ? esc(o.designer) : '<span class="hint">—</span>') +
             (canEditDesigner ? ' <a class="lnk" data-act="designer" title="修改设计师">✏️</a>' : '') + '</td>' +
           '<td><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span>' + odRowExtras(o, routeConfirmed) + '</td>' +
