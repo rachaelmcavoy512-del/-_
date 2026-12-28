@@ -56,14 +56,14 @@ async function main() {
 
   const wrap = document.getElementById('ns-wrap'), tbl = document.getElementById('ns-tbl');
   ok(!!wrap && wrap.style.overflowX === 'auto', '表格外包横向滚动容器（窗口窄/列宽大也不裁按钮）');
-  ok(!!tbl && tbl.style.minWidth === '1280px', '表格设定最小宽度，列不被挤压变形');
-  ok(tbl.querySelectorAll('thead th .col-grip').length === 9, '9 列列宽拖拽柄保留');
+  ok(!!tbl && tbl.style.minWidth === '1100px', '表格最小宽度 1100px，车间表不挤压变形');
+  ok(tbl.querySelectorAll('thead th .col-grip').length === 8, '8 列列宽拖拽柄保留（提醒并入订单名下方）');
   const ops = tbl.querySelector('tr[data-id="1"] .ns-ops');
-  ok(!!ops && ops.style.whiteSpace === 'nowrap' && ops.querySelectorAll(':scope > div').length === 2,
-    '操作列分两行：上排进入排版/详情，下排两个完成按钮');
+  ok(!!ops && !!ops.querySelector('a.ns-go') && !ops.querySelector('a[data-act=detail]'),
+    '操作列瘦身为「进入排版」主按钮，「详情」移到订单号');
   const mark = ops.querySelector('.ns-mark-btns');
-  ok(!!mark && mark.style.whiteSpace === 'nowrap' && mark.querySelectorAll('button').length === 2,
-    '下排两按钮同行不换行（电子锯完成 + 雕刻机完成）');
+  ok(!!mark && mark.querySelectorAll('button').length === 2,
+    '完成按钮改小号描边竖排（电子锯完成 + 雕刻机完成）');
   ok(tbl.querySelector('tr[data-id="1"] button[data-act=sawdone]') && tbl.querySelector('tr[data-id="1"] button[data-act=cncdone]'),
     '双完成按钮仍完整存在（权限与密码逻辑不变）');
 
@@ -92,8 +92,8 @@ async function main() {
   for (const [val, want] of expect) {
     lineSel.value = val; lineSel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     await new Promise(r => setTimeout(r, 20));
-    /* M1-83 补单标签并入订单号单元格，取 <b> 中的纯订单号 */
-    const got = Array.prototype.map.call(document.querySelectorAll('#ns-tbl tbody tr[data-id] td:first-child b'), c => c.textContent.trim());
+    /* M1-84 订单号本身是可点进详情的链接 a.ns-no */
+    const got = Array.prototype.map.call(document.querySelectorAll('#ns-tbl tbody tr[data-id] a.ns-no'), c => c.textContent.trim());
     ok(got.join(',') === want.join(','), '产线筛选「' + (val || '全部产线') + '」→ ' + want.join('、'));
   }
   /* 关键词 + 产线叠加 */

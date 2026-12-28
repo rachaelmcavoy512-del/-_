@@ -800,22 +800,22 @@
   }
 
   /* 排版入口：选订单进入排版（订单号/订单名/客户搜索 + 分页 + 每页条数 + 列宽拖拽自动保存） */
-  const NS_COLW_KEY = 'fms_ns_colw', NS_SIZE_KEY = 'fms_ns_pagesize';
+  const NS_COLW_KEY = 'fms_ns_colw_v2', NS_SIZE_KEY = 'fms_ns_pagesize';   /* M1-84 列结构改版，独立新键避免旧列宽错配 */
   function nsSavedColw() { try { return JSON.parse(localStorage.getItem(NS_COLW_KEY) || '{}') || {}; } catch (e) { return {}; } }
   async function renderNestingPicker(main) {
     main.innerHTML = '<h2>🔨 开料排版</h2>' +
-      '<div class="card"><p class="hint">选择一个订单进入排版。项目保存在服务端：任何电脑打开同一订单，都能接着上次的进度排。勾选「已开料」后这里会显示各材质大板的开料进度（点「明细」展开）。电子锯 / 雕刻机开完后在右侧操作列各自点「指定完成」，需输入对应产线密码，防止互相误点。</p></div>' +
+      '<div class="card"><p class="hint">选订单 → 进入排版；勾选「已开料」自动存进度，电子锯 / 雕刻机开完后在右侧点「指定完成」（需产线密码）。</p></div>' +
       '<div class="card"><div class="toolbar">' +
       '<input id="ns-kw" placeholder="搜订单号/订单名/客户" style="width:240px">' +
       '<select id="ns-line"><option value="">全部产线</option><option value="split">✂ 分线</option><option value="saw">仅电子锯</option><option value="cnc">仅雕刻机</option><option value="none">未分流</option></select>' +
       '<button class="btn" id="ns-refresh">🔍 查询</button>' +
-      '<span class="hint">列宽可拖 · 右侧「操作」列固定 · 开料提醒醒目显示</span>' +
+      '<span class="hint">点订单号进详情 · 右侧「操作」列固定 · 开料提醒在订单名下方</span>' +
       '</div>' +
       '<div id="ns-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">' +
-      '<table class="tbl" id="ns-tbl" style="min-width:1280px"><thead><tr>' +
-      '<th data-k="no">订单号</th><th data-k="oname">订单名</th><th data-k="rmd">⚠️ 开料提醒</th><th data-k="cust">客户</th><th data-k="st">状态</th>' +
+      '<table class="tbl" id="ns-tbl" style="min-width:1100px"><thead><tr>' +
+      '<th data-k="no">订单号</th><th data-k="oname">订单名 / 开料提醒</th><th data-k="cust">客户</th><th data-k="st">状态</th>' +
       '<th data-k="line">产线 / 开料</th><th data-k="cut">开料进度</th><th data-k="proj">排版项目</th><th data-k="ops">操作</th>' +
-      '</tr></thead><tbody><tr><td colspan="9">加载中…</td></tr></tbody></table></div>' +
+      '</tr></thead><tbody><tr><td colspan="8">加载中…</td></tr></tbody></table></div>' +
       '<div class="toolbar" id="ns-pager" style="border-top:1px solid #f0f0f0;padding-top:8px"></div></div>';
 
     let orders = [], page = 1, size = parseInt(localStorage.getItem(NS_SIZE_KEY) || '20', 10) || 20;
@@ -887,40 +887,40 @@
       if (page > pages) page = pages;
       const slice = rows.slice((page - 1) * size, page * size);
       const tb = document.querySelector('#ns-tbl tbody');
-      if (!rows.length) { tb.innerHTML = '<tr><td colspan="9" class="empty">' + (orders.length ? '没有匹配的订单 — 换个关键词试试' : '没有订单 — 先到「订单管理」导入清单或建补单') + '</td></tr>'; }
+      if (!rows.length) { tb.innerHTML = '<tr><td colspan="8" class="empty">' + (orders.length ? '没有匹配的订单 — 换个关键词试试' : '没有订单 — 先到「订单管理」导入清单或建补单') + '</td></tr>'; }
       else tb.innerHTML = slice.map(o => {
         const L = lineInfo(o);
         const canMark = ['admin', 'workshop'].includes(me.role);
         const sawBtn = (canMark && L.saw > 0)
-          ? ' <button class="btn sm ' + (o.saw_done ? '' : 'primary') + '" data-act="sawdone" title="' +
+          ? '<button class="btn sm ns-mark" data-act="sawdone" title="' +
             (o.saw_done ? '取消电子锯已完成标记（需电子锯密码）' : '标记电子锯指定完成（需电子锯密码）') + '">' +
-            (o.saw_done ? '↺ 取消电子锯' : '🪚 电子锯完成') + '</button>'
+            (o.saw_done ? '↺ 取消锯' : '电子锯完成') + '</button>'
           : '';
         const cncBtn = (canMark && L.cnc > 0)
-          ? ' <button class="btn sm ' + (o.cnc_cut ? '' : 'primary') + '" data-act="cncdone" title="' +
+          ? '<button class="btn sm ns-mark" data-act="cncdone" title="' +
             (o.cnc_cut ? '取消雕刻机已完成标记（需雕刻机密码）' : '标记雕刻机指定完成（需雕刻机密码）') + '">' +
-            (o.cnc_cut ? '↺ 取消雕刻机' : '🪛 雕刻机完成') + '</button>'
+            (o.cnc_cut ? '↺ 取消雕' : '雕刻机完成') + '</button>'
           : '';
         return '<tr data-id="' + o.id + '">' +
-          '<td><b>' + esc(o.order_no) + '</b>' + (o.source === 'manual' ? ' <span class="tag orange">补单</span>' : '') + '</td>' +
-          '<td title="' + esc(orderNameOf(o)) + '">' + (orderNameOf(o) ? esc(orderNameOf(o)) : '<span class="hint">—</span>') + '</td>' +
-          '<td>' + odRemindHtml(o, ['admin', 'designer'].includes(me.role)) + '</td>' +
-          '<td>' + esc(o.customer) + '</td>' +
+          '<td title="' + esc(o.order_no) + '"><a class="lnk ns-no" data-act="detail">' + esc(o.order_no) + '</a>' +
+            (o.source === 'manual' ? ' <span class="tag orange">补单</span>' : '') + '</td>' +
+          '<td class="ns-name-cell"><div class="ns-name-line" title="' + esc(orderNameOf(o)) + '">' +
+            (orderNameOf(o) ? esc(orderNameOf(o)) : '<span class="hint">—</span>') + '</div>' +
+            '<div class="ns-remind-line">' + odRemindHtml(o, ['admin', 'designer'].includes(me.role)) + '</div></td>' +
+          '<td title="' + esc(o.customer) + '">' + esc(o.customer) + '</td>' +
           '<td><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span></td>' +
           '<td class="ns-line">' + lineCell(o) + '</td>' +
           '<td class="ns-cut">' + cutCellCompact(o) + '</td>' +
           '<td class="ns-proj">…</td>' +
-          '<td class="ns-ops" style="white-space:nowrap">' +
-            '<div style="display:flex;gap:8px;align-items:center;white-space:nowrap">' +
-              '<a class="lnk" data-act="nest">进入排版</a> <a class="lnk" data-act="detail">详情</a>' +
-            '</div>' +
-            ((sawBtn || cncBtn) ? '<div class="ns-mark-btns" style="display:flex;gap:4px;align-items:center;margin-top:5px;white-space:nowrap">' + sawBtn + cncBtn + '</div>' : '') +
+          '<td class="ns-ops">' +
+            '<a class="lnk ns-go" data-act="nest">进入排版</a>' +
+            ((sawBtn || cncBtn) ? '<div class="ns-mark-btns">' + sawBtn + cncBtn + '</div>' : '') +
           '</td></tr>';
       }).join('');
       tb.querySelectorAll('[data-act=remind]').forEach(a => {
         a.onclick = () => {
           const o = orders.find(x => x.id === parseInt(a.closest('tr').getAttribute('data-id'), 10));
-          if (o) odRemindDialog(o, renderPage);
+          if (o) odRemindDialog(o, () => load());
         };
       });
       /* M1-53 开料进度明细 → 大字弹窗（原 inline 小字展开已废弃） */
@@ -1075,9 +1075,10 @@
       const err = dlg.querySelector('#od-rm-err');
       try {
         await api('/api/orders/' + o.id, { method: 'PUT', json: { remark: val } });
+        o.remark = val;   /* M1-84：同步内存中的订单对象，避免当前页重绘仍显示旧「＋ 提醒」 */
         dlg.remove(); toast('开料提醒已保存');
         if (onSaved) onSaved();
-      } catch (e) { err.textContent = e.message; }
+      } catch (e) { err.textContent = '保存失败：' + e.message; }
     };
     dlg.querySelector('#od-rm-inp').focus();
   }
@@ -1438,7 +1439,7 @@
       tb.querySelectorAll('[data-act=remind]').forEach(a => {
         a.onclick = () => {
           const o = orders.find(x => x.id === parseInt(a.closest('tr').getAttribute('data-id'), 10));
-          if (o) odRemindDialog(o, renderPage);
+          if (o) odRemindDialog(o, () => load());
         };
       });
       tb.querySelectorAll('a[data-act=open]').forEach(a => {

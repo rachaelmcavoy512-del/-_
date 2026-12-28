@@ -183,19 +183,39 @@ input, select, button { font-family: inherit; font-size: 14px; }
 #od-tbl tbody tr:nth-child(even) td:not([colspan]):last-child { background: #fbfcfe; }
 #od-tbl tbody tr:hover td:not([colspan]):last-child { background: #f0f6ff; }
 
-/* M1-83 开料排版选单页「操作」列同样固定右侧（原只有订单管理冻结） */
-#ns-tbl { border-collapse: separate; border-spacing: 0; }
+/* M1-83/84 开料排版选单页：车间作业表——固定列宽不压字、右侧操作列瘦身固定 */
+#ns-wrap { padding-bottom: 10px; }
+#ns-tbl { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%; min-width: 1100px; }
+#ns-tbl th:nth-child(1) { width: 150px; }
+#ns-tbl th:nth-child(2) { width: 230px; }
+#ns-tbl th:nth-child(3) { width: 80px; }
+#ns-tbl th:nth-child(4) { width: 85px; }
+#ns-tbl th:nth-child(5) { width: 160px; }
+#ns-tbl th:nth-child(6) { width: 180px; }
+#ns-tbl th:nth-child(7) { width: 95px; }
+#ns-tbl th:nth-child(8) { width: 120px; }
+#ns-tbl th, #ns-tbl td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ns-tbl td.ns-name-cell { white-space: normal; }
+#ns-tbl .ns-name-line, #ns-tbl .ns-remind-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ns-tbl .ns-remind-line .od-cut-remind { max-width: 100%; font-size: 11px; padding: 1px 5px; }
+#ns-tbl .ns-no { font-weight: 600; }
 #ns-tbl thead th:last-child, #ns-tbl tbody td:not([colspan]):last-child { position: sticky; right: 0; }
-#ns-tbl thead th:last-child { z-index: 5; background: #f8fafc; box-shadow: -1px 0 0 #e8eef2, -8px 0 8px -8px rgba(7,23,41,.22); }
-#ns-tbl tbody td:not([colspan]):last-child { z-index: 2; background: #fff; box-shadow: -8px 0 8px -8px rgba(7,23,41,.22); }
+#ns-tbl thead th:last-child { z-index: 5; background: #f8fafc; box-shadow: -1px 0 0 #e8eef2; }
+#ns-tbl tbody td:not([colspan]):last-child { z-index: 2; background: #fff; box-shadow: -1px 0 0 #e8eef2; }
 #ns-tbl tbody tr:nth-child(even) td:not([colspan]):last-child { background: #fbfcfe; }
 #ns-tbl tbody tr:hover td:not([colspan]):last-child { background: #f0f6ff; }
+#ns-tbl td.ns-ops { white-space: nowrap; }
+#ns-tbl td.ns-ops a.ns-go { display: inline-block; padding: 3px 9px; border: 1px solid var(--accent);
+  border-radius: 5px; color: var(--accent); background: #f5f9ff; }
+#ns-tbl .ns-mark-btns { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+#ns-tbl .ns-mark-btns .btn.ns-mark { padding: 2px 6px; font-size: 11px; font-weight: normal;
+  background: #fff; color: #ad6800; border-color: #ffe58f; box-shadow: none; }
 #od-tbl td.od-ops-cell { white-space: nowrap; }
 #od-tbl td.od-ops-cell a.lnk { display: block; margin: 0 0 4px; text-align: center; padding: 3px 8px; }
 #od-tbl td.od-ops-cell a.lnk:last-child { margin-bottom: 0; }
 
 /* M1-83 醒目「开料提醒」+ 展开/收起按钮 */
-.od-cut-remind { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.od-cut-remind { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: #fff4e6; color: #d46b08; border: 1px solid #ffd591; border-radius: 4px; padding: 2px 7px;
   font-size: 12px; font-weight: 600; cursor: pointer; vertical-align: middle; }
 .od-cut-remind:hover { background: #ffe7ba; border-color: #ffa940; }

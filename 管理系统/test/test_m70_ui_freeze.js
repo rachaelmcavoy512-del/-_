@@ -131,7 +131,7 @@ async function main() {
     'app.js 两处列宽拖拽：sticky 表头不再被行内 relative 覆盖（订单表「操作」表头/排版选单表头都钉得住）');
   ok((pkSrc2.match(new RegExp(gripGuard.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length === 2,
     'packing-page.js 两处列宽拖拽：选单表/板件管理表头吸顶同样修复');
-  ok(appSrc2.includes('\'<td title="\' + esc(orderNameOf(o)) + \'">\'') && pkSrc2.includes('\'<td title="\' + esc(orderNameOf(o)) + \'">\''),
+  ok(appSrc2.includes('class="ns-name-line" title="\' + esc(orderNameOf(o)) + \'">\'') && pkSrc2.includes('\'<td title="\' + esc(orderNameOf(o)) + \'">\''),
     '开料排版/分拣打包「订单名」列悬停看全文（title 已加）');
   ok(css.includes('#pk-tbl td:nth-child(2), #ns-tbl td:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }'),
     '两模块订单名列单行省略号截断（不越界）');

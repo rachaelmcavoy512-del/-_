@@ -184,7 +184,7 @@ async function pagePart() {
   await openNesting();
   const nsTbl = () => document.querySelector('#ns-tbl');
   ok(!!nsTbl() && nsTbl().textContent.includes('产线 / 开料'), '「开料排版」选单页新增「产线 / 开料」列');
-  ok(nsTbl().querySelectorAll('thead th .col-grip').length === 9, '表头 9 列均可拖拽调宽');
+  ok(nsTbl().querySelectorAll('thead th .col-grip').length === 8, '表头 8 列均可拖拽调宽（M1-84 车间作业表精简）');
   const lineTxt = nsTbl().querySelector('tr[data-id="1"] .ns-line').textContent;
   ok(lineTxt.includes('✂ 分线') && lineTxt.includes('电子锯 20 块 · 已开 8/19 张 · ☐未完成') && lineTxt.includes('雕刻机 10 块 · ☐未开'),
     '产线列与订单管理同口径：分线 + 电子锯/雕刻机完成状态');
@@ -202,8 +202,8 @@ async function pagePart() {
   ok(calls.some(c => c[0] === '/api/orders/1/saw-done' && c[1].done === true && c[1].password === 'saw888'),
     '电子锯完成提交 /api/orders/1/saw-done 且带密码');
   ok(document.querySelector('#ns-tbl tr[data-id="1"] .ns-line').textContent.includes('电子锯 20 块 · 已开 8/19 张 · ✔已完成')
-    && nsTbl().querySelector('button[data-act=sawdone]').textContent.includes('取消电子锯'),
-    '完成后产线列显示 ✔已完成、按钮变为「↺ 取消电子锯」');
+    && nsTbl().querySelector('button[data-act=sawdone]').textContent.includes('取消锯'),
+    '完成后产线列显示 ✔已完成、按钮变为「↺ 取消锯」');
 
   /* 点雕刻机完成 → 弹雕刻机密码框 → 提交 cnc-cut */
   document.querySelector('#ns-tbl button[data-act=cncdone]').click();
