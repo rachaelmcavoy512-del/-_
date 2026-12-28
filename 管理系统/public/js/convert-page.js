@@ -15,7 +15,7 @@
     overrides: new Map(),          // 手动改判：ri(板件行号) → catId（与 V5 manual 同款；改规则重排后保留，换文件清空）
     filter: { route: '全部', kw: '' },
     cols: null, colFilters: {}, _dragCol: null, _cfTimer: null,
-    supplementOrder: null };       // M1-60：为补单调整产线时 = {id, order_no, csvText, csvName, onApplied}
+    supplementOrder: null };       // M1-60 补单产线调整 / M1-81 普通订单定产线：{id, order_no, csvText, csvName, onApplied, mode:'route'}
 
   function $(id) { return state.root ? state.root.querySelector('#' + id) : null; }
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -50,10 +50,13 @@
     /* 每次进入清单转换页，清空上次残留的逐列筛选条件（不存盘、不留旧值） */
     clearTimeout(state._cfTimer);
     state.colFilters = {}; state.filter = { route: '全部', kw: '' };
-    main.innerHTML = '<h2>📄 清单转换' + (state.supplementOrder ? ' · 补单产线调整' : '') + '</h2>' +
+    const isRoute = !!(state.supplementOrder && state.supplementOrder.mode === 'route');
+    main.innerHTML = '<h2>📄 清单转换' + (state.supplementOrder ? (isRoute ? ' · 订单定产线' : ' · 补单产线调整') : '') + '</h2>' +
       '<div class="card"><p class="hint">' +
       (state.supplementOrder
-        ? '正在为补单 <b>' + esc(state.supplementOrder.order_no) + '</b> 调整产线：改好去向（单块下拉 / 勾选批量改）后点「📥 应用到此补单」，即按新去向重生成标准清单与分流 CSV。之后进排版按提示重新导入即可。'
+        ? (isRoute
+          ? '正在为订单 <b>' + esc(state.supplementOrder.order_no) + '</b> 定产线：按默认规则分好的去向可逐块改或勾选批量改，改好后点「✅ 确认定线」，即把最终去向回写进标准清单与分流 CSV 并记下定线标记。之后进排版按提示重新导入即可；原始清单与 AI 工具生成的报价单/生产单不受影响。'
+          : '正在为补单 <b>' + esc(state.supplementOrder.order_no) + '</b> 调整产线：改好去向（单块下拉 / 勾选批量改）后点「📥 应用到此补单」，即按新去向重生成标准清单与分流 CSV。之后进排版按提示重新导入即可。')
         : '把拆单系统新导出的<b>样表 CSV</b> 转换成系统可导入的标准清单（开料长度/开料宽度自动算好），并按规则把板件分流：<b>电子锯</b>（随订单导入、开料排版出 SAW）与<b>雕刻机</b>（导出原格式 CSV 拿到雕刻机系统）。打包不受分流影响——订单导入的是全量清单。规则由管理员在此页编辑保存。') +
       '</p></div>' +
       '<div class="card"><div class="toolbar">' +
@@ -192,7 +195,9 @@
   /* 下载/导入按钮区（renderResult 与手动改判后 refreshStatLine 共用） */
   function buildDlBar(r) {
     return '<button class="btn primary" id="cv-dl-full">⬇ 下载标准清单（导入系统用）</button>' +
-      '<button class="btn primary" id="cv-import-order">' + (state.supplementOrder ? '📥 应用到此补单' : '📥 一键导入订单管理') + '</button>' +
+      '<button class="btn primary" id="cv-import-order">' + (state.supplementOrder
+        ? (state.supplementOrder.mode === 'route' ? '✅ 确认定线' : '📥 应用到此补单')
+        : '📥 一键导入订单管理') + '</button>' +
       Object.keys(r.cncText).map(name => '<button class="btn" data-cnc="' + esc(name) + '">⬇ 下载' + esc(name) + '清单（原格式）</button>').join('');
   }
   function bindDlBar(bar, r) {
@@ -216,24 +221,31 @@
     const first = r.recs[0];
     if (!first) { toast('没有可导入的板件', 1); return; }
     const btn = document.getElementById('cv-import-order');
-    const label = state.supplementOrder ? '📥 应用到此补单' : '📥 一键导入订单管理';
-    /* M1-60 补单产线调整：直接挂到该补单，不新建订单、不触发覆盖密码 */
+    const isRoute = !!(state.supplementOrder && state.supplementOrder.mode === 'route');
+    const label = state.supplementOrder ? (isRoute ? '✅ 确认定线' : '📥 应用到此补单') : '📥 一键导入订单管理';
+    /* M1-60 补单产线调整 / M1-81 订单定产线：直接挂到该订单，不新建订单、不触发覆盖密码 */
     if (state.supplementOrder) {
       try {
-        btn.disabled = true; btn.textContent = '⏳ 应用中…';
+        btn.disabled = true; btn.textContent = isRoute ? '⏳ 定线中…' : '⏳ 应用中…';
         const sup = state.supplementOrder;
         const wb = window.ConvertEngine.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
         await rawUpload(sup.id, sup.order_no + '_标准清单.xlsx', 'checklist', window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), '', false);
-        await rawUpload(sup.id, state.csvName, 'csv-src', window.__gbkEncode ? window.__gbkEncode(state.csvText) : new TextEncoder().encode(state.csvText), '', false);
+        /* M1-81 定线不重传 csv-src：原始清单保持设计师导入时原件，AI 工具报价单/生产单不受影响 */
+        if (!isRoute) await rawUpload(sup.id, state.csvName, 'csv-src', window.__gbkEncode ? window.__gbkEncode(state.csvText) : new TextEncoder().encode(state.csvText), '', false);
         for (const name of Object.keys(r.cncText)) {
           const bytes = window.__gbkEncode ? window.__gbkEncode(r.cncText[name]) : new TextEncoder().encode(r.cncText[name]);
           await rawUpload(sup.id, sup.order_no + '_' + name + '.csv', 'cnc-csv', bytes, '', false);
         }
         const st = window.ConvertEngine.computeAreaStats(r.fullAoa);
         if (st && st.total.n) { try { await api('/api/orders/' + sup.id + '/area-stats', { method: 'POST', json: { stats: st } }); } catch (e2) { } }
-        toast('✅ 已应用到补单「' + sup.order_no + '」：标准清单与分流 CSV 已更新，进排版时按提示重新导入');
+        if (isRoute) {
+          await api('/api/orders/' + sup.id + '/route-confirm', { method: 'POST' });
+          toast('✅ 订单「' + sup.order_no + '」已定线：标准清单与分流 CSV 已更新，进排版按提示重新导入');
+        } else {
+          toast('✅ 已应用到补单「' + sup.order_no + '」：标准清单与分流 CSV 已更新，进排版时按提示重新导入');
+        }
         if (sup.onApplied) sup.onApplied();
-      } catch (e) { toast('应用失败：' + e.message, 1); }
+      } catch (e) { toast((isRoute ? '定线失败：' : '应用失败：') + e.message, 1); }
       finally { btn.disabled = false; btn.textContent = label; }
       return;
     }

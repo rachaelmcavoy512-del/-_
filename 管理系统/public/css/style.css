@@ -128,6 +128,8 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .od-due.warn { color: #d4380d; font-weight: 600; }
 .od-wait { color: #d4380d; background: #fff2f0; padding: 0 5px; border-radius: 3px; }
 .od-log { color: #1677ff; }
+.od-route-done { color: #1a7f37; background: #eaf8ee; padding: 0 5px; border-radius: 3px; font-weight: 500; }
+.od-route-wait { color: #b45309; background: #fff7e6; padding: 0 5px; border-radius: 3px; font-weight: 500; }
 /* M1-74 独立交期列 + 可见「可下清单（建议优先级）」（纯显示层，不碰排版/导出样式） */
 #od-tbl th.od-sortable { cursor: pointer; user-select: none; }
 #od-tbl th.od-sortable:hover { color: var(--accent); background: #f5f9ff; }

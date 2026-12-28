@@ -1020,7 +1020,10 @@ route('GET', '/api/orders', {}, async (req, res, p, body, sess, url) => {
   /* order_name_src = 清单订单名（打包导入清单时写入 pack_meta），订单列表/排版选单直接显示 */
   const sql = 'SELECT o.*, (SELECT order_name_src FROM pack_meta WHERE order_id = o.id) AS order_name_src FROM orders o ' + (where.length ? 'WHERE ' + where.join(' AND ') : '') + ' ORDER BY o.id DESC LIMIT 500';
   const rows = DB.get().prepare(sql).all(...args);
-  json(res, 200, { orders: rows, statuses: ORDER_STATUSES });
+  const rcRow = DB.get().prepare("SELECT value FROM settings WHERE key = 'route_confirmed_orders'").get();
+  let confirmed = [];
+  try { confirmed = JSON.parse((rcRow && rcRow.value) || '[]'); if (!Array.isArray(confirmed)) confirmed = []; } catch (e) { }
+  json(res, 200, { orders: rows, statuses: ORDER_STATUSES, route_confirmed: confirmed });
 });
 route('POST', '/api/orders/import', {}, async (req, res, p, body, sess) => {
   const db = DB.get();
@@ -1091,6 +1094,25 @@ route('PUT', '/api/orders/:id', {}, async (req, res, p, body, sess) => {
   db.prepare('UPDATE orders SET ' + sets.join(', ') + ' WHERE id = ?').run(...args);
   DB.addAudit(sess.user_id, sess.username, 'order-update', '编辑订单 ' + o.order_no);
   json(res, 200, { ok: true });
+});
+/* M1-81 普通订单定产线确认：设计师一键导入后，由排版负责人在订单里调好产线并确认。
+   标记存 settings（服务端持久化、跨电脑、老库零表结构改动），不改订单状态枚举与看板统计口径。 */
+route('POST', '/api/orders/:id/route-confirm', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const hasCl = db.prepare("SELECT id FROM order_files WHERE order_id = ? AND kind = 'checklist' ORDER BY id DESC LIMIT 1").get(o.id);
+  if (!hasCl) return json(res, 400, { error: '该订单还没有标准清单，无法确认定线' });
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'route_confirmed_orders'").get();
+  let arr = [];
+  try { arr = JSON.parse((row && row.value) || '[]'); if (!Array.isArray(arr)) arr = []; } catch (e) { }
+  if (!arr.includes(o.id)) {
+    arr.push(o.id);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('route_confirmed_orders', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(JSON.stringify(arr));
+  }
+  DB.addAudit(sess.user_id, sess.username, 'order-route-confirm', o.order_no + ' 确认产线定线');
+  json(res, 200, { ok: true, route_confirmed: arr });
 });
 /* M1-62 订单列表直接改设计师：按管理员在「⚙️ 系统设置」勾选的角色白名单校验 */
 route('POST', '/api/orders/:id/designer', {}, async (req, res, p, body, sess) => {

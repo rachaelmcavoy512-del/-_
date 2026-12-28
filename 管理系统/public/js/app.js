@@ -321,9 +321,15 @@
     return '<span class="od-due-badge ' + d.cls + '"' + (d.tip ? ' title="' + esc(d.tip) + '"' : '') + '>' +
       esc(d.text) + (d.tip ? '<small>' + esc(d.tip) + '</small>' : '') + '</span>';
   }
-  /* M1-73 订单列表状态列下方的排产小标：等大板材质 / 车间调整留痕（交期已独立成列） */
-  function odRowExtras(o) {
+  /* M1-73 订单列表状态列下方的排产小标：等大板材质 / 车间调整留痕（交期已独立成列）
+     M1-81 加定线标记：已定线=设计师导入后已由排版负责人确认产线；待定线=仅新导入/排版中且未确认 */
+  function odRowExtras(o, routeConfirmed) {
     const parts = [];
+    if (routeConfirmed && routeConfirmed.includes(o.id)) {
+      parts.push('<span class="od-route-done" title="产线已由排版负责人确认，可进入开料排版">✅ 已定线</span>');
+    } else if (['已导入', '排版中'].includes(o.status)) {
+      parts.push('<span class="od-route-wait" title="设计师已导入，产线尚未确认，请先定产线再排版">⏳ 待定线</span>');
+    }
     const mats = {};
     for (const kind of ['saw', 'cnc']) {
       const s = odRouteStat(o, kind);
@@ -1029,7 +1035,7 @@
     const canDetail = ['admin', 'designer', 'sales'].includes(me.role);   // M1-61 详情权限：车间/打包不可进
     let canEditDesigner = false;
     try { const dr = await api('/api/settings/designer-roles'); canEditDesigner = (dr.roles || []).includes(me.role); } catch (e) { }
-    let orders = [], page = 1, quickFilter = null, dueSort = null, size = parseInt(localStorage.getItem(OD_SIZE_KEY) || '10', 10) || 10;
+    let orders = [], routeConfirmed = [], page = 1, quickFilter = null, dueSort = null, size = parseInt(localStorage.getItem(OD_SIZE_KEY) || '10', 10) || 10;
     if (![10, 20, 50, 100].includes(size)) size = 10;
 
     /* 概览统计卡：电子锯/雕刻机已开与剩余 + 未开完/已开完筛选按钮，点击卡片/按钮筛选对应订单 */
@@ -1323,15 +1329,19 @@
           '<td title="' + esc(o.customer) + '">' + esc(o.customer) + '</td><td title="' + esc(o.address) + '">' + esc(o.address) + '</td>' +
           '<td>' + (o.designer ? esc(o.designer) : '<span class="hint">—</span>') +
             (canEditDesigner ? ' <a class="lnk" data-act="designer" title="修改设计师">✏️</a>' : '') + '</td>' +
-          '<td><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span>' + odRowExtras(o) + '</td>' +
+          '<td><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span>' + odRowExtras(o, routeConfirmed) + '</td>' +
           '<td>' + odDueCell(o) + '</td>' +
           '<td>' + lineCell(o) + '</td>' +
           '<td>' + areaCell(o) + '</td>' +
           '<td>' + fmtTime(o.status_at) + '</td>' +
-          '<td style="white-space:nowrap">' + (canDetail ? '<a class="lnk" data-act="open">详情</a>' : '<span class="hint">—</span>') + '</td></tr>';
+          '<td style="white-space:nowrap"><a class="lnk" data-act="route" title="读取本单原始清单，调整电子锯/雕刻机去向后确认定线">⚙️ 定产线</a>' +
+            (canDetail ? ' <a class="lnk" data-act="open">详情</a>' : '') + '</td></tr>';
       }).join('');
       tb.querySelectorAll('a[data-act=open]').forEach(a => {
         a.onclick = () => showPage('orderDetail', parseInt(a.closest('tr').getAttribute('data-id'), 10));
+      });
+      tb.querySelectorAll('a[data-act=route]').forEach(a => {
+        a.onclick = () => openOrderRoute(parseInt(a.closest('tr').getAttribute('data-id'), 10), renderPage);
       });
       tb.querySelectorAll('a[data-act=designer]').forEach(a => {
         a.onclick = () => {
@@ -1357,7 +1367,7 @@
     }
     const load = async () => {
       const d = await api('/api/orders');
-      orders = d.orders || []; page = 1;
+      orders = d.orders || []; routeConfirmed = d.route_confirmed || []; page = 1;
       renderOverview(); renderPage();
     };
     document.getElementById('od-refresh').onclick = () => load().catch(e => toast(e.message, 1));
@@ -1680,6 +1690,30 @@
     };
     return RAW_CSV_HEADERS.map(h => m[h] == null ? '' : m[h]);
   }
+  /* M1-81 普通订单定产线：读取本单 csv-src 原始样表，交给「清单转换」改判界面复用。
+     不重传 csv-src、不改状态枚举，AI 工具报价单/生产单与排版导出链均不受影响。 */
+  async function orderRouteRawText(orderId) {
+    const d = await api('/api/orders/' + orderId);
+    const src = (d.files || []).filter(f => f.kind === 'csv-src').sort((a, b) => b.id - a.id)[0];
+    if (!src) return { err: '该订单没有原始清单（csv-src）附件，无法定产线' };
+    const rr = await fetch('/api/files/' + src.id);
+    if (!rr.ok) return { err: '原始清单读取失败（HTTP ' + rr.status + '）' };
+    return {
+      csvText: decodeCsvBuf(new Uint8Array(await rr.arrayBuffer())),
+      csvName: src.orig_name || (d.order.order_no + '_原始清单.csv'),
+      order: d.order
+    };
+  }
+  async function openOrderRoute(orderId, onDone) {
+    try {
+      const r = await orderRouteRawText(orderId);
+      if (r.err) { toast(r.err, 1); return; }
+      showPage('convert', { supplementOrder: {
+        mode: 'route', id: r.order.id, order_no: r.order.order_no,
+        csvText: r.csvText, csvName: r.csvName, onApplied: onDone
+      } });
+    } catch (e) { toast('打开定产线失败：' + e.message, 1); }
+  }
   /* 按 order_items 原始 32 列生成补单样表文本；项目地址统一取补单订单的「小区/地址」 */
   async function supplementRawText(orderId, overrideAddress) {
     const d = await api('/api/orders/' + orderId);
@@ -1952,6 +1986,7 @@
       (canEdit ? '<select id="dt-status">' + d.statuses.map(s => '<option' + (s === o.status ? ' selected' : '') + '>' + s + '</option>').join('') + '</select>' : '') +
       (canEdit ? ' <button class="btn sm" id="dt-edit">✏️ 编辑信息</button>' : '') +
       (me.role === 'admin' ? ' <button class="btn sm danger" id="dt-del">🗑 删除订单</button>' : '') +
+      ' <button class="btn sm" id="dt-route" title="读取本单原始清单，由排版负责人确认最终电子锯/雕刻机去向">⚙️ 定产线</button>' +
       ((me.modules || []).includes('nesting') ? ' <button class="btn sm primary" id="dt-nest">🔨 进入排版</button>' : '') +
       '</p></div>' +
 
@@ -2098,6 +2133,8 @@
     };
     const fromParent = document.getElementById('it-from-parent');
     if (fromParent) fromParent.onclick = () => importPanelsDialog(id, o.parent_order_id || 0, () => renderOrderDetail(main, id));
+    const routeBtn = document.getElementById('dt-route');
+    if (routeBtn) routeBtn.onclick = () => openOrderRoute(id, () => showPage('orderDetail', id));
     const linesBtn = document.getElementById('it-lines');
     if (linesBtn) linesBtn.onclick = async () => {
       try {
