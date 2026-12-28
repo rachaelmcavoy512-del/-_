@@ -1421,23 +1421,24 @@
       if (gw > 46 && gh > 13) svg += '<text x="' + (gx + 3) + '" y="' + (gy + 11) + '" font-size="9" fill="#b25e00" pointer-events="none">✂ 待粘贴</text>';
       svg += '</g>';
     });
-    /* M1-75 大板纹路双箭头虚线（木皮/免漆画，混油不画；横=纹沿板长/竖=纹沿板宽；半透明不遮板件、无文字） */
+    /* M1-75 大板纹路双箭头虚线（木皮/免漆画，混油不画；横=纹沿板长/竖=纹沿板宽；半透明不遮板件、无文字）
+       M1-75b 用户反馈排满时不明显：线缩短到板面中央 45%、箭头翼加大(10px)、线加粗、虚线段加大 */
     const gd = grainDirFor(g, sh);
     if (gd) {
-      const m2 = 10, hh2 = 6;
+      const hh2 = 10;
       if (gd === 'long') {
-        const cy = pad + H / 2, x1 = pad + m2, x2 = pad + W - m2;
-        svg += '<g class="np-grain-line" pointer-events="none" opacity="0.5">';
-        svg += '<line x1="' + x1 + '" y1="' + cy + '" x2="' + x2 + '" y2="' + cy + '" stroke="#333" stroke-width="1.6" stroke-dasharray="9,6"/>';
-        svg += '<polyline points="' + (x1 + hh2) + ',' + (cy - hh2) + ' ' + x1 + ',' + cy + ' ' + (x1 + hh2) + ',' + (cy + hh2) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
-        svg += '<polyline points="' + (x2 - hh2) + ',' + (cy - hh2) + ' ' + x2 + ',' + cy + ' ' + (x2 - hh2) + ',' + (cy + hh2) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        const cy = pad + H / 2, seg = W * 0.45, x1 = pad + (W - seg) / 2, x2 = x1 + seg;
+        svg += '<g class="np-grain-line" pointer-events="none" opacity="0.6">';
+        svg += '<line x1="' + x1 + '" y1="' + cy + '" x2="' + x2 + '" y2="' + cy + '" stroke="#333" stroke-width="2.4" stroke-dasharray="11,7"/>';
+        svg += '<polyline points="' + (x1 + hh2) + ',' + (cy - hh2) + ' ' + x1 + ',' + cy + ' ' + (x1 + hh2) + ',' + (cy + hh2) + '" fill="none" stroke="#333" stroke-width="2.2"/>';
+        svg += '<polyline points="' + (x2 - hh2) + ',' + (cy - hh2) + ' ' + x2 + ',' + cy + ' ' + (x2 - hh2) + ',' + (cy + hh2) + '" fill="none" stroke="#333" stroke-width="2.2"/>';
         svg += '</g>';
       } else {
-        const cx = pad + W / 2, y1 = pad + m2, y2 = pad + H - m2;
-        svg += '<g class="np-grain-line" pointer-events="none" opacity="0.5">';
-        svg += '<line x1="' + cx + '" y1="' + y1 + '" x2="' + cx + '" y2="' + y2 + '" stroke="#333" stroke-width="1.6" stroke-dasharray="9,6"/>';
-        svg += '<polyline points="' + (cx - hh2) + ',' + (y1 + hh2) + ' ' + cx + ',' + y1 + ' ' + (cx + hh2) + ',' + (y1 + hh2) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
-        svg += '<polyline points="' + (cx - hh2) + ',' + (y2 - hh2) + ' ' + cx + ',' + y2 + ' ' + (cx + hh2) + ',' + (y2 - hh2) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        const cx = pad + W / 2, seg = H * 0.45, y1 = pad + (H - seg) / 2, y2 = y1 + seg;
+        svg += '<g class="np-grain-line" pointer-events="none" opacity="0.6">';
+        svg += '<line x1="' + cx + '" y1="' + y1 + '" x2="' + cx + '" y2="' + y2 + '" stroke="#333" stroke-width="2.4" stroke-dasharray="11,7"/>';
+        svg += '<polyline points="' + (cx - hh2) + ',' + (y1 + hh2) + ' ' + cx + ',' + y1 + ' ' + (cx + hh2) + ',' + (y1 + hh2) + '" fill="none" stroke="#333" stroke-width="2.2"/>';
+        svg += '<polyline points="' + (cx - hh2) + ',' + (y2 - hh2) + ' ' + cx + ',' + y2 + ' ' + (cx + hh2) + ',' + (y2 - hh2) + '" fill="none" stroke="#333" stroke-width="2.2"/>';
         svg += '</g>';
       }
     }

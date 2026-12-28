@@ -63,20 +63,21 @@
     });
     /* M1-75 木皮/免漆大板纹路双箭头虚线（用户 2026-12-28 确认方案A）：沿纹路方向贯穿板面中央，
        两端箭头=木纤维延伸方向（横=纹沿板长/竖=纹沿板宽），半透明虚线不遮挡板件，黑白打印清晰。
-       无文字标注（用户定）；混油大板无纹路不画（调用方传 grainDir=null）。 */
+       无文字标注（用户定）；混油大板无纹路不画（调用方传 grainDir=null）。
+       M1-75b 用户反馈排满时不明显：线缩短到板面中央 45%、箭头翼加大(10px)、线加粗、虚线段加大。 */
     if (grainDir === 'long' || grainDir === 'short') {
-      const m = 14, hh = 6;
-      svg += '<g class="np-grain-line" pointer-events="none" opacity="0.5">';
+      const hh = 10;
+      svg += '<g class="np-grain-line" pointer-events="none" opacity="0.6">';
       if (grainDir === 'long') {
-        const cy = pad + H / 2, x1 = pad + m, x2 = pad + W - m;
-        svg += '<line x1="' + x1 + '" y1="' + cy + '" x2="' + x2 + '" y2="' + cy + '" stroke="#333" stroke-width="1.6" stroke-dasharray="9,6"/>';
-        svg += '<polyline points="' + (x1 + hh) + ',' + (cy - hh) + ' ' + x1 + ',' + cy + ' ' + (x1 + hh) + ',' + (cy + hh) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
-        svg += '<polyline points="' + (x2 - hh) + ',' + (cy - hh) + ' ' + x2 + ',' + cy + ' ' + (x2 - hh) + ',' + (cy + hh) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        const cy = pad + H / 2, seg = W * 0.45, x1 = pad + (W - seg) / 2, x2 = x1 + seg;
+        svg += '<line x1="' + x1 + '" y1="' + cy + '" x2="' + x2 + '" y2="' + cy + '" stroke="#333" stroke-width="2.4" stroke-dasharray="11,7"/>';
+        svg += '<polyline points="' + (x1 + hh) + ',' + (cy - hh) + ' ' + x1 + ',' + cy + ' ' + (x1 + hh) + ',' + (cy + hh) + '" fill="none" stroke="#333" stroke-width="2.2"/>';
+        svg += '<polyline points="' + (x2 - hh) + ',' + (cy - hh) + ' ' + x2 + ',' + cy + ' ' + (x2 - hh) + ',' + (cy + hh) + '" fill="none" stroke="#333" stroke-width="2.2"/>';
       } else {
-        const cx = pad + W / 2, y1 = pad + m, y2 = pad + H - m;
-        svg += '<line x1="' + cx + '" y1="' + y1 + '" x2="' + cx + '" y2="' + y2 + '" stroke="#333" stroke-width="1.6" stroke-dasharray="9,6"/>';
-        svg += '<polyline points="' + (cx - hh) + ',' + (y1 + hh) + ' ' + cx + ',' + y1 + ' ' + (cx + hh) + ',' + (y1 + hh) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
-        svg += '<polyline points="' + (cx - hh) + ',' + (y2 - hh) + ' ' + cx + ',' + y2 + ' ' + (cx + hh) + ',' + (y2 - hh) + '" fill="none" stroke="#333" stroke-width="1.5"/>';
+        const cx = pad + W / 2, seg = H * 0.45, y1 = pad + (H - seg) / 2, y2 = y1 + seg;
+        svg += '<line x1="' + cx + '" y1="' + y1 + '" x2="' + cx + '" y2="' + y2 + '" stroke="#333" stroke-width="2.4" stroke-dasharray="11,7"/>';
+        svg += '<polyline points="' + (cx - hh) + ',' + (y1 + hh) + ' ' + cx + ',' + y1 + ' ' + (cx + hh) + ',' + (y1 + hh) + '" fill="none" stroke="#333" stroke-width="2.2"/>';
+        svg += '<polyline points="' + (cx - hh) + ',' + (y2 - hh) + ' ' + cx + ',' + y2 + ' ' + (cx + hh) + ',' + (y2 - hh) + '" fill="none" stroke="#333" stroke-width="2.2"/>';
       }
       svg += '</g>';
     }
