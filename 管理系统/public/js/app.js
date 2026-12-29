@@ -1129,6 +1129,7 @@
   function odFoldState() { try { return JSON.parse(localStorage.getItem(OD_FOLD_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function odFoldSave(s) { try { localStorage.setItem(OD_FOLD_KEY, JSON.stringify(s)); } catch (e) { } }
   let odRenderSeq = 0;   /* M1-86 异步渲染序号：旧调用回来后不再覆盖新页面/绑定旧按钮 */
+  let odListCache = null; /* M1-89 切页秒开：保留最近一次 /api/orders 结果，切回订单管理先直出表格、后台并行刷新 */
   async function renderOrders(main) {
     const seq = ++odRenderSeq;
     const fold = odFoldState();
@@ -1184,8 +1185,6 @@
     sel.innerHTML = '<option value="">全部状态</option>' + ['已导入', '排版中', '已出料单', '生产中', '开料完成', '车间生产', '打包中', '已全部打包', '已发货', '已取消'].map(s => '<option>' + s + '</option>').join('');
     const canDetail = ['admin', 'designer', 'sales'].includes(me.role);   // M1-61 详情权限：车间/打包不可进
     let canEditDesigner = false;
-    try { const dr = await api('/api/settings/designer-roles'); canEditDesigner = (dr.roles || []).includes(me.role); } catch (e) { }
-    if (seq !== odRenderSeq) return;   /* 已有更新的订单管理渲染，旧调用直接退出 */
     let orders = [], routeConfirmed = [], page = 1, quickFilter = null, dueSort = null, size = parseInt(localStorage.getItem(OD_SIZE_KEY) || '10', 10) || 10;
     if (![10, 20, 50, 100].includes(size)) size = 10;
 
@@ -1533,18 +1532,37 @@
         renderPage();
       };
     }
+    /* M1-89 渲染分级：查询/筛选时先出表格，下一帧再补概览卡/下发看板/可下清单，缩短等待感 */
     const load = async () => {
       const lseq = odRenderSeq;
       const d = await api('/api/orders');
       if (lseq !== odRenderSeq) return;   /* 页面已重渲染，丢弃过期响应 */
+      odListCache = d;
       orders = d.orders || []; routeConfirmed = d.route_confirmed || []; page = 1;
-      renderOverview(); renderPage();
+      renderPage();
+      setTimeout(() => { if (lseq === odRenderSeq) renderOverview(); }, 0);
     };
     document.getElementById('od-refresh').onclick = () => load().catch(e => toast(e.message, 1));
     for (const id of ['od-kw', 'od-status', 'od-source', 'od-line']) document.getElementById(id).onchange = () => load().catch(e => toast(e.message, 1));
     document.getElementById('od-new').onclick = () => orderDialog(null);
     document.getElementById('od-import').onclick = () => importListDialog();
-    load().catch(e => toast(e.message, 1));
+    /* M1-89 切页秒开：有上次列表缓存先直出表格（不等网络），再并行两跳拉权限+最新订单静默刷新 */
+    if (odListCache) {
+      orders = odListCache.orders || []; routeConfirmed = odListCache.route_confirmed || [];
+      renderPage();
+      setTimeout(() => { if (seq === odRenderSeq) renderOverview(); }, 0);
+    }
+    Promise.all([
+      api('/api/settings/designer-roles').catch(() => ({ roles: [] })),
+      api('/api/orders')
+    ]).then(([dr, d]) => {
+      if (seq !== odRenderSeq) return;   /* 已有更新的订单管理渲染，旧调用直接退出 */
+      canEditDesigner = (dr.roles || []).includes(me.role);
+      odListCache = d;
+      orders = d.orders || []; routeConfirmed = d.route_confirmed || []; page = 1;
+      renderPage();
+      setTimeout(() => { if (seq === odRenderSeq) renderOverview(); }, 0);
+    }).catch(e => toast(e.message, 1));
   }
 
   /* 批量导入清单建订单：拖入/选择一个或多个清单 Excel，自动读取订单号/客户名称/订单名(=小区地址)，一次创建全部订单并上传清单附件 */

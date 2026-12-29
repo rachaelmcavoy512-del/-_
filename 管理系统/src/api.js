@@ -969,6 +969,52 @@ function computeCutStats(text) {
     return { total: total, cut: cut, groups: gs, routes: routes, details: details, matAreas: matAreas, finishMatAreas: finishMatAreas };
   } catch (e) { return null; }  // 项目数据异常不阻塞保存
 }
+/* M1-89 保存排版项目时按项目实际产线归属同步 area_stats（订单列表「产线/开料」+ 详情「材质×去向面积统计」同源）：
+   口径与公共前端 ConvertEngine.computeAreaStats 完全一致——成品长度×成品宽度优先、缺成品回退开料长宽，
+   按行数量累加（㎡）；产线取项目组 key 第三段（材质|厚度|产线）或 g.route。无有效板件返回 null（不覆盖旧统计）。
+   纯只读统计，不改项目 JSON / cut_stats / 排版引擎 / SAW 导出链。 */
+function computeAreaStatsFromProject(text) {
+  try {
+    const st = JSON.parse(text);
+    const groups = (st && st.groups) || [];
+    const MATS = ['免漆', '混油', '木皮', '其它'];
+    const matGroup = m => {
+      m = String(m == null ? '' : m);
+      if (m.indexOf('免漆') >= 0) return '免漆';
+      if (m.indexOf('混油') >= 0) return '混油';
+      if (m.indexOf('木皮') >= 0) return '木皮';
+      return '其它';
+    };
+    const r4 = x => Math.round(x * 1e4) / 1e4;
+    /* 与 ConvertEngine.computeAreaStats 严格一致：存在成品尺寸列时只统计成品尺寸行（缺成品值的行跳过），
+       整单都无成品尺寸（老清单）才整体回退开料长宽 */
+    const hasFinish = groups.some(g => g && Array.isArray(g.parts) && g.parts.some(p =>
+      p && parseFloat(p.finishL) > 0 && parseFloat(p.finishW) > 0));
+    const byRoute = {};
+    const total = { n: 0, area: 0 };
+    for (const g of groups) {
+      if (!g || !Array.isArray(g.parts)) continue;
+      const route = String((g.key || '').split('|')[2] || g.route || '').trim() || '未分流';
+      for (const p of g.parts) {
+        if (!p) continue;
+        const fl = parseFloat(p.finishL), fw = parseFloat(p.finishW);
+        const L = hasFinish ? fl : parseFloat(p.L);
+        const W = hasFinish ? fw : parseFloat(p.W);
+        if (!(L > 0) || !(W > 0)) continue;
+        const qty = parseFloat(p.qty) || 1;
+        const gname = matGroup(p.material);
+        const rt = byRoute[route] = byRoute[route] || { route: route, mats: {}, n: 0, area: 0 };
+        const mo = rt.mats[gname] = rt.mats[gname] || { n: 0, area: 0 };
+        const a = r4(L * W * qty / 1e6);
+        mo.n++; mo.area = r4(mo.area + a);
+        rt.n++; rt.area = r4(rt.area + a);
+        total.n++; total.area = r4(total.area + a);
+      }
+    }
+    if (!total.n) return null;
+    return { mats: MATS, routes: Object.keys(byRoute).map(k => byRoute[k]), total: total };
+  } catch (e) { return null; }
+}
 /* M1-13 开料状态联动：有勾选→生产中；全部勾选→开料完成；全部取消勾选→退回排版中。
    只在「已导入/排版中/已出料单/生产中/开料完成」区间生效——打包中/已全部打包/已发货/已取消不自动改 */
 function cutStatusTarget(cur, stats) {
@@ -1479,6 +1525,10 @@ route('PUT', '/api/orders/:id/project', { bodyLimit: 64 * 1024 * 1024 }, async (
   const o2 = db.prepare('SELECT * FROM orders WHERE id = ?').get(o.id);
   const cstats = computeCutStats(text);
   db.prepare("UPDATE orders SET cut_stats = ? WHERE id = ?").run(cstats ? JSON.stringify(cstats) : '', o.id);
+  /* M1-89 产线调整后无需手点「一键重算」：保存排版项目即按项目实际产线归属刷新面积统计，
+     订单列表「产线/开料」与详情「材质×去向面积统计」始终与车间排版一致；回写确认制与导出链不变 */
+  const astats = computeAreaStatsFromProject(text);
+  if (astats) db.prepare("UPDATE orders SET area_stats = ? WHERE id = ?").run(JSON.stringify(astats), o.id);
   /* M1-87 整线完成状态跟随实时逐张勾开：某产线全勾开→自动=1，取消任意一张→自动回落=0，
      无需再手动点「指定完成 / 取消」；无该产线记录时不改动原标记。 */
   if (cstats && Array.isArray(cstats.routes)) {
@@ -1786,4 +1836,4 @@ async function handle(req, res, pathname, url) {
   json(res, 404, { error: '接口不存在：' + pathname });
 }
 
-module.exports = { handle, findPython, computeCutStats, matClassOf, matReadyOf };
+module.exports = { handle, findPython, computeCutStats, computeAreaStatsFromProject, matClassOf, matReadyOf };
