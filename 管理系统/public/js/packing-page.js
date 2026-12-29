@@ -48,6 +48,7 @@
   function speakPanel(p, qtyIn) { speak(buildSpeakText(p, qtyIn)); }
   let scanEntries = [];        // 本次扫码作业记录（本地回显，服务端真身在草稿捆里）
   let myRole = '';
+  let pkRenderSeq = 0;         /* M1-92 切页渲染序号：离开/重进即作废旧异步回调，防止切页后读不到 #pk-kw 报 null.value */
   const PK_FE_VERSION = (typeof window !== 'undefined' && window.FMS_FE_VERSION) || '200m21';   // 前端版本号：页头可见，用于排查浏览器缓存（旧页面会显示旧号）
   const fstateScan = { conds: [], logic: 'and' };      // 扫码页多条件筛选状态（切页保留）
   const fstateBundle = { conds: [], logic: 'and' };    // M1-75：已打捆列表「查板件在哪一捆」筛选状态
@@ -717,11 +718,13 @@
   async function loadSettings() {
     try { const d = await api('/api/pack/settings'); Object.assign(settings, d.settings); } catch (e) { }
   }
-  async function enterOrder(id, keepTab) {
-    orderId = id;
+  async function enterOrder(id, keepTab, seq) {
+    if (seq == null) seq = ++pkRenderSeq;
     const d = await api('/api/orders/' + id);
-    order = d.order;
+    if (seq !== pkRenderSeq || !active) return;   /* 切页后丢弃过期响应 */
+    orderId = id; order = d.order;
     await Promise.all([loadPanels(), loadSettings()]);
+    if (seq !== pkRenderSeq || !active) return;
     if (!keepTab) tab = 'scan';
     renderShell();
     /* M1-75 清单更新检测（用户 2026-12-26 确认）：打包板件对应的清单附件版本 ≠ 订单最新清单
@@ -749,7 +752,8 @@
     if (!orderId) { renderOrderPicker().catch(() => { }); }
     else renderShell();
   }
-  async function renderOrderPicker() {
+  async function renderOrderPicker(seq) {
+    if (seq == null) seq = ++pkRenderSeq;
     main.innerHTML = '<h2>📦 分拣打包</h2>' +
       '<p class="page-sub">按订单进入打包工作台：扫码打包、冲正、打印捆包标签；进度条实时反映每条产线的打包完成度。</p>' +
       '<div class="info-bar">打包数据存服务器：油漆件、免漆件全部放在一起打包，所有电脑打开同一个网址就是同一份数据。打包清单与排版共用同一份文件。板件标签与排版标签同版式；捆包标签沿用老打包软件版式。</div>' +
@@ -814,7 +818,8 @@
 
     const orderNameOf = o => (o.order_name_src && o.order_name_src.trim()) || o.address || '';
     function filtered() {
-      const kw = (main.querySelector('#pk-kw').value || '').trim().toLowerCase();
+      const kwEl = main.querySelector('#pk-kw');
+      const kw = ((kwEl && kwEl.value) || '').trim().toLowerCase();
       const st = (main.querySelector('#pk-status') || { value: '' }).value;
       return orders.filter(o => {
         if (st && o.status !== st) return false;
@@ -831,6 +836,7 @@
       if (page > pages) page = pages;
       const slice = rows.slice((page - 1) * size, page * size);
       const tb = main.querySelector('#pk-tbl tbody');
+      if (!tb) return;   /* 页面已切走，绝不继续写 DOM */
       if (!rows.length) { tb.innerHTML = '<tr><td colspan="11" class="empty">' + (orders.length ? '没有匹配的订单 — 换个关键词试试' : '没有订单 — 先到「订单管理」导入清单') + '</td></tr>'; }
       else {
         /* 进度=数字 + 细进度条；100% 绿色 */
@@ -858,6 +864,7 @@
       });
       /* 分页条 */
       const pg = main.querySelector('#pk-pager');
+      if (!pg) return;
       if (!orders.length) { pg.innerHTML = ''; return; }
       pg.innerHTML =
         '<button class="btn sm" id="pk-prev"' + (page <= 1 ? ' disabled' : '') + '>⬅ 上一页</button>' +
@@ -876,15 +883,16 @@
 
     try {
       const d = await api('/api/pack/orders');
+      if (seq !== pkRenderSeq || !active) return;   /* 切页后丢弃过期响应，不再读已不存在的 #pk-kw */
       orders = d.orders || [];
       page = 1;
       renderPage();
-    } catch (e) { main.innerHTML += '<div class="card">' + esc(e.message) + '</div>'; }
-    main.querySelector('#pk-refresh').onclick = async () => {
-      try { const d = await api('/api/pack/orders'); orders = d.orders || []; page = 1; renderPage(); } catch (er) { toast('查询失败：' + er.message, 1); }
+    } catch (e) { if (seq === pkRenderSeq && active && $('pk-kw')) main.innerHTML += '<div class="card">' + esc(e.message) + '</div>'; }
+    const refreshBtn = $('pk-refresh'), kwEl = $('pk-kw'), stSel = $('pk-status');
+    if (refreshBtn) refreshBtn.onclick = async () => {
+      try { const d = await api('/api/pack/orders'); if (seq !== pkRenderSeq || !active) return; orders = d.orders || []; page = 1; renderPage(); } catch (er) { toast('查询失败：' + er.message, 1); }
     };
-    main.querySelector('#pk-kw').oninput = () => { page = 1; renderPage(); };
-    const stSel = main.querySelector('#pk-status');
+    if (kwEl) kwEl.oninput = () => { page = 1; renderPage(); };
     if (stSel) stSel.onchange = () => { page = 1; renderPage(); };
     applyColWidths();
   }
@@ -1856,12 +1864,14 @@
   /* ---------------- 对外接口 ---------------- */
   window.PackingPage = {
     async enter(container, id) {
+      const seq = ++pkRenderSeq;
       main = container; active = true;
       try { const d = await api('/api/me'); myRole = (d.user && d.user.role) || ''; } catch (e) { }
-      if (id) await enterOrder(id).catch(e => { toast(e.message, 1); renderOrderPicker().catch(() => { }); });
-      else await renderOrderPicker();
+      if (seq !== pkRenderSeq || !active) return;   /* 快速切换模块时丢弃旧 enter 的后续渲染 */
+      if (id) await enterOrder(id, false, seq).catch(e => { if (seq === pkRenderSeq) { toast(e.message, 1); renderOrderPicker(seq).catch(() => { }); } });
+      else await renderOrderPicker(seq);
     },
-    leave() { active = false; },
+    leave() { active = false; pkRenderSeq++; },
     /* 测试钩子（jsdom 用）：暴露筛选纯函数与编辑弹窗，不影响正常 UI */
     _test: {
       renderFilterBar, evalCond, filterPanels, PK_FILTER_FIELDS, editBundleDialog,

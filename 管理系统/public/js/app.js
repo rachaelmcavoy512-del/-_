@@ -863,6 +863,7 @@
   }
   function showPage(name, arg) {
     if (window.NestingPage) NestingPage.leave();   // 切页时补交排版项目的待存改动
+    if (window.PackingPage) window.PackingPage.leave();   /* M1-92 切页作废分拣打包在途异步渲染 */
     if (name === 'nesting') page = { name, orderId: arg || null };
     else page = { name, orderId: arg || (page.orderId || null) };
     app.querySelectorAll('.mi').forEach(a => a.classList.toggle('on', a.getAttribute('data-page') === name));
@@ -880,7 +881,7 @@
       else renderNestingPicker(main);
     }
     else if (name === 'packing') {
-      if (window.PackingPage) PackingPage.enter(main);
+      if (window.PackingPage) window.PackingPage.enter(main);
       else main.innerHTML = '<h2>📦 分拣打包</h2><div class="card">模块加载失败（缺少 packing-page.js）</div>';
     }
     else if (name === 'quote') {
