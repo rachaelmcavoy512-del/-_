@@ -44,11 +44,11 @@ async function main() {
 
   const wrap = document.getElementById('od-wrap'), tbl = document.getElementById('od-tbl');
   ok(!!wrap && wrap.style.overflowX === 'auto', '订单表格外包横向滚动容器（放大后右侧「操作」不再被裁）');
-  ok(!!tbl && tbl.style.minWidth === '1360px', '订单表格设定最小宽度，列不被挤压变形');
-  ok(tbl.querySelectorAll('thead th .col-grip').length === 10, '10 列列宽拖拽柄保留（M1-85 提醒并入地址下方）');
+  ok(!!tbl && tbl.style.minWidth === '1420px', '订单表格设定最小宽度，列不被挤压变形');
+  ok(tbl.querySelectorAll('thead th .col-grip').length === 11, '11 列列宽拖拽柄保留（M1-90 加勾选列）');
   ok(tbl.querySelector('tr[data-id="1"] td:last-child').classList.contains('od-ops-cell'), '操作列固定窄列，定产线/详情两按钮竖排不折行');
   ok(!!document.querySelector('#od-tbl a[data-act=open]'), '详情入口正常');
-  ok(!!document.querySelector('#od-tbl a[data-act=designer]'), '设计师编辑入口正常');
+  ok(!!document.querySelector('#od-tbl [data-act=designer]'), '设计师编辑入口正常');
   ok(!!document.getElementById('od-pager') && document.getElementById('od-pager').textContent.includes('共 2 单'), '底部分页条正常');
 
   /* 列宽拖拽保存 */
@@ -62,7 +62,7 @@ async function main() {
   document.querySelector('.mi[data-page="orders"]').click();
   const t1 = Date.now();
   while (!document.querySelector('#od-tbl tr[data-id="1"]') && Date.now() - t1 < 3000) await new Promise(r => setTimeout(r, 25));
-  ok(document.querySelector('#od-tbl colgroup').children[2].style.width === '280px', '重进订单管理按保存列宽显示（地址列第3列）');
+  ok(document.querySelector('#od-tbl colgroup').children[3].style.width === '280px', '重进订单管理按保存列宽显示（地址列第4列）');
 
   /* 产线筛选仍正常 */
   const lineSel = document.getElementById('od-line');

@@ -85,13 +85,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   while (!document.querySelector('#od-tbl tbody tr[data-id="1"]') && Date.now() - t0 < 4000) await sleep(25);
   await sleep(40);
   const ths = Array.from(document.querySelectorAll('#od-tbl thead th')).map(th => th.textContent.trim());
-  ok(ths.length === 10 && ths[2] === '地址 / 开料提醒', '订单列表 10 列，第 3 列为「地址 / 开料提醒」');
+  ok(ths.length === 11 && ths[3] === '地址 / 开料提醒', '订单列表 11 列（含勾选列），第 4 列为「地址 / 开料提醒」');
   const row = document.querySelector('#od-tbl tbody tr[data-id="1"]');
-  ok(row.children[2].querySelector('.od-addr-line').getAttribute('title') === '地址A小区10栋'
-    && row.children[2].querySelector('.od-addr-remind').textContent.includes('台面需对纹拼板'),
+  ok(row.children[3].querySelector('.od-addr-line').getAttribute('title') === '地址A小区10栋'
+    && row.children[3].querySelector('.od-addr-remind').textContent.includes('台面需对纹拼板'),
     '地址列上行地址(悬停全文)、下行醒目开料提醒');
-  ok(row.querySelectorAll('td').length === 10 && row.children[9].classList.contains('od-ops-cell'),
-    '数据行 10 列无错位，操作列仍固定竖排');
+  ok(row.querySelectorAll('td').length === 11 && row.children[10].classList.contains('od-ops-cell'),
+    '数据行 11 列无错位，操作列仍固定竖排');
 
   console.log('\n=== 结果：' + pass.length + ' 过 / ' + fail.length + ' 挂 ===');
   process.exit(fail.length ? 1 : 0);

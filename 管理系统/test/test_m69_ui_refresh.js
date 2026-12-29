@@ -69,8 +69,8 @@ async function main() {
 
   /* 单行 / 悬停全文 / 按钮化操作列 */
   const row1 = document.querySelector('#od-tbl tr[data-id="1"]');
-  ok(row1.querySelector('td:nth-child(1)').getAttribute('title') === 'ZD-OV-1' &&
-    row1.querySelector('td:nth-child(3) .od-addr-line').getAttribute('title') === orders[0].address, '订单号/地址带 title 悬停看全文');
+  ok(row1.querySelector('td:nth-child(2)').getAttribute('title') === 'ZD-OV-1' &&
+    row1.querySelector('td:nth-child(4) .od-addr-line').getAttribute('title') === orders[0].address, '订单号/地址带 title 悬停看全文');
   ok(!!document.querySelector('#od-tbl a[data-act=open]'), '操作列「详情」按钮化后入口正常');
 
   /* 样式规则核验（表头吸顶、整表横向滚动；M1-70 起订单表按用户要求增加「详情」冻结列） */

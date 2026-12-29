@@ -332,11 +332,39 @@
     const tip = days < 0 ? '逾期' + (-days) + '天' : days === 0 ? '今天' : days <= 2 ? days + '天后' : '';
     return { text: '交期 ' + d, cls: cls, days: days, tip: tip };
   }
+  /* M1-90 交期锁定状态（零新列）：看 lock_trace 里最后一条 due-lock / due-unlock；
+     锁定后若日期被改过则自动视为未锁定，保守防绕过 */
+  function odDueLocked(o) {
+    const log = odLockLog(o);
+    for (let i = log.length - 1; i >= 0; i--) {
+      const t = log[i];
+      if (t.act === 'due-lock') return t.due === (o.due_date || '');
+      if (t.act === 'due-unlock') return false;
+    }
+    return false;
+  }
+  function odCanDispatch(o) { return ['已导入', '排版中', '已出料单'].includes(o.status); }
+  function odCanUndoDispatch(o) {
+    if (!['已导入', '排版中', '已出料单'].includes(o.status)) return false;
+    const log = odLockLog(o);
+    for (let i = log.length - 1; i >= 0; i--) {
+      if (log[i].act === 'dispatch') return true;
+      if (log[i].act === 'dispatch-undo') return false;
+    }
+    return false;
+  }
   function odDueCell(o) {
-    const d = odDueInfo(o);
-    if (d.days == null) return '<span class="od-due-badge none">—</span>';
-    return '<span class="od-due-badge ' + d.cls + '"' + (d.tip ? ' title="' + esc(d.tip) + '"' : '') + '>' +
-      esc(d.text) + (d.tip ? '<small>' + esc(d.tip) + '</small>' : '') + '</span>';
+      const d = odDueInfo(o);
+    const badge = d.days == null ? '<span class="od-due-badge none">—</span>'
+      : '<span class="od-due-badge ' + d.cls + '"' + (d.tip ? ' title="' + esc(d.tip) + '"' : '') + '>' +
+        esc(d.text) + (d.tip ? '<small>' + esc(d.tip) + '</small>' : '') + '</span>';
+    if (odDueLocked(o)) {
+      return '<div class="od-due-cell">' + badge +
+        ' <a class="lnk od-due-act" data-act="dueunlock" title="解锁交期（需交期解锁密码，与管理员账号无关）">🔓</a></div>';
+    }
+    return '<div class="od-due-cell">' + badge +
+      '<div class="od-due-edit"><input type="date" class="od-due-inp" value="' + esc(o.due_date || '') + '" title="直接选择交期">' +
+      '<button class="od-due-btn" data-act="duelock" title="锁定交期（锁定后需独立密码才能解锁）">🔒</button></div></div>';
   }
   /* M1-73 订单列表状态列下方的排产小标：等大板材质 / 车间调整留痕（交期已独立成列）
      M1-81 加定线标记：已定线=设计师导入后已由排版负责人确认产线；待定线=仅新导入/排版中且未确认 */
@@ -1125,6 +1153,106 @@
     };
     dlg.querySelector('#od-rm-inp').focus();
   }
+  /* M1-90 材质到位一屏总表：行=订单、列=混油/木皮/免漆/其它，支持按材质批量改到位与到货日 + 顶部汇总。
+     复用现有 orders.mat_ready 字段与 PUT /api/orders/:id，不改表结构、不改统计口径 */
+  async function odMatTableDialog(onSaved) {
+    let d;
+    try { d = await api('/api/orders'); } catch (e) { toast('读取订单失败：' + e.message, 1); return; }
+    const orders = (d.orders || []).filter(o => !['已发货', '已取消'].includes(o.status));
+    const MATS = ['混油', '木皮', '免漆', '其它'];
+    const map = {};
+    for (const o of orders) {
+      map[o.id] = {};
+      for (const mc of MATS) map[o.id][mc] = { ready: odMatReady(o, mc) ? 1 : 0, at: odMatArrival(o, mc) || '' };
+    }
+    const dlg = document.createElement('div');
+    dlg.className = 'modal-mask';
+    dlg.innerHTML = '<div class="modal" style="min-width:1080px;max-width:96vw"><h3>📊 材质到位总表（一屏批量改）</h3>' +
+      '<div id="od-mt-sum" class="hint" style="margin:6px 0"></div>' +
+      '<div class="toolbar" style="background:#f7f9fc;border-radius:6px;padding:8px">' +
+      '<b>批量应用：</b><select id="od-mt-mat">' + MATS.map(m => '<option>' + m + '</option>').join('') + '</select>' +
+      '<select id="od-mt-ready"><option value="1">✅ 大板到位（可开）</option><option value="0">⏳ 等大板回来</option></select>' +
+      '<label>到货日期 <input type="date" id="od-mt-at"></label>' +
+      '<button class="btn sm" id="od-mt-apply-sel">应用到勾选订单</button>' +
+      '<button class="btn sm" id="od-mt-apply-all">应用到全部订单</button>' +
+      '<span class="hint">日期留空则不动原到货日期</span></div>' +
+      '<div style="max-height:52vh;overflow:auto"><table class="tbl"><thead><tr><th style="width:34px"><input type="checkbox" id="od-mt-all"></th>' +
+      '<th>订单号</th><th>地址</th><th>交期</th>' + MATS.map(m => '<th>' + m + '</th>').join('') + '</tr></thead><tbody>' +
+      orders.map(o => '<tr data-id="' + o.id + '"><td><input type="checkbox" class="od-mt-ck" value="' + o.id + '"></td>' +
+        '<td><b>' + esc(o.order_no) + '</b></td><td title="' + esc(o.address) + '">' + esc(o.address) + '</td>' +
+        '<td>' + esc(o.due_date || '—') + '</td>' +
+        MATS.map(mc => '<td><select class="od-mt-r" data-id="' + o.id + '" data-mat="' + mc + '">' +
+          '<option value="1"' + (map[o.id][mc].ready ? ' selected' : '') + '>到位</option>' +
+          '<option value="0"' + (!map[o.id][mc].ready ? ' selected' : '') + '>等板</option>' +
+          '</select><input type="date" class="od-mt-at" data-id="' + o.id + '" data-mat="' + mc + '" value="' + esc(map[o.id][mc].at) + '" style="width:118px;font-size:11px"></td>').join('') +
+        '</tr>').join('') + '</tbody></table></div>' +
+      '<p class="err" id="od-mt-err"></p>' +
+      '<div class="mfoot"><button class="btn" id="od-mt-no">取消</button><button class="btn primary" id="od-mt-save">💾 保存全部改动</button></div></div>';
+    document.body.appendChild(dlg);
+    const sum = () => {
+      const s = MATS.map(mc => {
+        let ok = 0, wait = 0, soon = '';
+        for (const o of orders) {
+          const v = map[o.id][mc];
+          if (v.ready) ok++;
+          else { wait++; if (v.at && (!soon || v.at < soon)) soon = v.at; }
+        }
+        return mc + ' 可开 <b>' + ok + '</b> 单 · 等板 <b>' + wait + '</b> 单' + (soon ? '（最早到货 ' + soon + '）' : '');
+      });
+      dlg.querySelector('#od-mt-sum').innerHTML = s.join('　|　');
+    };
+    const refreshCells = () => {
+      dlg.querySelectorAll('.od-mt-r').forEach(el => {
+        const v = map[+el.getAttribute('data-id')][el.getAttribute('data-mat')];
+        el.value = String(v.ready);
+      });
+      dlg.querySelectorAll('.od-mt-at').forEach(el => {
+        const v = map[+el.getAttribute('data-id')][el.getAttribute('data-mat')];
+        el.value = v.at;
+      });
+      sum();
+    };
+    dlg.querySelectorAll('.od-mt-r').forEach(el => {
+      el.onchange = () => { map[+el.getAttribute('data-id')][el.getAttribute('data-mat')].ready = +el.value; sum(); };
+    });
+    dlg.querySelectorAll('.od-mt-at').forEach(el => {
+      el.onchange = () => { map[+el.getAttribute('data-id')][el.getAttribute('data-mat')].at = el.value; sum(); };
+    });
+    dlg.querySelector('#od-mt-all').onchange = e => dlg.querySelectorAll('.od-mt-ck').forEach(c => { c.checked = e.target.checked; });
+    const applyBatch = selOnly => {
+      const mc = dlg.querySelector('#od-mt-mat').value, ready = +dlg.querySelector('#od-mt-ready').value, at = dlg.querySelector('#od-mt-at').value;
+      const ids = selOnly ? Array.prototype.map.call(dlg.querySelectorAll('.od-mt-ck:checked'), c => +c.value) : orders.map(o => o.id);
+      if (!ids.length) { toast('请先勾选订单', 1); return; }
+      ids.forEach(id => { if (map[id]) { map[id][mc].ready = ready; if (at) map[id][mc].at = at; } });
+      refreshCells();
+      toast('已应用 ' + ids.length + ' 单，点「保存全部改动」生效');
+    };
+    dlg.querySelector('#od-mt-apply-sel').onclick = () => applyBatch(true);
+    dlg.querySelector('#od-mt-apply-all').onclick = () => applyBatch(false);
+    dlg.querySelector('#od-mt-no').onclick = () => dlg.remove();
+    dlg.querySelector('#od-mt-save').onclick = async () => {
+      const btn = dlg.querySelector('#od-mt-save'); btn.disabled = true; btn.textContent = '⏳ 保存中…';
+      try {
+        let n = 0;
+        for (const o of orders) {
+          const cur = { ready: odMatReady(o, '混油') ? 1 : 0, at: odMatArrival(o, '混油') };
+          const next = map[o.id];
+          let changed = false;
+          for (const mc of MATS) {
+            const oldReady = odMatReady(o, mc) ? 1 : 0, oldAt = odMatArrival(o, mc) || '';
+            if (next[mc].ready !== oldReady || next[mc].at !== oldAt) changed = true;
+          }
+          if (changed) {
+            await api('/api/orders/' + o.id, { method: 'PUT', json: { mat_ready: next } });
+            n++;
+          }
+        }
+        dlg.remove(); toast('✅ 材质到位已保存 ' + n + ' 单');
+        if (onSaved) onSaved();
+      } catch (e) { dlg.querySelector('#od-mt-err').textContent = e.message; btn.disabled = false; btn.textContent = '💾 保存全部改动'; }
+    };
+    sum();
+  }
   const OD_FOLD_KEY = 'fms_od_fold';
   function odFoldState() { try { return JSON.parse(localStorage.getItem(OD_FOLD_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function odFoldSave(s) { try { localStorage.setItem(OD_FOLD_KEY, JSON.stringify(s)); } catch (e) { } }
@@ -1139,6 +1267,7 @@
       '<div class="ov-row" id="od-overview"></div>' +
       '<div id="od-dispatch"></div>' +
       '<div id="od-ready"></div>' +
+      '<div id="od-dispatch-log"></div>' +
       '<div class="od-fold-hd"><b id="od-list-title">📄 订单明细</b><button class="od-fold" id="od-list-fold">' + (listFold ? '展开 ▸' : '收起 ▾') + '</button></div>' +
       '<div id="od-list-body" class="' + (listFold ? 'od-fold-hidden' : '') + '">' +
       '<div class="toolbar">' +
@@ -1150,16 +1279,19 @@
       '<span style="flex:1"></span>' +
       '<button class="btn primary" id="od-new">＋ 新建补单</button>' +
       '<button class="btn" id="od-import">⬆ 导入清单建订单</button>' +
+      '<button class="btn primary" id="od-dispatch-batch" title="勾选订单后批量下发车间，会记录时间与操作人">📤 下发车间</button>' +
+      '<button class="btn" id="od-mat-table" title="一屏维护各订单材质到位与到货日期">📊 材质到位总表</button>' +
       '</div>' +
       '<div class="card"><div class="info-bar">列宽在表头右缘拖拽调整，自动保存；右侧「操作」列固定不动，地址悬停可看全文。</div>' +
       '<div id="od-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">' +
-      '<table class="tbl" id="od-tbl" style="min-width:1360px"><thead><tr>' +
+      '<table class="tbl" id="od-tbl" style="min-width:1420px"><thead><tr>' +
+      '<th data-k="ck" class="od-ck-col"><input type="checkbox" id="od-check-all" title="全选本页订单"></th>' +
       '<th data-k="no">订单号</th><th data-k="cus">客户</th><th data-k="addr">地址 / 开料提醒</th>' +
       '<th data-k="dsg">设计师</th><th data-k="st">状态</th>' +
       '<th data-k="due" class="od-sortable" title="点击按交期排序（无交期排最后）"><span id="od-due-arrow">↕</span> 交期</th>' +
       '<th data-k="line">产线 / 开料</th>' +
       '<th data-k="area">总面积</th><th data-k="time">更新时间</th><th data-k="ops">操作</th>' +
-      '</tr></thead><tbody><tr><td colspan="10">加载中…</td></tr></tbody></table></div>' +
+      '</tr></thead><tbody><tr><td colspan="11">加载中…</td></tr></tbody></table></div>' +
       '<div class="toolbar" id="od-pager" style="border-top:1px solid #f0f0f0;padding-top:8px"></div></div></div>';
     /* M1-86 折叠按钮统一事件委托（赋值式覆盖，不累积监听、不依赖旧按钮引用） */
     main.onclick = e => {
@@ -1179,6 +1311,11 @@
         readyFold = !readyFold;
         const f = odFoldState(); f.ready = readyFold; odFoldSave(f);
         renderReadyList(computeDispatch(orders));   /* 按折叠状态整块重绘，按钮文字与显隐永一致 */
+        return;
+      }
+      if (btn.id === 'od-dlog-fold') {
+        const f = odFoldState(); f.dlog = !f.dlog; odFoldSave(f);
+        renderDispatchLog();
       }
     };
     const sel = document.getElementById('od-status');
@@ -1327,6 +1464,7 @@
       bindFilterBtns(box);
       renderDispatch(v);
       renderReadyList(computeDispatch(orders, v));
+      renderDispatchLog();
     }
     /* M1-74 可见的「📋 可下清单（建议优先级）」：直接列出当前可开订单，附交期/到位材质/产线/在手负载/建议原因，
        不混入等大板；点「定位」在下方表格筛出该单，点「详情」进排产卡。纯显示层，不改状态与导出链 */
@@ -1467,7 +1605,7 @@
       if (page > pages) page = pages;
       const slice = rows.slice((page - 1) * size, page * size);
       const tb = document.querySelector('#od-tbl tbody');
-      if (!rows.length) { tb.innerHTML = '<tr><td colspan="10" class="empty">' +
+      if (!rows.length) { tb.innerHTML = '<tr><td colspan="11" class="empty">' +
         (quickFilter === 'saw' || quickFilter === 'saw-pend' ? '🪚 电子锯暂无可下的订单' :
          quickFilter === 'saw-working' ? '🪚 电子锯暂无正在下的订单' :
          quickFilter === 'saw-wait' ? '🪚 电子锯暂无等大板的订单' :
@@ -1480,21 +1618,26 @@
         '</td></tr>'; }
       else tb.innerHTML = slice.map(o => {
         return '<tr data-id="' + o.id + '">' +
+          '<td class="od-ck-col"><input type="checkbox" class="od-ck" value="' + o.id + '"></td>' +
           '<td title="' + esc(o.order_no) + '"><b>' + esc(o.order_no) + '</b>' +
             (o.source === 'manual' ? ' <span class="tag orange">补单</span>' : '') + '</td>' +
           '<td title="' + esc(o.customer) + '">' + esc(o.customer) + '</td>' +
           '<td class="od-addr-cell"><div class="od-addr-line" title="' + esc(o.address) + '">' +
             (o.address ? esc(o.address) : '<span class="hint">—</span>') + '</div>' +
             '<div class="od-addr-remind">' + odRemindHtml(o, ['admin', 'designer'].includes(me.role)) + '</div></td>' +
-          '<td>' + (o.designer ? esc(o.designer) : '<span class="hint">—</span>') +
-            (canEditDesigner ? ' <a class="lnk" data-act="designer" title="修改设计师">✏️</a>' : '') + '</td>' +
+          '<td>' + (canEditDesigner
+            ? '<span class="od-dsg-edit" data-act="designer" title="点击修改设计师">' + (o.designer ? esc(o.designer) : '<span class="hint">—</span>') + '</span>'
+            : (o.designer ? esc(o.designer) : '<span class="hint">—</span>')) + '</td>' +
           '<td><span class="st st-' + esc(o.status) + '">' + esc(o.status) + '</span>' + odRowExtras(o, routeConfirmed) + '</td>' +
           '<td>' + odDueCell(o) + '</td>' +
           '<td>' + lineCell(o) + '</td>' +
           '<td>' + areaCell(o) + '</td>' +
           '<td>' + fmtTime(o.status_at) + '</td>' +
           '<td class="od-ops-cell"><a class="lnk" data-act="route" title="读取本单原始清单，调整电子锯/雕刻机去向后确认定线">⚙️ 定产线</a>' +
-            (canDetail ? ' <a class="lnk" data-act="open">详情</a>' : '') + '</td></tr>';
+            (canDetail ? '<a class="lnk" data-act="open">详情</a>' : '') +
+            (odCanDispatch(o) ? '<a class="lnk od-dsp-lnk" data-act="dispatch" title="下发车间并记交接时间">📤 下发</a>' : '') +
+            (odCanUndoDispatch(o) ? '<a class="lnk od-undo-lnk" data-act="dispatchundo" title="撤回下发（无需密码，自动留痕）">↺ 撤回</a>' : '') +
+            '</td></tr>';
       }).join('');
       tb.querySelectorAll('[data-act=remind]').forEach(a => {
         a.onclick = () => {
@@ -1510,12 +1653,70 @@
            此刻 DOM 还在清单转换页，#od-kw 等筛选框不存在，读 .value 会报 null 并把已成功的定线误报成失败 */
         a.onclick = () => openOrderRoute(parseInt(a.closest('tr').getAttribute('data-id'), 10), () => showPage('orders'));
       });
-      tb.querySelectorAll('a[data-act=designer]').forEach(a => {
+      tb.querySelectorAll('[data-act=designer]').forEach(a => {
         a.onclick = () => {
           const o = orders.find(x => x.id === parseInt(a.closest('tr').getAttribute('data-id'), 10));
           if (o) odDesignerDialog(o, renderPage);
         };
       });
+      /* M1-90 交期列表直选锁定（无需密码）+ 独立密码解锁 */
+      tb.querySelectorAll('[data-act=duelock]').forEach(btn => {
+        btn.onclick = async () => {
+          const tr = btn.closest('tr'), o = orders.find(x => x.id === parseInt(tr.getAttribute('data-id'), 10));
+          const inp = tr.querySelector('.od-due-inp');
+          if (!o || !inp) return;
+          if (!inp.value) { toast('请先选择交期日期', 1); return; }
+          try {
+            const d = await api('/api/orders/' + o.id + '/due-lock', { method: 'POST', json: { due_date: inp.value } });
+            o.due_date = inp.value; o.lock_trace = JSON.stringify(d.lock_trace || []);
+            toast('交期已锁定：' + inp.value);
+            renderPage();
+          } catch (e) { toast('锁定失败：' + e.message, 1); }
+        };
+      });
+      tb.querySelectorAll('[data-act=dueunlock]').forEach(a => {
+        a.onclick = async () => {
+          const o = orders.find(x => x.id === parseInt(a.closest('tr').getAttribute('data-id'), 10));
+          if (!o) return;
+          let cfg = { configured: false };
+          try { cfg = await api('/api/settings/due-unlock-password'); } catch (e) { }
+          const dlg = document.createElement('div');
+          dlg.className = 'modal-mask';
+          dlg.innerHTML = '<div class="modal" style="min-width:420px"><h3>🔓 解锁交期</h3>' +
+            '<p class="hint">订单 <b>' + esc(o.order_no) + '</b> 当前交期 <b>' + esc(o.due_date || '—') + '</b>。' +
+            (cfg.configured ? '请输入<b>交期解锁密码</b>（与登录密码、管理员账号无关）。' : '尚未设置交期解锁密码，点确认即可解锁。') + '</p>' +
+            (cfg.configured ? '<label>交期解锁密码</label><input id="od-dup-inp" type="password" autocomplete="off">' : '') +
+            '<p class="err" id="od-dup-err"></p>' +
+            '<div class="mfoot"><button class="btn" id="od-dup-no">取消</button><button class="btn primary" id="od-dup-ok">确认解锁</button></div></div>';
+          document.body.appendChild(dlg);
+          dlg.querySelector('#od-dup-no').onclick = () => dlg.remove();
+          dlg.querySelector('#od-dup-ok').onclick = async () => {
+            const pwd = dlg.querySelector('#od-dup-inp') ? dlg.querySelector('#od-dup-inp').value : '';
+            const err = dlg.querySelector('#od-dup-err');
+            try {
+              const d = await api('/api/orders/' + o.id + '/due-unlock', { method: 'POST', json: { password: pwd } });
+              o.lock_trace = JSON.stringify(d.lock_trace || []);
+              dlg.remove(); toast('交期已解锁，可重新选择日期并锁定');
+              renderPage();
+            } catch (e) { err.textContent = e.message; }
+          };
+          const inp = dlg.querySelector('#od-dup-inp'); if (inp) inp.focus();
+        };
+      });
+      tb.querySelectorAll('[data-act=dispatch]').forEach(a => {
+        a.onclick = () => {
+          const o = orders.find(x => x.id === parseInt(a.closest('tr').getAttribute('data-id'), 10));
+          if (o) odDispatchDialog([o]);
+        };
+      });
+      tb.querySelectorAll('[data-act=dispatchundo]').forEach(a => {
+        a.onclick = () => {
+          const o = orders.find(x => x.id === parseInt(a.closest('tr').getAttribute('data-id'), 10));
+          if (o) odUndoDispatchOne(o);
+        };
+      });
+      const ckAll = document.getElementById('od-check-all');
+      if (ckAll) ckAll.onchange = () => tb.querySelectorAll('.od-ck').forEach(c => { c.checked = ckAll.checked; });
       const pg = document.getElementById('od-pager');
       if (!orders.length) { pg.innerHTML = ''; return; }
       pg.innerHTML =
@@ -1546,6 +1747,90 @@
     for (const id of ['od-kw', 'od-status', 'od-source', 'od-line']) document.getElementById(id).onchange = () => load().catch(e => toast(e.message, 1));
     document.getElementById('od-new').onclick = () => orderDialog(null);
     document.getElementById('od-import').onclick = () => importListDialog();
+    /* M1-90 下发车间：二次确认弹窗 + 批量下发 + 台账与撤回（无需密码、全程留痕） */
+    function odApplyDispatchResult(d) {
+      (d.results || []).forEach(r => {
+        const o = orders.find(x => x.id === r.id);
+        if (o && r.ok) { o.status = r.status; o.lock_trace = JSON.stringify(r.lock_trace || []); }
+      });
+      renderOverview(); renderPage();
+    }
+    function odDispatchDialog(list) {
+      const picked = list.filter(odCanDispatch);
+      if (!picked.length) { toast('所选订单当前状态不能下发（已开料/已打包/已发货的无需下发）', 1); return; }
+      const skip = list.length - picked.length;
+      const dlg = document.createElement('div');
+      dlg.className = 'modal-mask';
+      dlg.innerHTML = '<div class="modal" style="min-width:520px"><h3>📤 下发车间确认</h3>' +
+        '<p class="hint">即将下发 <b>' + picked.length + '</b> 单' + (skip ? '（已跳过 ' + skip + ' 单不可下发）' : '') +
+        '，系统会记录<b>下发时间、操作人、下发前状态</b>；点错可在「下发台账」一键撤回，撤回无需密码但会留痕。</p>' +
+        '<div style="max-height:260px;overflow:auto"><table class="tbl"><thead><tr><th>订单号</th><th>地址</th><th>交期</th><th>当前状态</th></tr></thead><tbody>' +
+        picked.map(o => '<tr><td><b>' + esc(o.order_no) + '</b></td><td title="' + esc(o.address) + '">' + esc(o.address) + '</td>' +
+          '<td>' + esc(o.due_date || '—') + '</td><td>' + esc(o.status) + '</td></tr>').join('') +
+        '</tbody></table></div><p class="err" id="od-dsp-err"></p>' +
+        '<div class="mfoot"><button class="btn" id="od-dsp-no">取消</button><button class="btn primary" id="od-dsp-ok">确认下发车间</button></div></div>';
+      document.body.appendChild(dlg);
+      dlg.querySelector('#od-dsp-no').onclick = () => dlg.remove();
+      dlg.querySelector('#od-dsp-ok').onclick = async () => {
+        const btn = dlg.querySelector('#od-dsp-ok');
+        btn.disabled = true; btn.textContent = '⏳ 下发中…';
+        try {
+          const d = await api('/api/orders/dispatch', { method: 'POST', json: { ids: picked.map(o => o.id) } });
+          dlg.remove();
+          odApplyDispatchResult(d);
+          const fail = (d.results || []).filter(r => !r.ok).length;
+          toast('✅ 已下发 ' + d.okCount + ' 单到车间' + (fail ? '，' + fail + ' 单跳过（状态不允许）' : '') + '；交接时间已记入下发台账');
+        } catch (e) { dlg.querySelector('#od-dsp-err').textContent = e.message; btn.disabled = false; btn.textContent = '确认下发车间'; }
+      };
+    }
+    function odUndoDispatchOne(o) {
+      if (!confirm('撤回订单「' + o.order_no + '」的下发？\n状态将精确回到下发前，撤回会留痕；车间已开料/打包的订单不允许撤回。')) return;
+      api('/api/orders/' + o.id + '/dispatch-undo', { method: 'POST' }).then(d => {
+        o.status = d.status; o.lock_trace = JSON.stringify(d.lock_trace || []);
+        toast('已撤回下发，状态回到「' + d.status + '」');
+        renderOverview(); renderPage();
+      }).catch(e => toast('撤回失败：' + e.message, 1));
+    }
+    /* 下发台账（默认收起）：交接时间/操作人/订单/动作，未开料的可一键撤回 */
+    function renderDispatchLog() {
+      const box = document.getElementById('od-dispatch-log');
+      if (!box) return;
+      const fold = odFoldState(), open = !!fold.dlog;
+      const evts = [];
+      let sent = 0, undone = 0;
+      for (const o of orders) {
+        for (const t of odLockLog(o)) {
+          if (t.act === 'dispatch') { sent++; evts.push({ t: t, o: o }); }
+          else if (t.act === 'dispatch-undo') { undone++; evts.push({ t: t, o: o }); }
+        }
+      }
+      evts.sort((a, b) => String(b.t.t || '').localeCompare(String(a.t.t || '')));
+      const todo = orders.filter(o => ['已导入', '排版中'].includes(o.status)).length;
+      const head = '<div class="od-fold-hd"><b>📤 下发台账 <span class="hint" style="font-weight:normal">已下发 ' + sent + ' 次 · 撤回 ' + undone + ' 次 · 我手上待排版 ' + todo + ' 单</span></b>' +
+        '<button class="od-fold" id="od-dlog-fold">' + (open ? '收起 ▾' : '展开 ▸') + '</button></div>';
+      if (!open) { box.innerHTML = head; return; }
+      const rows = evts.slice(0, 40);
+      box.innerHTML = head + '<div class="card" style="margin-top:6px">' + (rows.length
+        ? '<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>时间</th><th>操作人</th><th>订单号</th><th>动作</th><th>下发前状态</th><th>操作</th></tr></thead><tbody>' +
+          rows.map(e => '<tr><td>' + esc(e.t.t || '') + '</td><td>' + esc(e.t.by || '') + '</td><td><b>' + esc(e.o.order_no) + '</b></td>' +
+            '<td>' + (e.t.act === 'dispatch' ? '<span class="st st-已出料单">📤 下发车间</span>' : '<span class="st st-排版中">↺ 撤回下发</span>') + '</td>' +
+            '<td>' + esc(e.t.prev_status || '—') + '</td><td>' +
+            (e.t.act === 'dispatch' && odCanUndoDispatch(e.o) ? '<a class="lnk" data-undo=' + e.o.id + '>↺ 撤回</a>' : '<span class="hint">—</span>') +
+            '</td></tr>').join('') + '</tbody></table></div>'
+        : '<p class="hint" style="margin:6px 0">暂无下发记录。勾选订单点「📤 下发车间」后，这里会记下每一次交接时间与操作人。</p>') + '</div>';
+      box.querySelectorAll('a[data-undo]').forEach(a => {
+        a.onclick = () => {
+          const o = orders.find(x => x.id === parseInt(a.getAttribute('data-undo'), 10));
+          if (o) odUndoDispatchOne(o);
+        };
+      });
+    }
+    document.getElementById('od-dispatch-batch').onclick = () => {
+      const ids = Array.prototype.map.call(document.querySelectorAll('#od-tbl .od-ck:checked'), c => parseInt(c.value, 10));
+      if (!ids.length) { toast('请先勾选要下发的订单', 1); return; }
+      odDispatchDialog(ids.map(id => orders.find(o => o.id === id)).filter(Boolean));
+    };
+    document.getElementById('od-mat-table').onclick = () => odMatTableDialog(renderOverview);
     /* M1-89 切页秒开：有上次列表缓存先直出表格（不等网络），再并行两跳拉权限+最新订单静默刷新 */
     if (odListCache) {
       orders = odListCache.orders || []; routeConfirmed = odListCache.route_confirmed || [];
@@ -2717,6 +3002,15 @@
       '<p class="err" id="st-sw-err"></p>' +
       '<div class="toolbar"><button class="btn primary" id="st-sw-save">💾 保存密码</button>' +
       '<button class="btn danger" id="st-sw-clear">清除密码</button></div></div>' +
+      /* 卡2.6：交期解锁独立密码（M1-90，与管理员账号无关，可设 123 这类简单密码） */
+      '<div class="card"><h3>📅 交期解锁密码</h3>' +
+      '<p class="hint">订单列表交期直接选日期并点「🔒 锁定」；解锁需输入此<b>独立密码</b>，与登录密码、管理员账号均无关，可设简单密码（如 123）。未设置密码时解锁弹确认框即可。</p>' +
+      '<p id="st-due-cur" class="hint">正在读取配置…</p>' +
+      '<label>设置 / 修改交期解锁密码（1 位以上即可）</label><input id="st-due-pwd" type="password" autocomplete="new-password">' +
+      '<label>再输一遍新密码</label><input id="st-due-pwd2" type="password" autocomplete="new-password">' +
+      '<p class="err" id="st-due-err"></p>' +
+      '<div class="toolbar"><button class="btn primary" id="st-due-save">💾 保存密码</button>' +
+      '<button class="btn danger" id="st-due-clear">清除密码</button></div></div>' +
       '</div>' +
       '<div class="st-pane" id="st-pane-roles">' +
       /* 卡2.5：订单管理允许修改设计师的角色（M1-62） */
@@ -2785,6 +3079,15 @@
           : '当前状态：<b style="color:#d4380d">未设置</b>（点「电子锯完成」弹确认框即可）';
       } catch (e) { swCur.textContent = '读取失败：' + e.message; }
     }
+    const dueCur = document.getElementById('st-due-cur'), dueErr = document.getElementById('st-due-err');
+    async function loadDuePwd() {
+      try {
+        const d = await api('/api/settings/due-unlock-password');
+        dueCur.innerHTML = d.configured
+          ? '当前状态：<b style="color:#389e0d">已设置交期解锁密码</b>'
+          : '当前状态：<b style="color:#d4380d">未设置</b>（解锁交期弹确认框即可）';
+      } catch (e) { dueCur.textContent = '读取失败：' + e.message; }
+    }
     const ROLE_NAMES = { admin: '管理员', designer: '设计拆单', sales: '业务', workshop: '车间', packing: '打包' };
     async function loadDesignerRoles() {
       const box = document.getElementById('st-droles');
@@ -2796,7 +3099,7 @@
       } catch (e) { box.textContent = '读取失败：' + e.message; }
     }
     const reloadUsers = () => renderUsersCard(main.querySelector('#st-users'), reloadUsers);
-    await Promise.all([load(), loadCncPwd(), loadSawPwd(), loadDesignerRoles(), loadKws(), reloadUsers()]);
+    await Promise.all([load(), loadCncPwd(), loadSawPwd(), loadDuePwd(), loadDesignerRoles(), loadKws(), reloadUsers()]);
     document.getElementById('st-cc-save').onclick = async () => {
       const p1 = document.getElementById('st-cc-pwd').value, p2 = document.getElementById('st-cc-pwd2').value;
       ccErr.textContent = '';
@@ -2844,6 +3147,22 @@
       if (!confirm('清除电子锯指定完成密码？清除后所有人将不能标记电子锯已完成。')) return;
       try { await api('/api/settings/saw-done-password', { method: 'PUT', json: { clear: true } }); toast('已清除电子锯完成密码'); await loadSawPwd(); }
       catch (e) { swErr.textContent = e.message; }
+    };
+    document.getElementById('st-due-save').onclick = async () => {
+      const p1 = document.getElementById('st-due-pwd').value, p2 = document.getElementById('st-due-pwd2').value;
+      dueErr.textContent = '';
+      if (p1 !== p2) { dueErr.textContent = '两次密码不一致'; return; }
+      if (!p1) { dueErr.textContent = '请输入密码（可设简单密码，如 123）'; return; }
+      try {
+        await api('/api/settings/due-unlock-password', { method: 'PUT', json: { password: p1 } });
+        document.getElementById('st-due-pwd').value = ''; document.getElementById('st-due-pwd2').value = '';
+        toast('交期解锁密码已保存'); await loadDuePwd();
+      } catch (e) { dueErr.textContent = e.message; }
+    };
+    document.getElementById('st-due-clear').onclick = async () => {
+      if (!confirm('清除交期解锁密码？清除后解锁交期弹确认框即可。')) return;
+      try { await api('/api/settings/due-unlock-password', { method: 'PUT', json: { clear: true } }); toast('已清除交期解锁密码'); await loadDuePwd(); }
+      catch (e) { dueErr.textContent = e.message; }
     };
     document.getElementById('st-droles-save').onclick = async () => {
       const roles = Array.prototype.map.call(document.querySelectorAll('#st-droles input[data-role]:checked'), el => el.getAttribute('data-role'));

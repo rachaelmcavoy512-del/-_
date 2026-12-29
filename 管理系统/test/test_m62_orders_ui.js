@@ -174,7 +174,7 @@ async function pagePart() {
   await new Promise(r => setTimeout(r, 90));
   const tbl = document.querySelector('#od-tbl');
   ok(tbl.textContent.includes('设计师'), '订单列表新增「设计师」列');
-  ok(tbl.querySelectorAll('thead th .col-grip').length === 10, '表头 10 列均有列宽拖拽柄（M1-85 提醒并入地址下方）');
+  ok(tbl.querySelectorAll('thead th .col-grip').length === 11, '表头 11 列均有列宽拖拽柄（M1-90 加勾选列）');
   ok(document.querySelectorAll('#od-tbl tbody tr[data-id]').length === 10 && document.getElementById('od-pager').textContent.includes('第 1 / 2 页 · 共 12 单'),
     '底部分页条：每页 10 单、共 2 页 12 单');
   document.getElementById('od-next').click();
@@ -197,18 +197,18 @@ async function pagePart() {
   document.querySelector('.mi[data-page="orders"]').click();
   await new Promise(r => setTimeout(r, 90));
   const cg = document.querySelector('#od-tbl colgroup');
-  ok(!!cg && cg.children[2].style.width === '240px', '重新进入订单管理 → 按保存的列宽显示（地址列第3列）');
+  ok(!!cg && cg.children[3].style.width === '240px', '重新进入订单管理 → 按保存的列宽显示（地址列第4列）');
 
   /* 设计师编辑与本机历史候选 */
-  ok(!!document.querySelector('#od-tbl tr[data-id="1"] a[data-act=designer]'), '管理员可见设计师编辑入口');
-  document.querySelector('#od-tbl tr[data-id="1"] a[data-act=designer]').click();
+  ok(!!document.querySelector('#od-tbl tr[data-id="1"] [data-act=designer]'), '管理员可见设计师编辑入口');
+  document.querySelector('#od-tbl tr[data-id="1"] [data-act=designer]').click();
   await new Promise(r => setTimeout(r, 30));
   document.getElementById('od-des-inp').value = '李四';
   document.getElementById('od-des-ok').click();
   await new Promise(r => setTimeout(r, 50));
   ok(calls.some(c => c[0] === '/api/orders/1/designer' && c[1] && c[1].designer === '李四'), '设计师修改提交到服务端');
   ok(JSON.parse(localStorage.getItem('fms_od_designers') || '[]').includes('李四'), '输入的设计师自动存入本机历史');
-  document.querySelector('#od-tbl tr[data-id="1"] a[data-act=designer]').click();
+  document.querySelector('#od-tbl tr[data-id="1"] [data-act=designer]').click();
   await new Promise(r => setTimeout(r, 30));
   ok(!!document.querySelector('#od-des-list option[value="李四"]'), '再次打开可直接从历史中选');
   document.querySelector('#od-des-hist a[data-rm="李四"]').click();
@@ -217,7 +217,7 @@ async function pagePart() {
 
   /* M1-63：订单管理列表的「标已开」已删除，打勾统一在「开料排版」界面 */
   role = 'workshop'; await openApp(); await new Promise(r => setTimeout(r, 90));
-  ok(document.querySelectorAll('#od-tbl a[data-act=designer]').length === 0, '默认白名单下车间看不到设计师编辑入口');
+  ok(document.querySelectorAll('#od-tbl [data-act=designer]').length === 0, '默认白名单下车间看不到设计师编辑入口');
   ok(document.querySelectorAll('#od-tbl button[data-act=cnccut]').length === 0, '订单管理列表已无「标已开」按钮（已挪到开料排版页）');
 
   /* 系统设置：可改设计师的角色卡 */

@@ -99,13 +99,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await sleep(40);
 
   const hd = Array.from(document.querySelectorAll('#od-tbl thead th')).map(th => th.textContent.trim());
-  ok(hd.includes('地址 / 开料提醒') && !hd.includes('来源') && hd.length === 10, '订单列表 10 列：去来源、提醒并入地址列');
+  ok(hd.includes('地址 / 开料提醒') && !hd.includes('来源') && hd.length === 11, '订单列表 11 列（含勾选列）：去来源、提醒并入地址列');
   const row1 = document.querySelector('#od-tbl tbody tr[data-id="1"]');
-  ok(row1.children[2].querySelector('.od-addr-remind').textContent.includes('台面需对纹拼板')
-    && row1.children[2].querySelector('.od-addr-line').textContent.includes('很长的地址')
-    && row1.children[0].textContent.includes('补单'),
+  ok(row1.children[3].querySelector('.od-addr-remind').textContent.includes('台面需对纹拼板')
+    && row1.children[3].querySelector('.od-addr-line').textContent.includes('很长的地址')
+    && row1.children[1].textContent.includes('补单'),
     '地址列两行：上行地址、下行醒目开料提醒，补单标签并入订单号不丢信息');
-  ok(row1.children[9].classList.contains('od-ops-cell') && row1.querySelectorAll('a[data-act=route],a[data-act=open]').length === 2,
+  ok(row1.children[10].classList.contains('od-ops-cell') && row1.querySelectorAll('a[data-act=route],a[data-act=open]').length === 2,
     '固定操作列两按钮竖排（定产线/详情）');
   ok(!document.getElementById('od-list-body').classList.contains('od-fold-hidden')
     && !document.getElementById('od-ready-body').classList.contains('od-fold-hidden'),

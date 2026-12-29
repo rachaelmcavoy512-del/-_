@@ -62,8 +62,8 @@ function stats(route, mat, sheets, cutCount) {
   ok(!!dueTh && dueTh.textContent.includes('交期'), '订单表新增独立「交期」列，且不靠状态列下小字');
   ok(!!document.getElementById('od-due-arrow'), '交期表头有排序箭头控件');
   const theadKeys = Array.from(document.querySelectorAll('#od-tbl thead th')).map(th => th.getAttribute('data-k'));
-  ok(theadKeys.length === 10 && document.querySelector('#od-tbl tbody tr[data-id="1"]').children.length === 10,
-    '表头与数据列均为 10 列（无错位，M1-85 提醒并入地址下方）');
+  ok(theadKeys.length === 11 && document.querySelector('#od-tbl tbody tr[data-id="1"]').children.length === 11,
+    '表头与数据列均为 11 列（M1-90 加勾选列）');
   const badgeA = document.querySelector('#od-tbl tbody tr[data-id="1"] .od-due-badge');
   const badgeF = document.querySelector('#od-tbl tbody tr[data-id="6"] .od-due-badge');
   ok(badgeA && badgeA.classList.contains('over') && badgeA.textContent.includes('2026-12-20') && badgeA.textContent.includes('逾期'),

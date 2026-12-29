@@ -1267,6 +1267,104 @@ route('POST', '/api/orders/:id/lock-trace', {}, async (req, res, p, body, sess) 
   DB.addAudit(sess.user_id, sess.username, 'lock-trace-' + act, o.order_no + ' ' + label + (body.v ? ' · 云端 v' + body.v : ''));
   json(res, 200, { ok: true, status, lock_trace: trace, saw_ver: sawVer });
 });
+/* ===== M1-90 交期列表直锁 + 下发车间台账 =====
+   零表结构变更：独立解锁密码存 settings（scrypt 哈希，允许 123 这类简单密码，与管理员账号无关）；
+   锁定/下发/撤回全部复用 orders.lock_trace 留痕（新增 due-lock/due-unlock/dispatch/dispatch-undo 动作），
+   不改状态枚举、不动原字段、不迁移老库。 */
+function m90Trace(o) {
+  try { const t = o.lock_trace ? JSON.parse(o.lock_trace) : []; return Array.isArray(t) ? t : []; } catch (e) { return []; }
+}
+function m90Push(trace, item) { trace.push(item); return trace.length > 30 ? trace.slice(-30) : trace; }
+route('GET', '/api/settings/due-unlock-password', {}, async (req, res) => {
+  const row = DB.get().prepare("SELECT value FROM settings WHERE key = 'due_unlock_pwd'").get();
+  json(res, 200, { configured: !!(row && row.value) });
+});
+route('PUT', '/api/settings/due-unlock-password', {}, async (req, res, p, body, sess) => {
+  if (sess.role !== 'admin') return json(res, 403, { error: '仅管理员可设置交期解锁密码' });
+  const db = DB.get();
+  if (body.clear) {
+    db.prepare("DELETE FROM settings WHERE key = 'due_unlock_pwd'").run();
+    DB.addAudit(sess.user_id, sess.username, 'due-pwd', '清除交期解锁密码');
+    return json(res, 200, { ok: true, configured: false });
+  }
+  const pwd = String(body.password || '');
+  if (!pwd) return json(res, 400, { error: '密码不能为空（可设简单密码，如 123）' });
+  const hash = AU.hashPassword(pwd);
+  const ex = db.prepare("SELECT key FROM settings WHERE key = 'due_unlock_pwd'").get();
+  if (ex) db.prepare("UPDATE settings SET value = ? WHERE key = 'due_unlock_pwd'").run(hash);
+  else db.prepare("INSERT INTO settings (key, value) VALUES ('due_unlock_pwd', ?)").run(hash);
+  DB.addAudit(sess.user_id, sess.username, 'due-pwd', '设置/修改交期解锁密码');
+  json(res, 200, { ok: true, configured: true });
+});
+route('POST', '/api/orders/:id/due-lock', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const due = String(body.due_date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return json(res, 400, { error: '请选择有效的交期日期' });
+  const now = db.prepare("SELECT datetime('now','localtime') AS t").get().t;
+  const trace = m90Push(m90Trace(o), { t: now, by: sess.username, act: 'due-lock', due: due });
+  db.prepare('UPDATE orders SET due_date = ?, lock_trace = ? WHERE id = ?').run(due, JSON.stringify(trace), o.id);
+  DB.addAudit(sess.user_id, sess.username, 'due-lock', o.order_no + ' 锁定交期 ' + due);
+  json(res, 200, { ok: true, due_date: due, lock_trace: trace });
+});
+route('POST', '/api/orders/:id/due-unlock', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'due_unlock_pwd'").get();
+  if (row && row.value && !AU.verifyPassword(String(body.password || ''), row.value))
+    return json(res, 403, { error: '交期解锁密码不正确' });
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const now = db.prepare("SELECT datetime('now','localtime') AS t").get().t;
+  const trace = m90Push(m90Trace(o), { t: now, by: sess.username, act: 'due-unlock', due: o.due_date || '' });
+  db.prepare('UPDATE orders SET lock_trace = ? WHERE id = ?').run(JSON.stringify(trace), o.id);
+  DB.addAudit(sess.user_id, sess.username, 'due-unlock', o.order_no + ' 解锁交期');
+  json(res, 200, { ok: true, lock_trace: trace });
+});
+/* 批量下发车间（勾选多单，一次记时间/操作人/下发前状态/SAW版本）；只对未开料/已排好的订单生效 */
+route('POST', '/api/orders/dispatch', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map(x => parseInt(x, 10)).filter(Boolean);
+  if (!ids.length) return json(res, 400, { error: '请先勾选要下发的订单' });
+  const now = db.prepare("SELECT datetime('now','localtime') AS t").get().t;
+  const results = [];
+  for (const id of ids) {
+    const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+    if (!o) { results.push({ id: id, ok: false, error: '订单不存在' }); continue; }
+    if (!['已导入', '排版中', '已出料单'].includes(o.status)) {
+      results.push({ id: id, ok: false, error: '当前状态「' + o.status + '」不能下发车间' }); continue;
+    }
+    const trace = m90Push(m90Trace(o), { t: now, by: sess.username, act: 'dispatch',
+      prev_status: o.status, v: +body.v || 0, saw: +o.saw_ver || 0 });
+    db.prepare("UPDATE orders SET status = '已出料单', status_at = ?, status_by = ?, lock_trace = ? WHERE id = ?")
+      .run(now, sess.username, JSON.stringify(trace), o.id);
+    DB.addAudit(sess.user_id, sess.username, 'dispatch', o.order_no + ' 下发车间（原状态 ' + o.status + '）');
+    results.push({ id: id, ok: true, status: '已出料单', lock_trace: trace });
+  }
+  json(res, 200, { ok: true, results: results, okCount: results.filter(r => r.ok).length });
+});
+/* 撤回下发（无需密码，只追加留痕不删历史；车间已开料/打包后禁止撤回） */
+route('POST', '/api/orders/:id/dispatch-undo', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const trace = m90Trace(o);
+  let lastDispatch = null;
+  for (let i = trace.length - 1; i >= 0; i--) {
+    if (trace[i].act === 'dispatch') { lastDispatch = trace[i]; break; }
+    if (trace[i].act === 'dispatch-undo') break;
+  }
+  if (!lastDispatch) return json(res, 400, { error: '该订单没有可撤回的下发记录' });
+  if (!['已导入', '排版中', '已出料单'].includes(o.status))
+    return json(res, 403, { error: '订单已进入「' + o.status + '」，车间可能已开料，不能撤回下发' });
+  const now = db.prepare("SELECT datetime('now','localtime') AS t").get().t;
+  const back = lastDispatch.prev_status || '排版中';
+  const next = m90Push(trace, { t: now, by: sess.username, act: 'dispatch-undo', prev_status: back });
+  db.prepare('UPDATE orders SET status = ?, status_at = ?, status_by = ?, lock_trace = ? WHERE id = ?')
+    .run(back, now, sess.username, JSON.stringify(next), o.id);
+  DB.addAudit(sess.user_id, sess.username, 'dispatch-undo', o.order_no + ' 撤回下发 → ' + back);
+  json(res, 200, { ok: true, status: back, lock_trace: next });
+});
 route('POST', '/api/orders/:id/status', { roles: ['admin', 'designer'] }, async (req, res, p, body, sess) => {
   const db = DB.get();
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
