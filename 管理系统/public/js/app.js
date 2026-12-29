@@ -892,14 +892,22 @@
       else tb.innerHTML = slice.map(o => {
         const L = lineInfo(o);
         const canMark = ['admin', 'workshop'].includes(me.role);
+        /* M1-87 电子锯逐张大板全勾开（如 4/4）→ 自动认定已完成，不再显示「指定完成」按钮；
+           取消任意一张后 cut_stats 与 saw_done 同步回落，按钮自动恢复 */
+        const cs = parseCutStats(o);
+        const rs = cs ? cutRoutes(cs, o) : [];
+        const sawR = rs.find(r => String(r.route || '').includes('电子锯'));
+        const sawFull = !!(sawR && sawR.done);
         const sawBtn = (canMark && L.saw > 0)
-          ? '<button class="btn sm ns-mark" data-act="sawdone" title="' +
-            (o.saw_done ? '取消电子锯已完成标记（需电子锯密码）' : '标记电子锯指定完成（需电子锯密码）') + '">' +
-            (o.saw_done ? '↺ 取消锯' : '电子锯完成') + '</button>'
+          ? (sawFull
+            ? '<span class="ns-done-tag">✓ 锯已开完</span>'
+            : '<button class="btn sm ns-mark" data-act="sawdone" title="' +
+              (o.saw_done ? '取消电子锯已完成标记' : '标记电子锯指定完成') + '（已设密码需输入）">' +
+              (o.saw_done ? '↺ 取消锯' : '电子锯完成') + '</button>')
           : '';
         const cncBtn = (canMark && L.cnc > 0)
           ? '<button class="btn sm ns-mark" data-act="cncdone" title="' +
-            (o.cnc_cut ? '取消雕刻机已完成标记（需雕刻机密码）' : '标记雕刻机指定完成（需雕刻机密码）') + '">' +
+            (o.cnc_cut ? '取消雕刻机已完成标记' : '标记雕刻机指定完成') + '（已设密码需输入）">' +
             (o.cnc_cut ? '↺ 取消雕' : '雕刻机完成') + '</button>'
           : '';
         return '<tr data-id="' + o.id + '">' +
@@ -2073,9 +2081,29 @@
     if (parentSel.value) await loadParent(parseInt(parentSel.value, 10));
   }
 
-  function cncCutPwdDialog(done, kind) {
+  async function cncCutPwdDialog(done, kind) {
     const isSaw = kind === 'saw';
     const who = isSaw ? '电子锯' : '雕刻机';
+    /* M1-87 未设专用密码时弹确认框直接指定完成；设了密码才走密码输入 */
+    let configured = true;
+    try {
+      const cfg = await api('/api/settings/' + (isSaw ? 'saw-done-password' : 'cnc-cut-password'));
+      configured = !!cfg.configured;
+    } catch (e) { }
+    if (!configured) {
+      return new Promise(resolve => {
+        const dlg = document.createElement('div');
+        dlg.className = 'modal-mask';
+        dlg.innerHTML = '<div class="modal"><h3>' + (done ? '☑ ' + who + '指定完成' : '↺ 取消' + who + '已完成标记') + '</h3>' +
+          '<p class="hint">系统未设置' + who + '专用密码。' + (done
+            ? '请确认' + who + '板件已全部开完料，再点确认标记完成。'
+            : '确定取消' + who + '已完成标记？请确认没有重复开料风险。') + '</p>' +
+          '<div class="mfoot"><button class="btn" id="cc-cancel">取消</button><button class="btn primary" id="cc-ok">确认</button></div></div>';
+        document.body.appendChild(dlg);
+        dlg.querySelector('#cc-cancel').onclick = () => { dlg.remove(); resolve(null); };
+        dlg.querySelector('#cc-ok').onclick = () => { dlg.remove(); resolve('__NO_PWD__'); };
+      });
+    }
     const dlg = document.createElement('div');
     dlg.className = 'modal-mask';
     dlg.innerHTML = '<div class="modal"><h3>' + (done ? '☑ ' + who + '指定完成' : '↺ 取消' + who + '已完成标记') + '</h3>' +
@@ -2143,13 +2171,6 @@
       '<p class="hint">导入「清单转换」处理过的订单自动生成；「一键重算」按当前最新标准清单（⭐ 那份）按小板件成品尺寸重新计算并覆盖。面积 = 成品长 × 成品宽 × 数量。</p>' +
       '</div>' +
 
-      (lineInfo(o).cnc > 0
-        ? '<div class="card"><h3>🪛 雕刻机开料状态</h3>' +
-          '<p>雕刻机板件 <b>' + lineInfo(o).cnc + ' 块</b>　当前：<b>' + (o.cnc_cut ? '✔ 已开料' : '☐ 未开料') + '</b>' +
-          (o.cnc_cut_at ? '（' + fmtTime(o.cnc_cut_at) + ' ' + esc(o.cnc_cut_by || '') + '）' : '') + '</p>' +
-          '<p class="hint">此处仅显示状态；开料完成标记统一在「🔨 开料排版」界面操作（需输入对应产线密码）。</p>' +
-          '</div>'
-        : '') +
 
       '<div class="card"><h3>清单 / 附件</h3>' +
       '<div class="toolbar">' + (canEdit ? '<button class="btn sm primary" id="dt-up">⬆ 上传清单 Excel</button><input type="file" id="dt-file" accept=".xlsx,.xls" style="display:none">' : '') +
@@ -2628,7 +2649,7 @@
       '<button class="btn danger" id="st-clear">清除密码</button></div></div>' +
       /* 卡2：雕刻机开料确认密码（M1-61） */
       '<div class="card"><h3>🪛 雕刻机开料确认密码</h3>' +
-      '<p class="hint">雕刻机开料在「柜柜」软件外完成，系统无法自动感知。负责雕刻机的同事开完料后在<b>「🔨 开料排版」界面点「🪛 雕刻机完成」</b>；<b>打勾或取消都必须输入此密码</b>，与电子锯密码相互独立、防止误点。未设置密码时禁止打勾。</p>' +
+      '<p class="hint">雕刻机开料在「柜柜」软件外完成，系统无法自动感知。负责雕刻机的同事开完料后在<b>「🔨 开料排版」界面点「雕刻机完成」</b>；<b>设置密码后打勾或取消都必须输入此密码</b>，与电子锯密码相互独立、防止误点。未设置密码时点按钮弹确认框即可。</p>' +
       '<p id="st-cc-cur" class="hint">正在读取配置…</p>' +
       '<label>设置 / 修改雕刻机开料密码（至少 6 位）</label><input id="st-cc-pwd" type="password" autocomplete="new-password">' +
       '<label>再输一遍新密码</label><input id="st-cc-pwd2" type="password" autocomplete="new-password">' +
@@ -2637,7 +2658,7 @@
       '<button class="btn danger" id="st-cc-clear">清除密码</button></div></div>' +
       /* 卡2.4：电子锯指定完成密码（M1-63，与雕刻机密码独立） */
       '<div class="card"><h3>🪚 电子锯指定完成密码</h3>' +
-      '<p class="hint">电子锯师傅开完料后在「🔨 开料排版」界面点「🪚 电子锯完成」；此密码与雕刻机密码<b>相互独立</b>，两人同界面作业也不会误点对方按钮。打勾或取消都必须输入此密码，未设置密码时禁止打勾。</p>' +
+      '<p class="hint">电子锯师傅开完料后在「🔨 开料排版」界面点「电子锯完成」；此密码与雕刻机密码<b>相互独立</b>，两人同界面作业也不会误点对方按钮。设置密码后打勾或取消都必须输入此密码，未设置密码时点按钮弹确认框即可；大板全部勾开（如 4/4）时系统自动认定完成，无需再点指定完成。</p>' +
       '<p id="st-sw-cur" class="hint">正在读取配置…</p>' +
       '<label>设置 / 修改电子锯完成密码（至少 6 位）</label><input id="st-sw-pwd" type="password" autocomplete="new-password">' +
       '<label>再输一遍新密码</label><input id="st-sw-pwd2" type="password" autocomplete="new-password">' +
@@ -2700,7 +2721,7 @@
         const d = await api('/api/settings/cnc-cut-password');
         ccCur.innerHTML = d.configured
           ? '当前状态：<b style="color:#389e0d">已设置雕刻机开料密码</b>'
-          : '当前状态：<b style="color:#d4380d">未设置</b>（此时禁止打勾雕刻机已开料）';
+          : '当前状态：<b style="color:#d4380d">未设置</b>（点「雕刻机完成」弹确认框即可）';
       } catch (e) { ccCur.textContent = '读取失败：' + e.message; }
     }
     const swCur = document.getElementById('st-sw-cur'), swErr = document.getElementById('st-sw-err');
@@ -2709,7 +2730,7 @@
         const d = await api('/api/settings/saw-done-password');
         swCur.innerHTML = d.configured
           ? '当前状态：<b style="color:#389e0d">已设置电子锯完成密码</b>'
-          : '当前状态：<b style="color:#d4380d">未设置</b>（此时禁止标记电子锯指定完成）';
+          : '当前状态：<b style="color:#d4380d">未设置</b>（点「电子锯完成」弹确认框即可）';
       } catch (e) { swCur.textContent = '读取失败：' + e.message; }
     }
     const ROLE_NAMES = { admin: '管理员', designer: '设计拆单', sales: '业务', workshop: '车间', packing: '打包' };

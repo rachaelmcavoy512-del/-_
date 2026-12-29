@@ -1162,10 +1162,8 @@ route('POST', '/api/orders/:id/cnc-cut', {}, async (req, res, p, body, sess) => 
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
   if (!o) return json(res, 404, { error: '订单不存在' });
   const row = db.prepare("SELECT value FROM settings WHERE key = 'cnc_cut_pwd'").get();
-  if (!row || !row.value) {
-    return json(res, 403, { error: '管理员尚未设置雕刻机开料确认密码，暂不能打勾', code: 'CNC_PWD_NOT_SET' });
-  }
-  if (!AU.verifyPassword(body.password, row.value)) {
+  /* M1-87：未设密码时允许直接指定完成（前端弹确认框）；设了密码则必须输对 */
+  if (row && row.value && !AU.verifyPassword(body.password, row.value)) {
     return json(res, 403, { error: '雕刻机开料密码不正确', code: 'CNC_PWD_WRONG' });
   }
   const done = body.done ? 1 : 0;
@@ -1182,10 +1180,8 @@ route('POST', '/api/orders/:id/saw-done', {}, async (req, res, p, body, sess) =>
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
   if (!o) return json(res, 404, { error: '订单不存在' });
   const row = db.prepare("SELECT value FROM settings WHERE key = 'saw_done_pwd'").get();
-  if (!row || !row.value) {
-    return json(res, 403, { error: '管理员尚未设置电子锯指定完成密码，暂不能标记', code: 'SAW_PWD_NOT_SET' });
-  }
-  if (!AU.verifyPassword(body.password, row.value)) {
+  /* M1-87：未设密码时允许直接指定完成（前端弹确认框）；设了密码则必须输对 */
+  if (row && row.value && !AU.verifyPassword(body.password, row.value)) {
     return json(res, 403, { error: '电子锯指定完成密码不正确', code: 'SAW_PWD_WRONG' });
   }
   const done = body.done ? 1 : 0;
@@ -1483,6 +1479,19 @@ route('PUT', '/api/orders/:id/project', { bodyLimit: 64 * 1024 * 1024 }, async (
   const o2 = db.prepare('SELECT * FROM orders WHERE id = ?').get(o.id);
   const cstats = computeCutStats(text);
   db.prepare("UPDATE orders SET cut_stats = ? WHERE id = ?").run(cstats ? JSON.stringify(cstats) : '', o.id);
+  /* M1-87 整线完成状态跟随实时逐张勾开：某产线全勾开→自动=1，取消任意一张→自动回落=0，
+     无需再手动点「指定完成 / 取消」；无该产线记录时不改动原标记。 */
+  if (cstats && Array.isArray(cstats.routes)) {
+    const syncLine = (kw, col) => {
+      const rs = cstats.routes.filter(r => String(r.route || '').includes(kw));
+      if (!rs.length) return;
+      const tot = rs.reduce((s, r) => s + (+r.total || 0), 0);
+      const cut = rs.reduce((s, r) => s + (+r.cut || 0), 0);
+      db.prepare('UPDATE orders SET ' + col + ' = ? WHERE id = ?').run(tot > 0 && cut >= tot ? 1 : 0, o.id);
+    };
+    syncLine('电子锯', 'saw_done');
+    syncLine('雕刻机', 'cnc_cut');
+  }
   const stTarget = cutStatusTarget(o2 ? o2.status : '', cstats);
   if (stTarget && stTarget !== (o2 && o2.status)) {
     db.prepare("UPDATE orders SET status = ?, status_at = datetime('now','localtime'), status_by = ? WHERE id = ?").run(stTarget, 'system', o.id);

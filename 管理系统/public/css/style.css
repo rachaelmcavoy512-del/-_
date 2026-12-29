@@ -215,6 +215,7 @@ input, select, button { font-family: inherit; font-size: 14px; }
 #ns-tbl .ns-mark-btns { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
 #ns-tbl .ns-mark-btns .btn.ns-mark { padding: 2px 6px; font-size: 11px; font-weight: normal;
   background: #fff; color: #ad6800; border-color: #ffe58f; box-shadow: none; }
+.ns-done-tag { display: inline-block; padding: 2px 6px; font-size: 11px; font-weight: 600; color: #389e0d; }
 #od-tbl td.od-ops-cell { white-space: nowrap; }
 #od-tbl td.od-ops-cell a.lnk { display: block; margin: 0 0 4px; text-align: center; padding: 3px 8px; }
 #od-tbl td.od-ops-cell a.lnk:last-child { margin-bottom: 0; }

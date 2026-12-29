@@ -76,7 +76,7 @@ async function serverPart() {
     ok(list0.json.orders[0].saw_done === 0 && list0.json.orders[0].cnc_cut === 0, '订单列表带 saw_done=0 / cnc_cut=0');
 
     const noPwd = await req('POST', '/api/orders/' + oid + '/saw-done', { done: 1, password: 'saw888' }, cookie);
-    ok(noPwd.status === 403 && noPwd.json.code === 'SAW_PWD_NOT_SET', '未设电子锯密码 → 403 SAW_PWD_NOT_SET');
+    ok(noPwd.status === 200, 'M1-87 未设电子锯密码 → 允许直接指定/取消（200，前端弹确认框）');
     const short = await req('PUT', '/api/settings/saw-done-password', { password: '123' }, cookie);
     ok(short.status === 400, '电子锯密码 <6 位 → 400');
     const setS = await req('PUT', '/api/settings/saw-done-password', { password: 'saw888' }, cookie);
@@ -229,8 +229,8 @@ async function pagePart() {
   ok(document.querySelectorAll('#od-tbl button[data-act=cnccut]').length === 0, '订单管理列表已无「标已开」按钮');
   document.querySelector('#od-tbl tr[data-id="1"] a[data-act=open]').click();
   await new Promise(r => setTimeout(r, 50));
-  ok(!document.getElementById('dt-cnccut') && document.getElementById('main').textContent.includes('开料完成标记统一在「🔨 开料排版」界面操作'),
-    '详情页雕刻机状态卡只读，不再有打勾按钮');
+  ok(!document.getElementById('dt-cnccut') && !document.getElementById('main').textContent.includes('雕刻机开料状态'),
+    'M1-87 详情页已移除雕刻机状态卡，打勾统一在「开料排版」界面');
 
   /* 系统设置含电子锯密码卡 */
   document.querySelector('.mi[data-page="settings"]').click();

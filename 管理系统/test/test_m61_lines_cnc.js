@@ -77,8 +77,8 @@ async function serverPart() {
     ok(list0.json.orders[0].cnc_cut === 0, '订单列表带 cnc_cut=0（未开料）');
 
     const PWD = 'cnc888';
-    const noPwd = await req('POST', '/api/orders/' + oid + '/cnc-cut', { done: 1, password: PWD }, cookie);
-    ok(noPwd.status === 403 && noPwd.json.code === 'CNC_PWD_NOT_SET', '未设雕刻机密码 → 403（含管理员也不能打勾）');
+    const noPwd = await req('POST', '/api/orders/' + oid + '/cnc-cut', { done: 0 }, cookie);
+    ok(noPwd.status === 200, 'M1-87 未设雕刻机密码 → 允许直接指定/取消（200，前端弹确认框）');
     const cfg0 = await req('GET', '/api/settings/cnc-cut-password', null, cookie);
     ok(cfg0.status === 200 && cfg0.json.configured === false, 'GET 密码配置：未设置');
     const shortP = await req('PUT', '/api/settings/cnc-cut-password', { password: '123' }, cookie);
@@ -197,7 +197,7 @@ async function pagePart() {
   ok(!document.getElementById('dt-status') && !document.getElementById('dt-rearea')
     && !document.getElementById('dt-up') && !document.getElementById('dt-cnccut'),
     '业务详情只读：无状态下拉/一键重算/上传/雕刻机打勾按钮');
-  ok(document.getElementById('main').textContent.includes('开料完成标记统一在「🔨 开料排版」界面操作'), '业务详情显示只读提示');
+  ok(!document.getElementById('main').textContent.includes('雕刻机开料状态'), 'M1-87 业务详情已移除多余的「雕刻机开料状态」卡片');
 
   role = 'workshop'; await openApp(); await new Promise(r => setTimeout(r, 80));
   ok(document.querySelectorAll('#od-tbl a[data-act=open]').length === 0, '车间看不到「详情」按钮（只能看列表与排版选单）');
@@ -208,8 +208,8 @@ async function pagePart() {
   role = 'admin'; await openApp(); await new Promise(r => setTimeout(r, 80));
   document.querySelector('#od-tbl tr[data-id="1"] a[data-act=open]').click();
   await new Promise(r => setTimeout(r, 60));
-  ok(!document.getElementById('dt-cnccut') && document.getElementById('main').textContent.includes('开料完成标记统一在「🔨 开料排版」界面操作'),
-    'M1-63 详情页雕刻机状态卡改为只读，打勾统一挪到「开料排版」界面');
+  ok(!document.getElementById('dt-cnccut') && !document.getElementById('main').textContent.includes('雕刻机开料状态'),
+    'M1-87 详情页已移除雕刻机状态卡，打勾统一在「开料排版」界面');
 
   /* 系统设置含雕刻机密码卡 */
   document.querySelector('.mi[data-page="settings"]').click();
