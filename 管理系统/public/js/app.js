@@ -313,11 +313,43 @@
   }
   function odMatReady(o, mat) {
     const cfg = odMatCfg(o, mat);
+    if (cfg.none === 1 || cfg.none === true) return false;   /* M1-91 标「无」不参与到位/等板统计 */
     if (cfg.ready === 0 || cfg.ready === 1) return !!cfg.ready;
     if (cfg.ready === false || cfg.ready === true) return cfg.ready;
     return odMatClass(mat) === '混油';
   }
   function odMatArrival(o, mat) { return odMatCfg(o, mat).at || ''; }
+  /* M1-91 齐套维度：4 类板材 + 外协 + 五金；三态 到位(ready) / 未到(wait) / 无(none)。
+     板材按订单实际清单数据自动判「无」，外协/五金默认「无」由人工标记，全部存 orders.mat_ready 零新列 */
+  const OD_KIT_ITEMS = ['混油', '木皮', '免漆', '其它', '外协', '五金'];
+  function odActualMats(o) {
+    const set = {};
+    const a = parseAreaStats(o);
+    if (a && Array.isArray(a.routes)) for (const r of a.routes) {
+      for (const mc in (r.mats || {})) if ((r.mats[mc] && r.mats[mc].n || 0) > 0) set[odMatClass(mc)] = 1;
+    }
+    const cs = parseCutStatsRaw(o);
+    if (cs && Array.isArray(cs.matAreas)) for (const m of cs.matAreas) if ((+m.sheets || 0) > 0) set[odMatClass(m.mat)] = 1;
+    else if (cs && Array.isArray(cs.details)) for (const d of cs.details) if ((+d.total || 0) > 0) set[odMatClass(d.mat)] = 1;
+    return Object.keys(set);
+  }
+  function odMatState(o, mc) {
+    const ov = parseJsonCached(o, 'mat_ready') || {};
+    const cfg = ov[mc];
+    if (cfg && typeof cfg === 'object') {
+      if (cfg.none === 1 || cfg.none === true) return { st: 'none', at: '' };
+      if (cfg.ready === 0 || cfg.ready === false) return { st: 'wait', at: cfg.at || '' };
+      if (cfg.ready === 1 || cfg.ready === true) return { st: 'ready', at: cfg.at || '' };
+    }
+    if (mc === '外协' || mc === '五金') return { st: 'none', at: '' };
+    if (odActualMats(o).indexOf(mc) < 0) return { st: 'none', at: '' };
+    return { st: mc === '混油' ? 'ready' : 'wait', at: '' };
+  }
+  function odLackMats(o) { return OD_KIT_ITEMS.filter(mc => odMatState(o, mc).st === 'wait'); }
+  function odMatNone(o, mc) {
+    const ov = parseJsonCached(o, 'mat_ready') || {}, cfg = ov[mc];
+    return !!(cfg && typeof cfg === 'object' && (cfg.none === 1 || cfg.none === true));
+  }
   function odDelivered(o) { return !!(o && !['已导入', '排版中', '已取消'].includes(o.status)); }
   function odLockLog(o) {
     const a = o && o.lock_trace ? parseJsonCached(o, 'lock_trace') : [];
@@ -375,13 +407,9 @@
     } else if (['已导入', '排版中'].includes(o.status)) {
       parts.push('<span class="od-route-wait" title="设计师已导入，产线尚未确认，请先定产线再排版">⏳ 待定线</span>');
     }
-    const mats = {};
-    for (const kind of ['saw', 'cnc']) {
-      const s = odRouteStat(o, kind);
-      for (const mc in s.mats) if (s.mats[mc].sheetTotal > 0) mats[mc] = 1;
-    }
-    const wait = Object.keys(mats).filter(mc => !odMatReady(o, mc));
-    if (wait.length) parts.push('<span class="od-wait">等大板 ' + esc(wait.join('/')) + '</span>');
+    /* M1-91 齐套缺料小标：混油/木皮/免漆/其它/外协/五金 任一标「未到」即醒目提示 */
+    const lack = odLackMats(o);
+    if (lack.length) parts.push('<span class="od-wait" title="齐套缺料（在「📊 材质到位总表」批量维护）">⚠ 缺' + esc(lack.join('/')) + '</span>');
     const log = odLockLog(o), last = log[log.length - 1];
     if (last && (last.act === 'unlock' || last.act === 'saw')) {
       parts.push('<span class="od-log" title="' + esc((last.t || '') + ' ' + (last.by || '')) + '">' +
@@ -547,7 +575,7 @@
         /* 已开完订单仍计入材质分列行（已开/总板件成品面积），但不进可下/正在下/等大板 */
         for (const mc in s.mats) {
           const m = s.mats[mc];
-          if (!m.partTotal) continue;
+          if (!m.partTotal || odMatNone(o, mc)) continue;
           const tm = r.mats[mc] || (r.mats[mc] = { sheets: 0, part: 0, partCut: 0, fpart: 0, fpartCut: 0, ready: false, orders: [] });
           tm.sheets += m.sheetTotal; tm.part += m.partTotal; tm.partCut += m.partCut;
           tm.fpart += m.finishTotal; tm.fpartCut += m.finishCut;
@@ -557,7 +585,7 @@
       }
       for (const mc in s.mats) {
         const m = s.mats[mc];
-        if (!m.sheetTotal && !m.partTotal) continue;
+        if ((!m.sheetTotal && !m.partTotal) || odMatNone(o, mc)) continue;
         const tm = r.mats[mc] || (r.mats[mc] = { sheets: 0, part: 0, partCut: 0, fpart: 0, fpartCut: 0, ready: false, orders: [] });
         tm.sheets += m.sheetTotal; tm.part += m.partTotal; tm.partCut += m.partCut;
         tm.fpart += m.finishTotal; tm.fpartCut += m.finishCut;
@@ -620,7 +648,7 @@
         if (s.sheetTotal <= 0 || s.done) continue;
         for (const mc in s.mats) {
           const m = s.mats[mc];
-          if (!m.sheetTotal) continue;
+          if (!m.sheetTotal || odMatNone(o, mc)) continue;
           const due = odDueInfo(o), at = odMatArrival(o, mc);
           const base = { order: o, id: o.order_no || o.id, kind: kind, mat: mc,
             routeName: kind === 'saw' ? '🪚 电子锯' : '🪛 雕刻机',
@@ -1153,77 +1181,128 @@
     };
     dlg.querySelector('#od-rm-inp').focus();
   }
-  /* M1-90 材质到位一屏总表：行=订单、列=混油/木皮/免漆/其它，支持按材质批量改到位与到货日 + 顶部汇总。
+  /* M1-91 材质到位一屏总表（齐套版）：行=订单、列=混油/木皮/免漆/其它/外协/五金，三态 到位/未到/无，
+     板材按实际材质自动判「无」，支持搜索+齐套筛选+批量应用+顶部齐套汇总。
      复用现有 orders.mat_ready 字段与 PUT /api/orders/:id，不改表结构、不改统计口径 */
   async function odMatTableDialog(onSaved) {
     let d;
     try { d = await api('/api/orders'); } catch (e) { toast('读取订单失败：' + e.message, 1); return; }
     const orders = (d.orders || []).filter(o => !['已发货', '已取消'].includes(o.status));
-    const MATS = ['混油', '木皮', '免漆', '其它'];
+    const MATS = OD_KIT_ITEMS;
     const map = {};
     for (const o of orders) {
       map[o.id] = {};
-      for (const mc of MATS) map[o.id][mc] = { ready: odMatReady(o, mc) ? 1 : 0, at: odMatArrival(o, mc) || '' };
+      for (const mc of MATS) {
+        const st = odMatState(o, mc);
+        map[o.id][mc] = { st: st.st, at: st.at };
+      }
     }
     const dlg = document.createElement('div');
     dlg.className = 'modal-mask';
-    dlg.innerHTML = '<div class="modal" style="min-width:1080px;max-width:96vw"><h3>📊 材质到位总表（一屏批量改）</h3>' +
+    dlg.innerHTML = '<div class="modal" style="min-width:1280px;max-width:96vw"><h3>📊 材质到位总表（齐套一屏改）</h3>' +
       '<div id="od-mt-sum" class="hint" style="margin:6px 0"></div>' +
       '<div class="toolbar" style="background:#f7f9fc;border-radius:6px;padding:8px">' +
+      '<input id="od-mt-kw" placeholder="🔍 搜订单号 / 地址 / 交期" style="width:240px">' +
+      '<select id="od-mt-filter"><option value="">全部订单</option><option value="kit">✅ 齐套</option><option value="lack">⚠ 缺料</option>' +
+      '<option value="外协">未到外协</option><option value="五金">未到五金</option></select>' +
+      '<span class="hint" id="od-mt-count"></span></div>' +
+      '<div class="toolbar" style="background:#f7f9fc;border-radius:6px;padding:8px">' +
       '<b>批量应用：</b><select id="od-mt-mat">' + MATS.map(m => '<option>' + m + '</option>').join('') + '</select>' +
-      '<select id="od-mt-ready"><option value="1">✅ 大板到位（可开）</option><option value="0">⏳ 等大板回来</option></select>' +
+      '<select id="od-mt-ready"><option value="ready">✅ 到位</option><option value="wait">⏳ 未到</option><option value="none">— 无</option></select>' +
       '<label>到货日期 <input type="date" id="od-mt-at"></label>' +
       '<button class="btn sm" id="od-mt-apply-sel">应用到勾选订单</button>' +
-      '<button class="btn sm" id="od-mt-apply-all">应用到全部订单</button>' +
-      '<span class="hint">日期留空则不动原到货日期</span></div>' +
+      '<button class="btn sm" id="od-mt-apply-all">应用到筛选结果</button>' +
+      '<span class="hint">日期留空则不动原到货日期；板材按清单实际材质自动判「无」</span></div>' +
       '<div style="max-height:52vh;overflow:auto"><table class="tbl"><thead><tr><th style="width:34px"><input type="checkbox" id="od-mt-all"></th>' +
-      '<th>订单号</th><th>地址</th><th>交期</th>' + MATS.map(m => '<th>' + m + '</th>').join('') + '</tr></thead><tbody>' +
+      '<th>订单号</th><th>地址</th><th>交期</th>' + MATS.map(m => '<th>' + m + '</th>').join('') + '</tr></thead><tbody id="od-mt-body">' +
       orders.map(o => '<tr data-id="' + o.id + '"><td><input type="checkbox" class="od-mt-ck" value="' + o.id + '"></td>' +
         '<td><b>' + esc(o.order_no) + '</b></td><td title="' + esc(o.address) + '">' + esc(o.address) + '</td>' +
         '<td>' + esc(o.due_date || '—') + '</td>' +
         MATS.map(mc => '<td><select class="od-mt-r" data-id="' + o.id + '" data-mat="' + mc + '">' +
-          '<option value="1"' + (map[o.id][mc].ready ? ' selected' : '') + '>到位</option>' +
-          '<option value="0"' + (!map[o.id][mc].ready ? ' selected' : '') + '>等板</option>' +
+          '<option value="ready"' + (map[o.id][mc].st === 'ready' ? ' selected' : '') + '>到位</option>' +
+          '<option value="wait"' + (map[o.id][mc].st === 'wait' ? ' selected' : '') + '>未到</option>' +
+          '<option value="none"' + (map[o.id][mc].st === 'none' ? ' selected' : '') + '>无</option>' +
           '</select><input type="date" class="od-mt-at" data-id="' + o.id + '" data-mat="' + mc + '" value="' + esc(map[o.id][mc].at) + '" style="width:118px;font-size:11px"></td>').join('') +
         '</tr>').join('') + '</tbody></table></div>' +
       '<p class="err" id="od-mt-err"></p>' +
       '<div class="mfoot"><button class="btn" id="od-mt-no">取消</button><button class="btn primary" id="od-mt-save">💾 保存全部改动</button></div></div>';
     document.body.appendChild(dlg);
     const sum = () => {
-      const s = MATS.map(mc => {
-        let ok = 0, wait = 0, soon = '';
+      let kit = 0, lack = 0;
+      const lackBy = {};
+      for (const o of orders) {
+        const ls = MATS.filter(mc => map[o.id][mc].st === 'wait');
+        if (ls.length) { lack++; ls.forEach(mc => { lackBy[mc] = (lackBy[mc] || 0) + 1; }); }
+        else kit++;
+      }
+      const per = MATS.map(mc => {
+        let ok = 0, wait = 0, none = 0, soon = '';
         for (const o of orders) {
           const v = map[o.id][mc];
-          if (v.ready) ok++;
-          else { wait++; if (v.at && (!soon || v.at < soon)) soon = v.at; }
+          if (v.st === 'ready') ok++;
+          else if (v.st === 'wait') { wait++; if (v.at && (!soon || v.at < soon)) soon = v.at; }
+          else none++;
         }
-        return mc + ' 可开 <b>' + ok + '</b> 单 · 等板 <b>' + wait + '</b> 单' + (soon ? '（最早到货 ' + soon + '）' : '');
+        return mc + ' 到位<b>' + ok + '</b> 未到<b>' + wait + '</b> 无<b>' + none + '</b>' + (soon ? '（最早 ' + soon + '）' : '');
       });
-      dlg.querySelector('#od-mt-sum').innerHTML = s.join('　|　');
+      dlg.querySelector('#od-mt-sum').innerHTML =
+        '<b style="color:#389e0d">✅ 齐套 ' + kit + ' 单</b> · <b style="color:#d4380d">⚠ 缺料 ' + lack + ' 单</b>' +
+        (lack ? '（' + Object.keys(lackBy).map(mc => mc + lackBy[mc] + '单').join('、') + '）' : '') + '<br>' + per.join('　|　');
     };
+    /* 搜索 + 齐套筛选：只隐藏行不改 DOM 内容，未保存的改动不丢 */
+    const doFilter = () => {
+      const kw = dlg.querySelector('#od-mt-kw').value.trim().toLowerCase();
+      const f = dlg.querySelector('#od-mt-filter').value;
+      let n = 0;
+      dlg.querySelectorAll('#od-mt-body tr').forEach(tr => {
+        const o = orders.find(x => x.id === +tr.getAttribute('data-id'));
+        const txt = (o.order_no + ' ' + o.address + ' ' + (o.due_date || '')).toLowerCase();
+        const pass = (!kw || txt.indexOf(kw) >= 0) &&
+          (!f || (f === 'kit' && odLackMats2(o).length === 0) || (f === 'lack' && odLackMats2(o).length > 0) ||
+           (f === '外协' && map[o.id]['外协'].st === 'wait') || (f === '五金' && map[o.id]['五金'].st === 'wait'));
+        tr.style.display = pass ? '' : 'none';
+        if (pass) n++;
+      });
+      dlg.querySelector('#od-mt-count').textContent = '当前显示 ' + n + ' / ' + orders.length + ' 单';
+    };
+    const odLackMats2 = o => MATS.filter(mc => map[o.id][mc].st === 'wait');
+    const visibleIds = () => Array.prototype.filter.call(dlg.querySelectorAll('#od-mt-body tr'),
+      tr => tr.style.display !== 'none').map(tr => +tr.getAttribute('data-id'));
     const refreshCells = () => {
       dlg.querySelectorAll('.od-mt-r').forEach(el => {
-        const v = map[+el.getAttribute('data-id')][el.getAttribute('data-mat')];
-        el.value = String(v.ready);
+        el.value = map[+el.getAttribute('data-id')][el.getAttribute('data-mat')].st;
       });
       dlg.querySelectorAll('.od-mt-at').forEach(el => {
-        const v = map[+el.getAttribute('data-id')][el.getAttribute('data-mat')];
-        el.value = v.at;
+        el.value = map[+el.getAttribute('data-id')][el.getAttribute('data-mat')].at;
       });
-      sum();
+      sum(); doFilter();
     };
     dlg.querySelectorAll('.od-mt-r').forEach(el => {
-      el.onchange = () => { map[+el.getAttribute('data-id')][el.getAttribute('data-mat')].ready = +el.value; sum(); };
+      el.onchange = () => {
+        const v = map[+el.getAttribute('data-id')][el.getAttribute('data-mat')];
+        v.st = el.value; if (v.st === 'none') v.at = '';
+        sum(); doFilter();
+      };
     });
     dlg.querySelectorAll('.od-mt-at').forEach(el => {
       el.onchange = () => { map[+el.getAttribute('data-id')][el.getAttribute('data-mat')].at = el.value; sum(); };
     });
-    dlg.querySelector('#od-mt-all').onchange = e => dlg.querySelectorAll('.od-mt-ck').forEach(c => { c.checked = e.target.checked; });
+    dlg.querySelector('#od-mt-kw').oninput = doFilter;
+    dlg.querySelector('#od-mt-filter').onchange = doFilter;
+    dlg.querySelector('#od-mt-all').onchange = e => {
+      const vis = visibleIds();
+      dlg.querySelectorAll('.od-mt-ck').forEach(c => { c.checked = e.target.checked && vis.indexOf(+c.value) >= 0; });
+    };
     const applyBatch = selOnly => {
-      const mc = dlg.querySelector('#od-mt-mat').value, ready = +dlg.querySelector('#od-mt-ready').value, at = dlg.querySelector('#od-mt-at').value;
-      const ids = selOnly ? Array.prototype.map.call(dlg.querySelectorAll('.od-mt-ck:checked'), c => +c.value) : orders.map(o => o.id);
-      if (!ids.length) { toast('请先勾选订单', 1); return; }
-      ids.forEach(id => { if (map[id]) { map[id][mc].ready = ready; if (at) map[id][mc].at = at; } });
+      const mc = dlg.querySelector('#od-mt-mat').value, st = dlg.querySelector('#od-mt-ready').value, at = dlg.querySelector('#od-mt-at').value;
+      const vis = visibleIds();
+      const ids = selOnly
+        ? Array.prototype.map.call(dlg.querySelectorAll('.od-mt-ck:checked'), c => +c.value).filter(id => vis.indexOf(id) >= 0)
+        : vis;
+      if (!ids.length) { toast('当前筛选结果为空，请先调整筛选或勾选订单', 1); return; }
+      ids.forEach(id => {
+        if (map[id]) { map[id][mc].st = st; map[id][mc].at = st === 'none' ? '' : (at || map[id][mc].at); }
+      });
       refreshCells();
       toast('已应用 ' + ids.length + ' 单，点「保存全部改动」生效');
     };
@@ -1235,23 +1314,28 @@
       try {
         let n = 0;
         for (const o of orders) {
-          const cur = { ready: odMatReady(o, '混油') ? 1 : 0, at: odMatArrival(o, '混油') };
           const next = map[o.id];
           let changed = false;
           for (const mc of MATS) {
-            const oldReady = odMatReady(o, mc) ? 1 : 0, oldAt = odMatArrival(o, mc) || '';
-            if (next[mc].ready !== oldReady || next[mc].at !== oldAt) changed = true;
+            const old = odMatState(o, mc);
+            if (next[mc].st !== old.st || (next[mc].st !== 'none' && next[mc].at !== old.at)) changed = true;
           }
           if (changed) {
-            await api('/api/orders/' + o.id, { method: 'PUT', json: { mat_ready: next } });
+            const payload = {};
+            for (const mc of MATS) {
+              payload[mc] = next[mc].st === 'none' ? { none: 1 }
+                : { ready: next[mc].st === 'ready' ? 1 : 0, at: next[mc].at || '' };
+            }
+            await api('/api/orders/' + o.id, { method: 'PUT', json: { mat_ready: payload } });
+            o.mat_ready = JSON.stringify(payload);   /* 同步内存，概览卡与缺料小标即时更新 */
             n++;
           }
         }
-        dlg.remove(); toast('✅ 材质到位已保存 ' + n + ' 单');
+        dlg.remove(); toast('✅ 齐套到位已保存 ' + n + ' 单');
         if (onSaved) onSaved();
       } catch (e) { dlg.querySelector('#od-mt-err').textContent = e.message; btn.disabled = false; btn.textContent = '💾 保存全部改动'; }
     };
-    sum();
+    sum(); doFilter();
   }
   const OD_FOLD_KEY = 'fms_od_fold';
   function odFoldState() { try { return JSON.parse(localStorage.getItem(OD_FOLD_KEY) || '{}') || {}; } catch (e) { return {}; } }
@@ -1349,7 +1433,7 @@
           const s = odRouteStat(o, kind);
           for (const mc in s.mats) {
             const m = s.mats[mc];
-            if (m.sheetTotal <= 0) continue;
+            if (m.sheetTotal <= 0 || odMatNone(o, mc)) continue;
             const d = matStat[mc] || (matStat[mc] = { ok: [], wait: [], okSheets: 0, waitSheets: 0, waitDays: 0 });
             const id = o.order_no || o.id;
             if (odMatReady(o, mc)) {
@@ -1830,7 +1914,7 @@
       if (!ids.length) { toast('请先勾选要下发的订单', 1); return; }
       odDispatchDialog(ids.map(id => orders.find(o => o.id === id)).filter(Boolean));
     };
-    document.getElementById('od-mat-table').onclick = () => odMatTableDialog(renderOverview);
+    document.getElementById('od-mat-table').onclick = () => odMatTableDialog(() => { renderOverview(); renderPage(); });
     /* M1-89 切页秒开：有上次列表缓存先直出表格（不等网络），再并行两跳拉权限+最新订单静默刷新 */
     if (odListCache) {
       orders = odListCache.orders || []; routeConfirmed = odListCache.route_confirmed || [];

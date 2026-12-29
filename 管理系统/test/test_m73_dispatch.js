@@ -154,7 +154,7 @@ async function uiPart() {
   clickBtn('q-trace');
   ok(ids().join(',') === '1', '点「车间调整留痕」→ 筛出 D-READY');
   const row1 = document.querySelector('#od-tbl tbody tr[data-id="1"]').textContent.replace(/\s+/g, ' ');
-  ok(row1.includes('交期 2026-12-28') && row1.includes('等大板 木皮') && row1.includes('调整过'), '列表行显示交期/等大板/解锁调整留痕小标');
+  ok(row1.includes('交期 2026-12-28') && row1.includes('⚠ 缺木皮') && row1.includes('调整过'), '列表行显示交期/齐套缺料/解锁调整留痕小标');
   clickBtn('q-trace');
   /* 交期排序：未开完按交期升序（D-READY 12-28 在 D-WORK 12-29 前） */
   document.querySelector('.ov-card[data-ov="saw"]').click();
