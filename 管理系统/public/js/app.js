@@ -862,8 +862,10 @@
     renderLogin();
   }
   function showPage(name, arg) {
+    ++odRenderSeq; ++pageRenderSeq;   /* M1-93 切页即作废所有在途异步渲染 */
     if (window.NestingPage) NestingPage.leave();   // 切页时补交排版项目的待存改动
     if (window.PackingPage) window.PackingPage.leave();   /* M1-92 切页作废分拣打包在途异步渲染 */
+    if (window.ConvertPage) window.ConvertPage.leave();   /* M1-93 切页作废清单转换在途异步渲染与拖放监听 */
     if (name === 'nesting') page = { name, orderId: arg || null };
     else page = { name, orderId: arg || (page.orderId || null) };
     app.querySelectorAll('.mi').forEach(a => a.classList.toggle('on', a.getAttribute('data-page') === name));
@@ -1342,6 +1344,7 @@
   function odFoldState() { try { return JSON.parse(localStorage.getItem(OD_FOLD_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function odFoldSave(s) { try { localStorage.setItem(OD_FOLD_KEY, JSON.stringify(s)); } catch (e) { } }
   let odRenderSeq = 0;   /* M1-86 异步渲染序号：旧调用回来后不再覆盖新页面/绑定旧按钮 */
+  let pageRenderSeq = 0; /* M1-93 切页统一序号：showPage 每次切换自增，作废订单详情/系统设置等异步渲染 */
   let odListCache = null; /* M1-89 切页秒开：保留最近一次 /api/orders 结果，切回订单管理先直出表格、后台并行刷新 */
   async function renderOrders(main) {
     const seq = ++odRenderSeq;
@@ -2546,9 +2549,12 @@
 
   /* 订单详情：信息/状态/清单文件/补单板件 */
   async function renderOrderDetail(main, id) {
+    const seq = pageRenderSeq;
     main.innerHTML = '<h2>订单详情</h2><div class="card" id="odbox">加载中…</div>';
     let d;
-    try { d = await api('/api/orders/' + id); } catch (e) { document.getElementById('odbox').textContent = e.message; return; }
+    try { d = await api('/api/orders/' + id); }
+    catch (e) { const box = seq === pageRenderSeq ? document.getElementById('odbox') : null; if (box) box.textContent = e.message; return; }
+    if (seq !== pageRenderSeq) return;
     const o = d.order;
     const isManual = o.source === 'manual';
     const canEdit = me.role === 'admin' || me.role === 'designer';
@@ -2784,6 +2790,7 @@
   /* ---------------- 账号管理（M1-58 并入「⚙️ 系统设置」页，作为第三张卡） ---------------- */
   async function renderUsersCard(container, onReload) {
     const d = await api('/api/users');
+    if (!container) return;
     const cat = me.catalog || [];
     const lbl = k => { const m = cat.find(x => x.key === k); return m ? m.label : k; };
     container.innerHTML = '<div class="card"><h3>👥 账号管理</h3>' +
@@ -3050,6 +3057,7 @@
 
   /* ---------------- 系统设置（M1-57，仅管理员） ---------------- */
   async function renderSettings(main) {
+    const seq = pageRenderSeq;
     main.innerHTML = '<h2>⚙️ 系统设置</h2>' +
       '<p class="page-sub">密码、角色与转换关键字由管理员统一配置，对所有登录用户生效；账号信息存在服务器，改动即时生效。</p>' +
       '<div class="st-tabs" id="st-tabs">' +
@@ -3133,58 +3141,65 @@
     async function load() {
       try {
         const d = await api('/api/settings/overwrite-password');
+        if (seq !== pageRenderSeq || !cur) return;
         cur.innerHTML = d.configured
           ? '当前状态：<b style="color:#389e0d">已设置覆盖密码</b>'
           : '当前状态：<b style="color:#d4380d">未设置</b>（非「已导入」订单将被禁止覆盖）';
-      } catch (e) { cur.textContent = '读取失败：' + e.message; }
+      } catch (e) { if (seq === pageRenderSeq && cur) cur.textContent = '读取失败：' + e.message; }
     }
     async function loadKws() {
       try {
         const d = await api('/api/aitools/settings');
+        if (seq !== pageRenderSeq) return;
         const dk = document.getElementById('st-dk'), sk = document.getElementById('st-sk');
         if (dk && document.activeElement !== dk) dk.value = d.double_kws || '';
         if (sk && document.activeElement !== sk) sk.value = d.special_kws || '';
-      } catch (e) { const k = document.getElementById('st-kwerr'); if (k) k.textContent = '读取失败：' + e.message; }
+      } catch (e) { const k = document.getElementById('st-kwerr'); if (seq === pageRenderSeq && k) k.textContent = '读取失败：' + e.message; }
     }
     const ccCur = document.getElementById('st-cc-cur'), ccErr = document.getElementById('st-cc-err');
     async function loadCncPwd() {
       try {
         const d = await api('/api/settings/cnc-cut-password');
+        if (seq !== pageRenderSeq || !ccCur) return;
         ccCur.innerHTML = d.configured
           ? '当前状态：<b style="color:#389e0d">已设置雕刻机开料密码</b>'
           : '当前状态：<b style="color:#d4380d">未设置</b>（点「雕刻机完成」弹确认框即可）';
-      } catch (e) { ccCur.textContent = '读取失败：' + e.message; }
+      } catch (e) { if (seq === pageRenderSeq && ccCur) ccCur.textContent = '读取失败：' + e.message; }
     }
     const swCur = document.getElementById('st-sw-cur'), swErr = document.getElementById('st-sw-err');
     async function loadSawPwd() {
       try {
         const d = await api('/api/settings/saw-done-password');
+        if (seq !== pageRenderSeq || !swCur) return;
         swCur.innerHTML = d.configured
           ? '当前状态：<b style="color:#389e0d">已设置电子锯完成密码</b>'
           : '当前状态：<b style="color:#d4380d">未设置</b>（点「电子锯完成」弹确认框即可）';
-      } catch (e) { swCur.textContent = '读取失败：' + e.message; }
+      } catch (e) { if (seq === pageRenderSeq && swCur) swCur.textContent = '读取失败：' + e.message; }
     }
     const dueCur = document.getElementById('st-due-cur'), dueErr = document.getElementById('st-due-err');
     async function loadDuePwd() {
       try {
         const d = await api('/api/settings/due-unlock-password');
+        if (seq !== pageRenderSeq || !dueCur) return;
         dueCur.innerHTML = d.configured
           ? '当前状态：<b style="color:#389e0d">已设置交期解锁密码</b>'
           : '当前状态：<b style="color:#d4380d">未设置</b>（解锁交期弹确认框即可）';
-      } catch (e) { dueCur.textContent = '读取失败：' + e.message; }
+      } catch (e) { if (seq === pageRenderSeq && dueCur) dueCur.textContent = '读取失败：' + e.message; }
     }
     const ROLE_NAMES = { admin: '管理员', designer: '设计拆单', sales: '业务', workshop: '车间', packing: '打包' };
     async function loadDesignerRoles() {
       const box = document.getElementById('st-droles');
       try {
         const d = await api('/api/settings/designer-roles');
+        if (seq !== pageRenderSeq || !box) return;
         const cur = d.roles || [], all = d.all || Object.keys(ROLE_NAMES);
         box.innerHTML = all.map(r => '<label style="display:inline-flex;align-items:center;gap:5px;font-weight:normal">' +
           '<input type="checkbox" data-role="' + esc(r) + '"' + (cur.includes(r) ? ' checked' : '') + '>' + esc(ROLE_NAMES[r] || r) + '</label>').join('');
-      } catch (e) { box.textContent = '读取失败：' + e.message; }
+      } catch (e) { if (seq === pageRenderSeq && box) box.textContent = '读取失败：' + e.message; }
     }
     const reloadUsers = () => renderUsersCard(main.querySelector('#st-users'), reloadUsers);
     await Promise.all([load(), loadCncPwd(), loadSawPwd(), loadDuePwd(), loadDesignerRoles(), loadKws(), reloadUsers()]);
+    if (seq !== pageRenderSeq) return;
     document.getElementById('st-cc-save').onclick = async () => {
       const p1 = document.getElementById('st-cc-pwd').value, p2 = document.getElementById('st-cc-pwd2').value;
       ccErr.textContent = '';

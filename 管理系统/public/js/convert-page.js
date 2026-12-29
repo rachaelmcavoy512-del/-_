@@ -16,6 +16,7 @@
     filter: { route: '全部', kw: '' },
     cols: null, colFilters: {}, _dragCol: null, _cfTimer: null,
     supplementOrder: null };       // M1-60 补单产线调整 / M1-81 普通订单定产线：{id, order_no, csvText, csvName, onApplied, mode:'route'}
+  let cvRenderSeq = 0;             /* M1-93 切页渲染序号：作废旧 open() 的异步回调并清理拖放监听 */
 
   function $(id) { return state.root ? state.root.querySelector('#' + id) : null; }
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -44,6 +45,8 @@
   }
 
   async function open(main, me, opts) {
+    const seq = ++cvRenderSeq;
+    if (state._dragCleanup) { state._dragCleanup(); state._dragCleanup = null; }
     state.root = main;
     state.me = me || null;
     state.supplementOrder = (opts && opts.supplementOrder) || null;
@@ -71,16 +74,31 @@
       '<div id="cv-rulepanel"></div>';
 
     state.rules = await loadRules();
-    if (!isAdmin()) document.getElementById('cv-editrules').style.display = 'none';
+    if (seq !== cvRenderSeq || state.root !== main) return;   /* 切页后丢弃过期响应 */
+    const editRules = document.getElementById('cv-editrules');
+    const drop = document.getElementById('cv-drop'), fi = document.getElementById('cv-file'), pick = document.getElementById('cv-pick');
+    if (!drop || !fi || !pick) return;   /* 页面已被其它模块接管 */
+    if (!isAdmin() && editRules) editRules.style.display = 'none';
 
-    const drop = document.getElementById('cv-drop'), fi = document.getElementById('cv-file');
-    document.getElementById('cv-pick').onclick = () => fi.click();
+    pick.onclick = () => fi.click();
     drop.onclick = () => fi.click();
-    main.addEventListener('dragover', e => { e.preventDefault(); drop.style.borderColor = '#2f6fed'; });
-    main.addEventListener('dragleave', () => { drop.style.borderColor = '#b8c4d0'; });
-    main.addEventListener('drop', e => { e.preventDefault(); drop.style.borderColor = '#b8c4d0'; if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]); });
+    const onOver = e => { e.preventDefault(); drop.style.borderColor = '#2f6fed'; };
+    const onLeave = () => { drop.style.borderColor = '#b8c4d0'; };
+    const onDrop = e => {
+      e.preventDefault(); drop.style.borderColor = '#b8c4d0';
+      if (seq !== cvRenderSeq || state.root !== main) return;
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    };
+    main.addEventListener('dragover', onOver);
+    main.addEventListener('dragleave', onLeave);
+    main.addEventListener('drop', onDrop);
+    state._dragCleanup = () => {
+      main.removeEventListener('dragover', onOver);
+      main.removeEventListener('dragleave', onLeave);
+      main.removeEventListener('drop', onDrop);
+    };
     fi.onchange = () => { if (fi.files.length) handleFile(fi.files[0]); };
-    document.getElementById('cv-editrules').onclick = () => renderRuleEditor();
+    if (editRules) editRules.onclick = () => renderRuleEditor();
     if (state.supplementOrder && state.supplementOrder.csvText) {
       await loadCsvText(state.supplementOrder.csvText, state.supplementOrder.csvName || (state.supplementOrder.order_no + '_补单.csv'));
     }
@@ -895,7 +913,8 @@
     };
   }
 
-  const apiObj = { open, _matchOp: matchOp, _matGroup: matGroup, _confirmOverwrite: confirmOverwriteDialog, _importToOrders: importToOrders };
+  const apiObj = { open, leave() { cvRenderSeq++; if (state._dragCleanup) { state._dragCleanup(); state._dragCleanup = null; } },
+    _matchOp: matchOp, _matGroup: matGroup, _confirmOverwrite: confirmOverwriteDialog, _importToOrders: importToOrders };
   if (typeof window !== 'undefined') window.ConvertPage = apiObj;
   /* Node 下供测试引用（浏览器无影响） */
   if (typeof module !== 'undefined' && module.exports) module.exports = apiObj;

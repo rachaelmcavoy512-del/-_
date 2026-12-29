@@ -498,6 +498,7 @@
         toast('已跳过回写——当前订单的清单附件保持旧版', 1);
       }
     }
+    const seq = ++nsOpenSeq;
     active = true; orderId = oid;
     hadProject = false; cloudVersion = 0; dirty = false; sel = null;
     state.groups = []; state.openKey = null; state.clip = []; state.orderName = '';
@@ -505,13 +506,16 @@
     state.params = loadSavedParams();   /* M1-73：新订单默认=上次保存的参数（跨订单记忆） */
     main.innerHTML = '<h2>🔨 开料排版</h2><div class="card">加载中…</div>';
     let d;
-    try { d = await api('/api/orders/' + oid); } catch (e) { main.innerHTML = '<div class="card">' + esc(e.message) + '</div>'; return; }
+    try { d = await api('/api/orders/' + oid); }
+    catch (e) { if (seq === nsOpenSeq && active) main.innerHTML = '<div class="card">' + esc(e.message) + '</div>'; return; }
+    if (seq !== nsOpenSeq || !active) return;   /* 切页后丢弃过期响应，不覆盖当前页面 */
     order = d.order;
     buildShell(main, d);
     refreshSpecLibCache();   /* M1-49 规格库缓存：导入/重置默认规格用（异步，不阻塞打开） */
     // 恢复云端项目
     try {
       const pr = await api('/api/orders/' + oid + '/project');
+      if (seq !== nsOpenSeq || !active) return;   /* 切页后停止恢复项目与 render() */
       const pj = pr.project && pr.project.json;
       if (pj && Array.isArray(pj.groups) && pj.groups.length) {
         Object.assign(state, pj);
@@ -557,7 +561,9 @@
       updateGrainBtn(); render();
     }
   }
+  let nsOpenSeq = 0;   /* M1-93 切页渲染序号：作废旧 open() 的异步响应，防止切走后覆盖当前页面 */
   function leave() {
+    nsOpenSeq++;
     if (!active) return;
     active = false;
     clearTimeout(saveTimer);
