@@ -151,9 +151,12 @@ async function main() {
   ok(r.data.logs.some(l => l.action === 'order-import') && r.data.logs.some(l => l.action === 'login-fail'), '审计日志记录了导入和失败登录');
   const today = new Date().toISOString().slice(0, 10);
   ok(fs.existsSync(path.join(BACKUP, today)) && fs.readdirSync(path.join(BACKUP, today)).length >= 1, '每日备份已生成（' + today + '）');
-  /* M1-16 实时备份：启动即快照一份到 backup\realtime\ */
-  const rtDir = path.join(BACKUP, 'realtime');
-  ok(fs.existsSync(rtDir) && fs.readdirSync(rtDir).some(f => /^factory-\d{8}-\d{6}\.db$/.test(f)), '实时备份已生成快照（backup\\realtime\\）');
+/* M1-88 实时备份降频：启动不再立即快照，首次写操作后 30 秒 / 每 30 分钟一份，保留 10 份 */
+const rtDir = path.join(BACKUP, 'realtime');
+const dbSrc = fs.readFileSync(path.join(__dirname, '..', 'src/db.js'), 'utf8');
+ok(dbSrc.includes('setInterval(realtimeBackupNow, 30 * 60 * 1000)') && dbSrc.includes('pruneBackups(dir, 10)')
+  && dbSrc.includes('setTimeout(realtimeBackupNow, 30 * 1000)'),
+  '实时备份策略为写操作后 30 秒 / 每 30 分钟、保留 10 份（启动不立即快照，目录由首次快照时创建）');
 
   // 停用账号立即踢下线
   r = await req('PUT', '/api/users/2', { jsonBody: { active: 0 } });

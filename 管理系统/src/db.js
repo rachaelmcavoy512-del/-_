@@ -38,9 +38,10 @@ function open() {
 
 function get() { return db; }
 
-/* ---------------- 实时备份（M1-16）：导入/打包等写操作后 30 秒 + 每 10 分钟自动快照 ----------------
+/* ---------------- 实时备份（M1-16 / M1-88 降频）：写操作后 30 秒 + 每 30 分钟自动快照 ----------------
  * 用 VACUUM INTO 生成在线快照（不影响正在使用的库），存 backup\realtime\factory-时间.db，
- * 保留最近 50 份。恢复 = 停服务 → 把备份文件改名覆盖 data\factory.db → 重启。 */
+ * 保留最近 10 份。启动时不立即快照（避免重启叠加 IO 尖峰拖慢订单查询）；每日备份仍保留 30 天。
+ * 恢复 = 停服务 → 把备份文件改名覆盖 data\factory.db → 重启。 */
 let backupDebounce = null;
 function touchRealtimeBackup() {
   if (!db) return;
@@ -57,7 +58,7 @@ function realtimeBackupNow() {
     const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
     const dest = path.join(dir, 'factory-' + stamp + '.db');
     db.exec("VACUUM INTO '" + dest.replace(/'/g, "''") + "'");
-    pruneBackups(dir, 50);
+    pruneBackups(dir, 10);
     return dest;
   } catch (e) { return null; }   // 备份失败不影响服务（每日备份仍在）
 }
@@ -68,8 +69,8 @@ function pruneBackups(dir, keep) {
   } catch (e) { }
 }
 function startRealtimeBackup() {
-  realtimeBackupNow();                           // 启动即快照一份
-  setInterval(realtimeBackupNow, 10 * 60 * 1000); // 每 10 分钟一份
+  /* M1-88：启动不立即 VACUUM INTO（1GB 库会占满磁盘 IO 数十秒），首次写操作后 30 秒自动快照；周期放宽到 30 分钟 */
+  setInterval(realtimeBackupNow, 30 * 60 * 1000);
 }
 
 /* ---------------- 表结构 ---------------- */

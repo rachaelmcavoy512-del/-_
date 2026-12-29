@@ -33,9 +33,25 @@
   function fmtTime(s) { return (s || '').replace('T', ' ').slice(0, 16); }
   /* M1-13 开料进度单元格（排版选单列表 + 订单详情共用）：cut_stats 由服务端保存排版项目时算好存库。
      M1-53 改造：摘要只显示「合计+两产线拆分」，点「明细」弹大字窗口（用户 2026-12-24：原平铺小字看不清） */
+  /* M1-88 解析缓存：按订单对象 + 字段原始字符串缓存 JSON.parse 结果。
+     同一次刷新内概览卡/下发看板/可下清单/表格会反复读同一订单的 cut_stats/area_stats/mat_ready/lock_trace，
+     缓存后同一字符串只解析一次；源字符串变化（保存/重算/编辑）自动失效，零内存泄漏（WeakMap） */
+  const _jsonCache = new WeakMap();
+  function parseJsonCached(o, field) {
+    if (!o || typeof o !== 'object' || !o[field]) return null;
+    const src = o[field];
+    let m = _jsonCache.get(o);
+    if (!m) { m = {}; _jsonCache.set(o, m); }
+    const hit = m[field];
+    if (hit && hit.src === src) return hit.val;
+    let val = null;
+    try { val = JSON.parse(src); } catch (e) { }
+    m[field] = { src: src, val: val };
+    return val;
+  }
+  function parseCutStatsRaw(o) { return parseJsonCached(o, 'cut_stats'); }
   function parseCutStats(o) {
-    let cs = null;
-    try { cs = o && o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+    const cs = parseCutStatsRaw(o);
     return cs && cs.total ? cs : null;
   }
   /* 产线拆分：routes 为服务端小计（新）；老数据无 routes 时回退到 groups 按 key 产线段聚合；
@@ -224,10 +240,8 @@
 
   /* ---------------- M1-24 材质×去向面积统计（方案A：导入时前端算好存 orders.area_stats，详情页可一键重算） ---------------- */
   function parseAreaStats(o) {
-    try {
-      const s = o && o.area_stats ? JSON.parse(o.area_stats) : null;
-      if (s && s.total && typeof s.total.area === 'number') return s;
-    } catch (e) { }
+    const s = parseJsonCached(o, 'area_stats');
+    if (s && s.total && typeof s.total.area === 'number') return s;
     return null;
   }
   /* 订单列表「总面积」单元格 */
@@ -270,7 +284,7 @@
   /* 订单管理概览：电子锯/雕刻机分别已开与剩余、在手订单；口径与列表「产线/开料」列同源，零后端改动 */
   function odSawStat(o) {
     const L = lineInfo(o);
-    let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+    const cs = parseCutStatsRaw(o);
     let total = 0, cut = 0, routeKnown = false;
     if (cs && Array.isArray(cs.groups)) {
       for (const g of cs.groups) {
@@ -293,7 +307,7 @@
      orders.mat_ready 可逐材质覆盖（{"混油":{"ready":0,"at":""},"木皮":{"ready":1,"at":"2026-12-27"}}） */
   function odMatClass(m) { const s = String(m || ''); return s.includes('混油') ? '混油' : s.includes('木皮') ? '木皮' : s.includes('免漆') ? '免漆' : '其它'; }
   function odMatCfg(o, mat) {
-    let ov = {}; try { ov = o && o.mat_ready ? JSON.parse(o.mat_ready) : {}; } catch (e) { ov = {}; }
+    const ov = parseJsonCached(o, 'mat_ready') || {};
     const cfg = ov && ov[odMatClass(mat)];
     return cfg && typeof cfg === 'object' ? cfg : (cfg != null ? { ready: cfg } : {});
   }
@@ -305,7 +319,10 @@
   }
   function odMatArrival(o, mat) { return odMatCfg(o, mat).at || ''; }
   function odDelivered(o) { return !!(o && !['已导入', '排版中', '已取消'].includes(o.status)); }
-  function odLockLog(o) { try { const a = JSON.parse(o.lock_trace || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function odLockLog(o) {
+    const a = o && o.lock_trace ? parseJsonCached(o, 'lock_trace') : [];
+    return Array.isArray(a) ? a : [];
+  }
   /* M1-74 订单列表独立「交期」列：逾期红底 / 2 天内橙底 / 已排蓝底 / 未设灰，表头可点排序 */
   function odDueInfo(o) {
     const d = (o && o.due_date) || '';
@@ -349,7 +366,7 @@
     const set = {};
     const a = parseAreaStats(o);
     if (a && Array.isArray(a.mats)) for (const m of a.mats) set[odMatClass(m)] = 1;
-    let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+    const cs = parseCutStatsRaw(o);
     if (cs && Array.isArray(cs.matAreas)) for (const m of cs.matAreas) set[odMatClass(m.mat)] = 1;
     else if (cs && Array.isArray(cs.details)) for (const m of cs.details) set[odMatClass(m.mat)] = 1;
     if (!Object.keys(set).length) ['混油', '木皮', '免漆'].forEach(k => set[k] = 1);
@@ -392,11 +409,28 @@
     }
     return s;
   }
+  /* M1-88 按「订单 + 产线」复用统计结果：概览卡/下发看板/可下清单/表格筛选各算一遍，
+     缓存按输入字段引用比对，订单字段一变即自动重算；返回对象只读，调用方不得修改 */
+  const _odRouteCache = new WeakMap();
   function odRouteStat(o, kind) {
+    let m = _odRouteCache.get(o);
+    if (!m) { m = {}; _odRouteCache.set(o, m); }
+    const sig = (m.sig && m.sig.cut_stats === o.cut_stats && m.sig.area_stats === o.area_stats &&
+      m.sig.mat_ready === o.mat_ready && m.sig.saw_done === !!o.saw_done &&
+      m.sig.cnc_cut === !!o.cnc_cut && m.sig.status === o.status) ? m.sig :
+      (m.sig = { cut_stats: o.cut_stats, area_stats: o.area_stats, mat_ready: o.mat_ready,
+        saw_done: !!o.saw_done, cnc_cut: !!o.cnc_cut, status: o.status });
+    const hit = m[kind];
+    if (hit && hit.sig === sig) return hit.val;
+    const val = odRouteStatCompute(o, kind);
+    m[kind] = { sig: sig, val: val };
+    return val;
+  }
+  function odRouteStatCompute(o, kind) {
     const kw = kind === 'saw' ? '电子锯' : '雕刻机';
     const L = lineInfo(o);
     const mark = kind === 'saw' ? L.sawDone : L.cncDone;
-    let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+    const cs = parseCutStatsRaw(o);
     const finishMap = {};
     if (cs && Array.isArray(cs.finishMatAreas)) for (const fa of cs.finishMatAreas) {
       if (!String(fa.route || '').includes(kw)) continue;
@@ -542,9 +576,9 @@
      pend = 已交车间 + 大板到位 + 一张未开 的「订单 × 产线 × 材质」条目（与概览卡「可下」同口径）
      wait = 等大板条目（不进可下，附到货日期与已等天数）
      排序：①交期升序（无交期排后）②同交期时该产线当前在手张数较少者优先 ③订单号稳定 */
-  function computeDispatch(orders) {
+  function computeDispatch(orders, ov) {
     const lineStat = kind => {
-      const L = odLineOverview(orders, kind);
+      const L = (ov && ov[kind]) || odLineOverview(orders, kind);
       const ids = {};
       (L.pend.orders || []).concat(L.working.orders || []).forEach(k => { ids[k] = 1; });
       return { kind: kind, orders: Object.keys(ids).length, sheets: Math.round(L.leftSheets), part: L.leftFPart };
@@ -595,7 +629,7 @@
   }
   /* 老格式排版数据（M1-53 前格式，key 无产线段解析为「未指定」）的大板张数；非老格式返回 0 */
   function odOldUnsplitSheets(o) {
-    let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+    const cs = parseCutStatsRaw(o);
     if (!cs) return 0;
     const noRoute = v => { const rt = String(v || '').trim(); return !rt || rt === '未指定'; };
     let old = false;
@@ -1198,7 +1232,7 @@
          消除「已排好可交车间 N 单」与「暂无材质数据」自相矛盾；只补显示与筛选，不改统计源与导出 */
       for (const o of readyOrders) {
         if (odRouteStat(o, 'saw').sheetTotal > 0 || odRouteStat(o, 'cnc').sheetTotal > 0) continue;
-        let cs = null; try { cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; } catch (e) { }
+        const cs = parseCutStatsRaw(o);
         if (!cs || !Array.isArray(cs.groups) || !cs.groups.length) continue;
         const gm = {};
         for (const g of cs.groups) {
@@ -1293,7 +1327,7 @@
       });
       bindFilterBtns(box);
       renderDispatch(v);
-      renderReadyList(computeDispatch(orders));
+      renderReadyList(computeDispatch(orders, v));
     }
     /* M1-74 可见的「📋 可下清单（建议优先级）」：直接列出当前可开订单，附交期/到位材质/产线/在手负载/建议原因，
        不混入等大板；点「定位」在下方表格筛出该单，点「详情」进排产卡。纯显示层，不改状态与导出链 */

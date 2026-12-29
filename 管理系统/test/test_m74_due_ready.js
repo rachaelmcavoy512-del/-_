@@ -116,7 +116,7 @@ function stats(route, mat, sheets, cutCount) {
   ok(!!ver && idx.includes('/js/lib/sawexport.js?v=' + ver) && idx.includes('/js/lib/printview.js?v=' + ver),
     '前端版本 ' + ver + ' 与引擎/导出 lib 引用同步（文件本身零改动）');
   const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
-  ok(appSrc.includes('function computeDispatch(orders)') && appSrc.includes('function renderReadyList(disp)'),
+  ok(appSrc.includes('function computeDispatch(orders, ov)') && appSrc.includes('function renderReadyList(disp)'),
     '建议优先级与可下清单逻辑只在订单管理 app.js 显示层');
 
   console.log('\n=== 结果：' + pass.length + ' 过 / ' + fail.length + ' 挂 ===');
