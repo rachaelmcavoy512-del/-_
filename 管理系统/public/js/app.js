@@ -1107,6 +1107,7 @@
 
   /* ---------------- 订单管理 ---------------- */
   const OD_COLW_KEY = 'fms_od_colw_v2', OD_SIZE_KEY = 'fms_od_pagesize', OD_DES_KEY = 'fms_od_designers';   /* M1-85 列结构改版，独立新键避免旧列宽错配 */
+  const DLOG_COLW_KEY = 'fms_dlog_colw_v1';   /* M1-106 下发台账独立列宽键，不碰订单明细/排版选单页已保存列宽 */
   function odSavedColw() { try { return JSON.parse(localStorage.getItem(OD_COLW_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function odDesigners() { try { const a = JSON.parse(localStorage.getItem(OD_DES_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
   function odDesignersSave(a) { try { localStorage.setItem(OD_DES_KEY, JSON.stringify(a)); } catch (e) { } }
@@ -1965,9 +1966,24 @@
         '<button class="od-fold" id="od-dlog-fold">' + (open ? '收起 ▾' : '展开 ▸') + '</button></div>';
       if (!open) { box.innerHTML = head; return; }
       const rows = evts.slice(0, 40);
+      /* M1-106 下发台账加「地址」列（同订单列表 o.address）+ 独立列宽拖拽保存 */
+      const cols = [
+        { k: 'time', label: '时间', w: 145 },
+        { k: 'by', label: '操作人', w: 80 },
+        { k: 'no', label: '订单号', w: 125 },
+        { k: 'addr', label: '地址', w: 260 },
+        { k: 'act', label: '动作', w: 115 },
+        { k: 'prev', label: '下发前状态', w: 105 },
+        { k: 'op', label: '操作', w: 70 },
+      ];
+      let savedDlog = {};
+      try { savedDlog = JSON.parse(localStorage.getItem(DLOG_COLW_KEY) || '{}') || {}; } catch (e) { }
+      const cgHtml = '<colgroup>' + cols.map(c => '<col style="width:' + (savedDlog[c.k] || c.w) + 'px">').join('') + '</colgroup>';
       box.innerHTML = head + '<div class="card" style="margin-top:6px">' + (rows.length
-        ? '<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>时间</th><th>操作人</th><th>订单号</th><th>动作</th><th>下发前状态</th><th>操作</th></tr></thead><tbody>' +
+        ? '<div style="overflow-x:auto"><table class="tbl" id="od-dlog-tbl" style="table-layout:fixed;min-width:900px">' + cgHtml +
+          '<thead><tr>' + cols.map(c => '<th>' + c.label + '</th>').join('') + '</tr></thead><tbody>' +
           rows.map(e => '<tr><td>' + esc(e.t.t || '') + '</td><td>' + esc(e.t.by || '') + '</td><td><b>' + esc(e.o.order_no) + '</b></td>' +
+            '<td class="dlog-addr" title="' + esc(e.o.address || '') + '">' + (e.o.address ? esc(e.o.address) : '<span class="hint">—</span>') + '</td>' +
             '<td>' + (e.t.act === 'dispatch' ? '<span class="st st-已出料单">📤 下发车间</span>' : '<span class="st st-排版中">↺ 撤回下发</span>') + '</td>' +
             '<td>' + esc(e.t.prev_status || '—') + '</td><td>' +
             (e.t.act === 'dispatch' && odCanUndoDispatch(e.o) ? '<a class="lnk" data-undo=' + e.o.id + '>↺ 撤回</a>' : '<span class="hint">—</span>') +
@@ -1979,6 +1995,30 @@
           if (o) odUndoDispatchOne(o);
         };
       });
+      const dlogTbl = document.getElementById('od-dlog-tbl');
+      if (dlogTbl) {
+        dlogTbl.querySelectorAll('thead th').forEach((th, idx) => {
+          const grip = document.createElement('div');
+          grip.className = 'col-grip'; grip.title = '拖动调整列宽（自动保存）';
+          if (th.ownerDocument.defaultView.getComputedStyle(th).position === 'static') th.style.position = 'relative';
+          th.appendChild(grip);
+          grip.addEventListener('mousedown', function (ev) {
+            ev.preventDefault(); ev.stopPropagation();
+            const cg = dlogTbl.querySelector('colgroup');
+            const startX = ev.clientX, startW = parseFloat(cg.children[idx].style.width) || cols[idx].w;
+            function move(e2) { cg.children[idx].style.width = Math.max(40, startW + (e2.clientX - startX)) + 'px'; }
+            function up() {
+              document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up);
+              const w = {};
+              try { w = JSON.parse(localStorage.getItem(DLOG_COLW_KEY) || '{}') || {}; } catch (e) { }
+              cols.forEach((c, i) => { w[c.k] = Math.round(parseFloat(cg.children[i].style.width) || c.w); });
+              try { localStorage.setItem(DLOG_COLW_KEY, JSON.stringify(w)); } catch (e) { }
+              toast('列宽已保存');
+            }
+            document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+          });
+        });
+      }
     }
     document.getElementById('od-quickpick').onclick = e => {
       const b = e.target && e.target.closest && e.target.closest('[data-pick]');

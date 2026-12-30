@@ -127,8 +127,8 @@ async function main() {
   const appSrc2 = read('public/js/app.js');
   const pkSrc2 = read('public/js/packing-page.js');
   const gripGuard = "if (th.ownerDocument.defaultView.getComputedStyle(th).position === 'static') th.style.position = 'relative';";
-  ok((appSrc2.match(new RegExp(gripGuard.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length === 2,
-    'app.js 两处列宽拖拽：sticky 表头不再被行内 relative 覆盖（订单表「操作」表头/排版选单表头都钉得住）');
+  ok((appSrc2.match(new RegExp(gripGuard.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length === 3,
+    'app.js 三处列宽拖拽：sticky 表头不再被行内 relative 覆盖（订单表「操作」表头/排版选单表头/下发台账表头）');
   ok((pkSrc2.match(new RegExp(gripGuard.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length === 2,
     'packing-page.js 两处列宽拖拽：选单表/板件管理表头吸顶同样修复');
   ok(appSrc2.includes('class="ns-name-line" title="\' + esc(orderNameOf(o)) + \'">\'') && pkSrc2.includes('\'<td title="\' + esc(orderNameOf(o)) + \'">\''),

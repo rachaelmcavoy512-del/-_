@@ -184,6 +184,8 @@ input, select, button { font-family: inherit; font-size: 14px; }
 /* M1-85 地址列两行：上行地址省略+悬停全文，下行醒目开料提醒 */
 #od-tbl td.od-addr-cell { white-space: normal; max-width: 300px; }
 #od-tbl .od-addr-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+/* M1-106 下发台账地址列：单行省略+悬停看全文，列宽可拖 */
+#od-dlog-tbl td.dlog-addr { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #od-tbl .od-addr-remind { margin-top: 2px; }
 #od-tbl .od-addr-remind .od-cut-remind { max-width: 100%; font-size: 11px; padding: 1px 6px; }
 /* 分拣打包 / 开料排版选单表「订单名」（含长地址）：同款单行省略 + 悬停看全文 */
