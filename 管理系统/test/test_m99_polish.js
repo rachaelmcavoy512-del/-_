@@ -28,7 +28,7 @@ ok(cv.includes("const base = state.csvName ? baseName() : sup.order_no;")
   && cv.includes("{ name: base + '_' + name + '.csv', kind: 'cnc-csv'"),
   '定产线三件套用 baseName()（订单号-地址），补单仍沿用旧短名');
 ok(cv.includes("function baseName() { return state.csvName.replace(/\\.csv$/i, ''); }")
-  && cv.includes("await loadCsvText(state.supplementOrder.csvText, state.supplementOrder.csvName"),
+  && /await loadCsvText\(state\.supplementOrder\.csvText,\s*state\.supplementOrder\.csvName/.test(cv),
   '定线入口已载入原始 csvName，baseName() 能还原带地址文件名');
 
 console.log('=== 3. 材质到位总表批量应用两行排布 ===');

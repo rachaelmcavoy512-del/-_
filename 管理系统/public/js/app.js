@@ -366,6 +366,12 @@
     const a = o && o.lock_trace ? parseJsonCached(o, 'lock_trace') : [];
     return Array.isArray(a) ? a : [];
   }
+  /* M1-109 上次确认定线时的手工改判块数（零新列，存 orders.lock_trace 的 route-manual 留痕） */
+  function odManualN(o) {
+    const log = odLockLog(o);
+    for (let i = log.length - 1; i >= 0; i--) if (log[i] && log[i].act === 'route-manual') return Math.max(0, parseInt(log[i].n, 10) || 0);
+    return 0;
+  }
   /* M1-74 订单列表独立「交期」列：逾期红底 / 2 天内橙底 / 已排蓝底 / 未设灰，表头可点排序 */
   function odDueInfo(o) {
     const d = (o && o.due_date) || '';
@@ -423,6 +429,8 @@
     const parts = [];
     if (routeConfirmed && routeConfirmed.includes(o.id)) {
       parts.push('<span class="od-route-done" title="产线已由排版负责人确认，可进入开料排版">✅ 已定线</span>');
+      const mn = odManualN(o);
+      if (mn > 0) parts.push('<span class="od-manual-tag" title="上次定线时手工调整过 ' + mn + ' 块板件去向；点「⚙️ 定产线」可恢复并一键只看这些板件">✋ 手工 ' + mn + ' 块</span>');
     } else if (['已导入', '排版中'].includes(o.status)) {
       parts.push('<span class="od-route-wait" title="设计师已导入，产线尚未确认，请先定产线再排版">⏳ 待定线</span>');
     }
@@ -2488,9 +2496,19 @@
     if (!src) return { err: '该订单没有原始清单（csv-src）附件，无法定产线' };
     const rr = await fetch('/api/files/' + src.id);
     if (!rr.ok) return { err: '原始清单读取失败（HTTP ' + rr.status + '）' };
+    /* M1-109 同时读取最新标准清单（xlsx）用于恢复上次定线的最终去向，避免进入定产线被规则重分洗掉 */
+    const cl = (d.files || []).filter(f => f.kind === 'checklist').sort((a, b) => b.id - a.id)[0];
+    let checklistBuf = null;
+    if (cl) {
+      try {
+        const cr = await fetch('/api/files/' + cl.id);
+        if (cr.ok) checklistBuf = await cr.arrayBuffer();
+      } catch (e) { /* 恢复失败时降级为按当前规则分流并提示 */ }
+    }
     return {
       csvText: decodeCsvBuf(new Uint8Array(await rr.arrayBuffer())),
       csvName: src.orig_name || (d.order.order_no + '_原始清单.csv'),
+      checklistBuf: checklistBuf,
       order: d.order
     };
   }
@@ -2500,7 +2518,7 @@
       if (r.err) { toast(r.err, 1); return; }
       showPage('convert', { supplementOrder: {
         mode: 'route', id: r.order.id, order_no: r.order.order_no,
-        csvText: r.csvText, csvName: r.csvName, onApplied: onDone
+        csvText: r.csvText, csvName: r.csvName, checklistBuf: r.checklistBuf, onApplied: onDone
       } });
     } catch (e) { toast('打开定产线失败：' + e.message, 1); }
   }

@@ -1231,6 +1231,11 @@ route('POST', '/api/orders/:id/route-apply', { bodyLimit: 64 * 1024 * 1024 }, as
       ins.run(o.id, it.kind, it.orig, it.stored, it.buf.length, ver, sess.username);
     }
     if (stats != null) db.prepare('UPDATE orders SET area_stats = ? WHERE id = ?').run(JSON.stringify(stats), o.id);
+    /* M1-109 逐单记录本次定线的手工改判块数（复用 orders.lock_trace 零新列，不回刷历史订单） */
+    const now = db.prepare("SELECT datetime('now','localtime') AS t").get().t;
+    const trace = m90Trace(o);
+    m90Push(trace, { t: now, by: sess.username, act: 'route-manual', n: Math.max(0, parseInt(body.manual_n, 10) || 0) });
+    db.prepare('UPDATE orders SET lock_trace = ? WHERE id = ?').run(JSON.stringify(trace), o.id);
     const row = db.prepare("SELECT value FROM settings WHERE key = 'route_confirmed_orders'").get();
     try { arr = JSON.parse((row && row.value) || '[]'); if (!Array.isArray(arr)) arr = []; } catch (e) { arr = []; }
     if (!arr.includes(o.id)) arr.push(o.id);

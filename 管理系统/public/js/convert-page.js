@@ -15,6 +15,7 @@
     overrides: new Map(),          // 手动改判：ri(板件行号) → catId（与 V5 manual 同款；改规则重排后保留，换文件清空）
     filter: { route: '全部', kw: '' },
     conds: [], condLogic: 'and', filterOpen: false,   /* M1-108 多条件筛选（对标分拣打包） */
+    onlyManual: false, routeRestore: null,            /* M1-109 恢复上次定线结果 + 只看手工调整 */
     cols: null, colFilters: {}, _dragCol: null, _cfTimer: null,
     supplementOrder: null };       // M1-60 补单产线调整 / M1-81 普通订单定产线：{id, order_no, csvText, csvName, onApplied, mode:'route'}
   let cvRenderSeq = 0;             /* M1-93 切页渲染序号：作废旧 open() 的异步回调并清理拖放监听 */
@@ -61,6 +62,7 @@
     /* 每次进入清单转换页，清空上次残留的筛选条件（不存盘、不留旧值） */
     clearTimeout(state._cfTimer);
     state.colFilters = {}; state.conds = []; state.condLogic = 'and'; state.filterOpen = false;
+    state.onlyManual = false; state.routeRestore = null;
     state.filter = { route: '全部', kw: '' };
     const isRoute = !!(state.supplementOrder && state.supplementOrder.mode === 'route');
     main.innerHTML = '<h2>📄 清单转换' + (state.supplementOrder ? (isRoute ? ' · 订单定产线' : ' · 补单产线调整') : '') + '</h2>' +
@@ -109,7 +111,9 @@
     fi.onchange = () => { if (fi.files.length) handleFile(fi.files[0]); };
     if (editRules) editRules.onclick = () => renderRuleEditor();
     if (state.supplementOrder && state.supplementOrder.csvText) {
-      await loadCsvText(state.supplementOrder.csvText, state.supplementOrder.csvName || (state.supplementOrder.order_no + '_补单.csv'));
+      await loadCsvText(state.supplementOrder.csvText,
+        state.supplementOrder.csvName || (state.supplementOrder.order_no + '_补单.csv'),
+        { checklistBuf: state.supplementOrder.checklistBuf });
     }
   }
 
@@ -130,15 +134,54 @@
       await loadCsvText(text, f.name);
     } catch (e) { toast('转换失败：' + e.message, 1); }
   }
-  async function loadCsvText(text, name) {
+  async function loadCsvText(text, name, opts) {
     state.csvName = name; state.csvText = text;
     clearTimeout(state._cfTimer);
     state.overrides = new Map();   // 换新文件，清空上一份的手动改判
     state.colFilters = {}; state.conds = []; state.condLogic = 'and'; state.filterOpen = false;
+    state.onlyManual = false; state.routeRestore = null;
     state.filter = { route: '全部', kw: '' };   // 换文件也清空筛选条件
     state.result = window.ConvertEngine.run({ text: text, rules: state.rules });
+    /* M1-109 定产线入口：先从已保存的标准清单还原上次最终去向，绝不默认按当前规则重分 */
+    if (opts && opts.checklistBuf) {
+      const rr = restoreFromChecklist(state.result, opts.checklistBuf);
+      if (rr.restored) {
+        state.overrides = rr.overrides;
+        window.ConvertEngine.reclassify(state.result, state.overrides);
+        state.routeRestore = { ok: true, manualN: state.overrides.size };
+      } else {
+        state.routeRestore = { ok: false, reason: rr.reason };
+      }
+    }
     renderResult();
     toast('转换完成：' + state.result.recs.length + ' 块板件，' + Object.entries(state.result.stats).map(([k, v]) => k + ' ' + v).join('、'));
+  }
+
+  /* M1-109 从已存标准清单 xlsx 还原上次定线的最终「开料去向」：
+     行序与原始 CSV 一致，逐行与当前规则自动结果对比，不同的记为手动改判（overrides） */
+  function restoreFromChecklist(result, buf) {
+    if (!buf || !window.XLSX) return { restored: false, reason: 'no_file' };
+    try {
+      const wb = window.XLSX.read(new Uint8Array(buf), { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const aoa = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      if (!aoa || aoa.length < 2) return { restored: false, reason: 'empty' };
+      const head = aoa[0].map(x => String(x == null ? '' : x).trim());
+      const hi = head.indexOf(window.ConvertEngine.ROUTE_HEADER);
+      if (hi < 0) return { restored: false, reason: 'no_col' };
+      const rows = aoa.slice(1).filter(r => r && r.some(v => String(v == null ? '' : v).trim() !== ''));
+      if (rows.length !== result.recs.length) return { restored: false, reason: 'row_mismatch', got: rows.length, want: result.recs.length };
+      const byName = {};
+      result.rules.categories.forEach(c => { byName[c.name] = c.id; });
+      const ov = new Map();
+      rows.forEach((row, i) => {
+        const rec = result.recs[i];
+        const nm = String(row[hi] == null ? '' : row[hi]).trim();
+        const cid = byName[nm];
+        if (cid && cid !== rec.catId) ov.set(String(rec.ri), cid);
+      });
+      return { restored: true, overrides: ov };
+    } catch (e) { return { restored: false, reason: 'parse_error', error: e.message }; }
   }
 
   function download(name, blob) {
@@ -228,6 +271,7 @@
       const hay = (rec.std['模块名称'] + ' ' + rec.std['板件名称'] + ' ' + rec.std['材质'] + ' ' + rec.std['条形码'] + ' ' + rec.std['单元柜名称']).toLowerCase();
       if (!hay.includes(kw)) return false;
     }
+    if (state.onlyManual && !rec.manual) return false;   /* M1-109 只看手工调整过的板件 */
     const conds = (state.conds || []).filter(c => c.field && c.field !== skipField);
     if (!conds.length) return true;
     const rs = conds.map(c => matchOp(recVal(rec, c.field), c.op, c.val, isNumCol(c.field)));
@@ -306,7 +350,7 @@
           }
           const st = window.ConvertEngine.computeAreaStats(r.fullAoa);
           btn.textContent = '⏳ 定线中…';
-          await api('/api/orders/' + sup.id + '/route-apply', { method: 'POST', json: { files: files, stats: st && st.total.n ? st : null } });
+          await api('/api/orders/' + sup.id + '/route-apply', { method: 'POST', json: { files: files, stats: st && st.total.n ? st : null, manual_n: state.overrides.size } });
           toast('✅ 订单「' + sup.order_no + '」已定线：' + cons.n + ' 块板件守恒（标准清单与分流 CSV 一致），进排版按提示重新导入');
         } else {
           /* 补单产线调整沿用原逐条上传链（含 csv-src 重传），行为不变 */
@@ -447,15 +491,19 @@
       '<button class="btn sm" id="cv-colbtn">⚙ 显示列 / 顺序</button>' +
       '<button class="btn sm" id="cv-colreset">恢复默认列</button>' +
       '<button class="btn sm" id="cv-clrovr">🧹 清除手动调整</button>' +
-      '<span style="flex:1"></span>' +
-      '<span id="cv-batch" style="display:none">已选 <b id="cv-selcount">0</b> 块 → 改为 <select id="cv-batch-cat">' + cats.map(c => '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>').join('') + '</select>' +
-      ' <button class="btn sm primary" id="cv-batch-go">应用</button> <button class="btn sm" id="cv-batch-clear">取消勾选</button></span>' +
-      '</div>' +
+      '<span style="flex:1"></span></div>' +
       '<div id="cv-colpanel" style="display:none;border:1px solid #e3e8ef;border-radius:8px;padding:10px;margin:8px 0;background:#fbfcfe"></div>' +
       '<div class="toolbar" style="gap:8px;padding:4px 0">' +
       '<button class="btn sm" id="cv-morefilter">' + (state.filterOpen ? '▲ 收起筛选' : '🔽 更多筛选' + (state.conds.length ? ' (' + state.conds.length + ')' : '')) + '</button>' +
       '<span class="hint">点表头旁 漏斗图标 看该列全部取值并多选；筛选只影响显示，不改导出文件</span></div>' +
       '<div id="cv-filterbox"' + (state.filterOpen ? '' : ' style="display:none"') + '></div>' +
+      '<div id="cv-route-state"></div>' +
+      '<div id="cv-batch" class="cv-batch-bar" style="display:none">' +
+      '<span class="cv-batch-count">☑ 已选 <b id="cv-selcount">0</b> 块</span>' +
+      '<span class="cv-batch-arrow">→ 改为</span>' +
+      '<select id="cv-batch-cat">' + cats.map(c => '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>').join('') + '</select>' +
+      '<button class="btn primary" id="cv-batch-go">✅ 应用</button>' +
+      '<button class="btn" id="cv-batch-clear">取消勾选</button></div>' +
       '<div style="max-height:520px;overflow:auto;border:1px solid #e3e8ef;border-radius:8px">' +
       '<table class="tbl" id="cv-tbl" style="font-size:12px;border-collapse:collapse;table-layout:fixed"><thead id="cv-thead"></thead><tbody id="cv-tbody"></tbody></table></div>' +
       '<p class="hint" id="cv-filtercount"></p></div>';
@@ -463,6 +511,7 @@
     renderRows();
     renderColPanel(false);
     renderFilterBar();
+    renderRouteState();
     document.getElementById('cv-morefilter').onclick = () => {
       state.filterOpen = !state.filterOpen;
       const box = document.getElementById('cv-filterbox');
@@ -652,6 +701,7 @@
     if (ms) ms.innerHTML = matStatHtml(r);
     const clrBtn = document.getElementById('cv-clrovr');
     if (clrBtn) clrBtn.textContent = n ? '🧹 清除手动调整(' + n + ')' : '🧹 清除手动调整';
+    renderRouteState();
     // 下载/导入按钮跟着重建（雕刻机清单与去向变了）
     bindDlBar(el.querySelector('#cv-dlbar'), r);
   }
@@ -693,8 +743,47 @@
     const el = $('cv-result');
     if (!el) return;
     const n = el.querySelectorAll('#cv-tbody input[data-sel]:checked').length;
-    el.querySelector('#cv-batch').style.display = n ? 'inline-flex' : 'none';
+    el.querySelector('#cv-batch').style.display = n ? 'flex' : 'none';
     el.querySelector('#cv-selcount').textContent = n;
+  }
+
+  /* M1-109 定产线恢复提示 / 只看手动调整 / 主动按当前规则重新分流 */
+  function renderRouteState() {
+    const box = $('cv-route-state');
+    if (!box) return;
+    const n = state.overrides ? state.overrides.size : 0;
+    const isRoute = !!(state.supplementOrder && state.supplementOrder.mode === 'route');
+    const rr = state.routeRestore;
+    let msg = '', warn = false;
+    if (isRoute && rr && rr.ok === false) {
+      warn = true;
+      msg = '⚠ 未找到可恢复的上次标准清单（' + (rr.reason === 'row_mismatch' ? '板件行数不一致' : '清单缺失或格式不符') +
+        '），本次已按当前规则分流；请核对后再点「✅ 确认定线」。';
+    } else if (isRoute && rr && rr.ok) {
+      msg = n > 0
+        ? '✅ 已恢复上次定线结果 · 上次手工调整 <b>' + n + '</b> 块（与当前规则不同的板件，已标「手动」）'
+        : '✅ 已恢复上次定线结果 · 本单全按规则自动分流，无手工调整';
+    } else if (n > 0) {
+      msg = '✋ 本次手工调整 <b>' + n + '</b> 块（标记「手动」）';
+    }
+    if (!msg) { box.innerHTML = ''; box.className = ''; return; }
+    box.className = 'cv-route-state' + (warn ? ' warn' : '');
+    box.innerHTML = '<span style="flex:1">' + msg + '</span>' +
+      (n > 0 ? '<button class="btn sm' + (state.onlyManual ? ' primary' : '') + '" id="cv-only-manual">' +
+        (state.onlyManual ? '✓ 只看手动调整 (' + n + ')' : '🔍 只看手动调整 (' + n + ')') + '</button>' : '') +
+      (isRoute ? '<button class="btn sm" id="cv-reset-route" title="放弃上次定线结果，按当前分流规则重新分一遍">🔄 按当前规则重新分流</button>' : '');
+    const om = box.querySelector('#cv-only-manual');
+    if (om) om.onclick = () => { state.onlyManual = !state.onlyManual; renderRouteState(); renderRows(); };
+    const rb = box.querySelector('#cv-reset-route');
+    if (rb) rb.onclick = () => {
+      if (!confirm('按当前分流规则重新分一遍？\n上次定线的手工调整会在此页面被清空；只要不点「✅ 确认定线」，服务器上的数据不会变。')) return;
+      state.overrides = new Map();
+      window.ConvertEngine.reclassify(state.result, state.overrides);
+      state.routeRestore = { ok: true, manualN: 0, reset: true };
+      state.onlyManual = false;
+      refreshStatLine(); renderHead(); renderRouteState(); renderRows();
+      toast('已按当前规则重新分流（未确认定线前不影响服务器数据）');
+    };
   }
 
   /* M1-108 表头漏斗图标整体筛选：列出该列全部取值+各多少块，支持搜索/全选/清空/多选勾选；

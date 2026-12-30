@@ -83,7 +83,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         { name: base + '_电子锯.csv', kind: 'cnc-csv', b64: b64('板号,材质\nP1,混油板') },
         { name: base + '_雕刻机.csv', kind: 'cnc-csv', b64: b64('板号,材质\n') },
       ],
-      stats: stats,
+      stats: stats, manual_n: 2,
     }, cookie);
     ok(r.status === 200 && r.json.count === 3 && r.json.route_confirmed.includes(oid),
       '单次 route-apply 返回成功且含定线标记');
@@ -93,8 +93,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       && files.some(f => f.orig_name === base + '_电子锯.csv') && files.some(f => f.orig_name === base + '_雕刻机.csv'),
       '三件套附件一次落库，文件名与一键导入一致（带地址）');
 
-    const o = dbh.prepare('SELECT area_stats FROM orders WHERE id = ?').get(oid);
+    const o = dbh.prepare('SELECT area_stats, lock_trace FROM orders WHERE id = ?').get(oid);
     ok(!!o && o.area_stats && o.area_stats.indexOf('"area":0.45') >= 0, '面积统计同事务写入');
+    let trace = [];
+    try { trace = JSON.parse(o.lock_trace || '[]'); } catch (e) { }
+    ok(trace.some(t => t.act === 'route-manual' && t.n === 2), '手工改判块数同事务记入已有 lock_trace（M1-109，零新列不回刷历史）');
     const audit = dbh.prepare("SELECT count(*) n FROM audit_log WHERE action='order-route-apply'").get().n;
     ok(audit === 1, '只记一条合并审计（原 5 个请求各记一次）');
 
