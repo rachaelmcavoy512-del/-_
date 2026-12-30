@@ -23,7 +23,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const db = fs.readFileSync(path.join(ROOT, 'src/db.js'), 'utf8');
   const idx = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const ver = (idx.match(/FMS_FE_VERSION = '(200m\d+)'/) || [])[1] || '';
-  ok(parseInt(ver.slice(4), 10) >= 175, '前端版本 ' + ver + ' 防缓存');
+  ok(parseInt(ver.slice(4), 10) >= 176, '前端版本 ' + ver + ' 防缓存');
+  ok(cv.includes('o.body = JSON.stringify(o.json)') && cv.includes("'Content-Type': 'application/json'"),
+    'convert-page 的 api() 真正把 json 序列化进 fetch body（修复「附件数量不对」）');
   ok(api.includes("route('POST', '/api/orders/:id/route-apply', { bodyLimit: 64 * 1024 * 1024 }")
     && api.includes("db.exec('BEGIN IMMEDIATE')"), '服务端新增单次事务定线接口（64MB 上限）');
   ok(cv.includes('function toB64(bytes)') && cv.includes("'/route-apply'")

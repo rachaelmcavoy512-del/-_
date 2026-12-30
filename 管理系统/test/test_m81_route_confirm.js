@@ -44,7 +44,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const rules = (CE && CE.defaultRules && CE.defaultRules()) || {};
   global.fetch = async (u, init) => {
     const p = String(u);
-    calls.push({ p, method: (init && init.method) || 'GET', body: init && init.json });
+    let payload = null; try { payload = init && init.body ? JSON.parse(init.body) : null; } catch (e) { }
+    calls.push({ p, method: (init && init.method) || 'GET', body: payload });
     if (p === '/api/me') return { ok: true, json: async () => ({ user: {
       id: 1, username: 'admin', display_name: '管理员', role: 'admin', must_change: false,
       modules: ['orders', 'orderDetail', 'convert'], catalog: [

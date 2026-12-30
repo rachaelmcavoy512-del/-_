@@ -1191,7 +1191,8 @@ route('POST', '/api/orders/:id/route-apply', { bodyLimit: 64 * 1024 * 1024 }, as
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
   if (!o) return json(res, 404, { error: '订单不存在' });
   const files = body && Array.isArray(body.files) ? body.files : [];
-  if (!files.length || files.length > 10) return json(res, 400, { error: '附件数量不对' });
+  if (!files.length || files.length > 10)
+    return json(res, 400, { error: '附件数量不对（收到 ' + files.length + ' 份，应为 1~10 份）' });
   let hasChecklist = false;
   const decoded = [];
   for (const f of files) {

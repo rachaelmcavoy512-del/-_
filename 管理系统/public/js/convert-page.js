@@ -28,7 +28,14 @@
     clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 3600);
   }
   async function api(path, init) {
-    const r = await fetch(path, init);
+    /* M1-102：统一支持 { json } 简写（与 app.js 的 api 同口径），否则 fetch 忽略 json 字段发出空 body */
+    const o = Object.assign({}, init || {});
+    if (o.json != null) {
+      o.body = JSON.stringify(o.json);
+      o.headers = Object.assign({ 'Content-Type': 'application/json' }, o.headers || {});
+      delete o.json;
+    }
+    const r = await fetch(path, o);
     let data = {};
     try { data = await r.json(); } catch (e) { }
     if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));

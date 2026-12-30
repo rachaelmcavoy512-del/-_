@@ -93,7 +93,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (p === '/api/files/99') return { ok: true, arrayBuffer: async () => new TextEncoder().encode(CSV).buffer };
     if (p === '/api/convert/settings') return { ok: true, json: async () => ({ rules: JSON.stringify(rules) }) };
     if (p === '/api/orders/11/route-apply') {
-      const body = (init && init.json) || {};
+      let body = {}; try { body = init && init.body ? JSON.parse(init.body) : {}; } catch (e) { }
       /* M1-102：单次请求提交全部附件，映射为原上传形式供下方守恒断言复用 */
       for (const f of (body.files || [])) uploads.push({ p: '/api/orders/11/files?name=' + encodeURIComponent(f.name) + '&kind=' + f.kind, body: f.b64 });
       if (!confirmed.includes(11)) confirmed.push(11);
