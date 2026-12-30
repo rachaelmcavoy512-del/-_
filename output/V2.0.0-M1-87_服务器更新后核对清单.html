@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>V2.0.0-M1-87 服务器更新后核对清单</title>
+<style>
+  body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; color: #1f2b3d; max-width: 960px; margin: 24px auto; padding: 0 20px; line-height: 1.65; }
+  h1 { font-size: 22px; margin-bottom: 4px; color: #0f2c52; }
+  h2 { font-size: 16px; margin: 26px 0 8px; padding-left: 10px; border-left: 4px solid #2f6fed; color: #0f2c52; }
+  .sub { color: #64748b; font-size: 13px; margin-top: 0; }
+  .box { background: #f4f8ff; border: 1px solid #d6e4ff; border-radius: 8px; padding: 12px 16px; margin: 12px 0; font-size: 13px; }
+  .warn { background: #fff8e6; border-color: #ffe0a3; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+  th, td { border: 1px solid #dbe3ec; padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef4fb; color: #0f2c52; font-weight: 600; }
+  label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; }
+  input[type=checkbox] { margin-top: 4px; flex: none; }
+  code { background: #eef2f7; padding: 1px 5px; border-radius: 3px; font-size: 12px; }
+  .foot { margin-top: 28px; color: #8593a4; font-size: 12px; border-top: 1px solid #e5ebf2; padding-top: 10px; }
+  @media print { .box { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<h1>V2.0.0-M1-87 服务器更新后核对清单</h1>
+<p class="sub">覆盖 M1-90 ~ M1-101 全部改动 · 前端 200m174 · 从服务器 V2.0.0-M1-86 一次直升</p>
+
+<div class="box">
+  <b>升级不动原数据（已核验）：</b>打包与安装两侧 <code>CODE_ITEMS</code> 一致，仅 <code>server.js / VERSION / src / public / deploy / ai_tools</code>；<code>data / files / backup</code> 不入包、不覆盖，更新脚本只归档旧代码 → 装新代码 → 重启自检。本次 <code>src/db.js</code> 只改备份生成与保留策略，<b>零建表、零改表、零迁移、零业务数据回刷</b>；排版引擎与 SAW/标签/锯切清单/PDF 导出链零改动，车间已拿到的 SAW 文件继续用。
+</div>
+
+<h2>一、更新步骤（5 步）</h2>
+<ol>
+  <li>拷一份 <code>D:\工厂管理系统\data\factory.db</code> 留底（双保险）。</li>
+  <li>把 <code>管理系统_V2.0.0-M1-87.zip</code> 拷到服务器桌面。</li>
+  <li>双击 <code>D:\工厂管理系统\app\deploy\更新系统.bat</code> 选包 → 自动归档旧版、装新代码、重启服务。</li>
+  <li>浏览器 <b>Ctrl+F5</b> 强刷（跨 M1-90~101 十几轮改动，必须强刷），核对左下角显示 <b>V2.0.0-M1-87 · 前端 200m174</b>。</li>
+  <li>照下面清单逐项打勾。有异常双击 <code>回滚系统.bat</code>，只退代码、数据不受影响。</li>
+</ol>
+
+<h2>二、原有数据零变化核对（最重要）</h2>
+<label><input type="checkbox"> 订单总数与更新前一致，订单状态（已导入/排版中/已出料单/生产中/开料完成…）逐项不变</label>
+<label><input type="checkbox"> 订单详情「清单 / 附件」里原有附件都能下载，排版项目还在（进度与云端版本不变）</label>
+<label><input type="checkbox"> 电子锯 / 雕刻机已开张数、打包捆数、余料库条数、账号与操作日志不变</label>
+<label><input type="checkbox"> 车间正在使用的 SAW 包、标签、锯切清单照常打开，无需重导</label>
+
+<h2>三、本次新功能逐项验收</h2>
+<table>
+<thead><tr><th style="width:130px">功能</th><th>在哪里看 / 怎么点</th><th>正常应该是什么</th><th style="width:46px">通过</th></tr></thead>
+<tbody>
+<tr><td>交期直选与锁定</td><td>订单管理 → 交期列</td><td>直接选日期点 🔒 锁定；锁定后只读显示 🔓，解锁需「⚙️ 系统设置 → 密码管理 → 交期解锁密码」（可设 123 这类简单密码，与管理员账号无关）；已锁交期从任何入口都改不了日期</td><td>□</td></tr>
+<tr><td>批量下发车间</td><td>订单管理 → 首列勾选多单 → 📤 下发车间</td><td>弹二次确认列出所选订单；确认后顶部「下发台账」记时间/操作人/订单；展开台账可一键「↺ 撤回」（无需密码，已开料/打包的单会被保护性拦住）</td><td>□</td></tr>
+<tr><td>材质到位齐套总表</td><td>订单管理 → 📊 材质到位总表</td><td>6 列（混油/木皮/免漆/其它/外协/五金）统一「到位/未到/无」，没有的板材自动判「无」；顶部齐套 N 单 / 缺料 M 单；支持搜索、齐套筛选、批量应用（条件行+动作行两行排布）</td><td>□</td></tr>
+<tr><td>订单列表缺料小标</td><td>订单管理 → 状态列下方</td><td>缺料订单显示「⚠ 缺木皮 / 缺外协 / 缺五金」，与总表汇总数字一致；地址下方仍显示橙色开料提醒</td><td>□</td></tr>
+<tr><td>订单详情精简</td><td>任一订单 → 详情</td><td>不再有重复的「交期 / 逐材质到位」录入；「🔒 锁定 / 解锁 / SAW 导出留痕」默认收起，点「展开 ▸」可见完整时间线</td><td>□</td></tr>
+<tr><td>定产线文件名</td><td>订单管理 → ⚙️ 定产线 → ✅ 确认定线</td><td>新上传的三件套文件名带地址（如 <code>订单号-26-xxxx小区名_标准清单.xlsx</code>），与一键导入一致；板件数守恒提示正常</td><td>□</td></tr>
+<tr><td>面积统计自动同步</td><td>🔨 开料排版调产线并保存 → 回订单管理</td><td>「产线 / 开料」与详情「材质 × 去向面积统计」按成品尺寸自动跟上，不用手点一键重算；附件仍按「立即回写」升版；老订单需要时点「🔄 一键重算」刷新</td><td>□</td></tr>
+<tr><td>科室提醒与设计师</td><td>订单管理 / 开料排版选单页</td><td>橙色开料提醒可点开即改、两页同步；设计师列去掉铅笔，点名字直接改；订单表操作列「定产线 / 详情」一次看全</td><td>□</td></tr>
+<tr><td>切页秒开与防报错</td><td>左侧菜单快速来回点</td><td>各模块快速切换不弹 <code>Cannot read properties of null</code>，余料库加载中切分拣打包立刻换页，不卡在「加载中…」</td><td>□</td></tr>
+<tr><td>备用：旧版附件清理</td><td>服务器 <code>node 清理旧版附件.js</code></td><td>先只读预览清单；确认后停服务再带 <code>CONFIRM_CLEAN=YES --apply</code> 执行，只清 <code>order_files</code> 旧版本、不动业务数据（见交付脚本说明）</td><td>□</td></tr>
+</tbody>
+</table>
+
+<h2>四、备份轻量化说明（本次同步生效）</h2>
+<div class="box warn">
+  <ul style="margin:0;padding-left:20px">
+    <li><b>修掉「重启重复备份」</b>：以前服务每重启一次就多复制一份当天全量备份，是容量暴涨的主因；现在按当天目录文件去重，<b>一天严格 1 份</b>。</li>
+    <li><b>每日备份</b>：保留 30 天 → <b>14 天</b>；<b>实时快照</b>：10 份 → <b>3 份</b>，且周期检查时若没有写操作直接跳过，不再白做整库 <code>VACUUM INTO</code>，磁盘 IO 尖峰和占用都明显下降。</li>
+    <li><b>恢复方式完全不变</b>：停服务 → 把 <code>backup\realtime\</code> 里最新一份（或对应日期目录里的每日备份）复制改名为 <code>data\factory.db</code> 覆盖 → 重启服务。</li>
+    <li>新程序装上后，实时目录会自动裁到 3 份、14 天前的每日目录会被清理；这些都是<b>备份副本</b>，<code>data / files</code> 里的订单数据与附件一个字节不动。若想先留底，可先拷走旧备份再更新。</li>
+  </ul>
+</div>
+
+<div class="foot">V2.0.0-M1-87 · 前端 200m174 · 89/89 测试套件通过 · m14_engine 31 + m14_real 4 双引擎 SAW 逐字节对比通过 · 排版引擎与导出链零改动</div>
+</body>
+</html>
