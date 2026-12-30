@@ -23,11 +23,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const dbSrc = fs.readFileSync(path.join(ROOT, 'src/db.js'), 'utf8');
   const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
 
-  /* 1. 备份策略：不启动即快照，写操作后 30 秒、周期 30 分钟、保留 10 份 */
+  /* 1. 备份策略（M1-101 轻量版）：不启动即快照、无写入跳过、实时留 3 份、每日 1 份留 14 天 */
   ok(!dbSrc.includes('realtimeBackupNow();                           // 启动即快照一份'),
     'DB.open 不再启动即做 VACUUM INTO 快照（消除重启 IO 尖峰）');
-  ok(dbSrc.includes('setInterval(realtimeBackupNow, 30 * 60 * 1000)') && dbSrc.includes('pruneBackups(dir, 10)'),
-    '实时备份周期 30 分钟、保留 10 份');
+  ok(dbSrc.includes('setInterval(() => realtimeBackupNow(), 30 * 60 * 1000)') && dbSrc.includes('pruneBackups(dir, 3)')
+    && dbSrc.includes('if (!force && !dirtySinceBackup) return null;'),
+    '实时备份 30 分钟检查、无写入跳过、保留 3 份');
   ok(dbSrc.includes('backupDebounce = setTimeout(realtimeBackupNow, 30 * 1000)'),
     '写操作后 30 秒防抖快照保留');
 

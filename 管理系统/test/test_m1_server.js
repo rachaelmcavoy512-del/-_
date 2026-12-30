@@ -151,12 +151,12 @@ async function main() {
   ok(r.data.logs.some(l => l.action === 'order-import') && r.data.logs.some(l => l.action === 'login-fail'), '审计日志记录了导入和失败登录');
   const today = new Date().toISOString().slice(0, 10);
   ok(fs.existsSync(path.join(BACKUP, today)) && fs.readdirSync(path.join(BACKUP, today)).length >= 1, '每日备份已生成（' + today + '）');
-/* M1-88 实时备份降频：启动不再立即快照，首次写操作后 30 秒 / 每 30 分钟一份，保留 10 份 */
+/* M1-101 备份轻量化：启动不立即快照，写操作后 30 秒 / 每 30 分钟有写入才做，实时留 3 份、每日 1 份留 14 天 */
 const rtDir = path.join(BACKUP, 'realtime');
 const dbSrc = fs.readFileSync(path.join(__dirname, '..', 'src/db.js'), 'utf8');
-ok(dbSrc.includes('setInterval(realtimeBackupNow, 30 * 60 * 1000)') && dbSrc.includes('pruneBackups(dir, 10)')
-  && dbSrc.includes('setTimeout(realtimeBackupNow, 30 * 1000)'),
-  '实时备份策略为写操作后 30 秒 / 每 30 分钟、保留 10 份（启动不立即快照，目录由首次快照时创建）');
+ok(dbSrc.includes('setInterval(() => realtimeBackupNow(), 30 * 60 * 1000)') && dbSrc.includes('pruneBackups(dir, 3)')
+  && dbSrc.includes('setTimeout(realtimeBackupNow, 30 * 1000)') && dbSrc.includes('14 * 86400 * 1000'),
+  '实时备份策略为写操作后 30 秒 / 每 30 分钟（无写入跳过）、保留 3 份，每日 1 份保留 14 天');
 
   // 停用账号立即踢下线
   r = await req('PUT', '/api/users/2', { jsonBody: { active: 0 } });

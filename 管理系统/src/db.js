@@ -38,18 +38,23 @@ function open() {
 
 function get() { return db; }
 
-/* ---------------- 实时备份（M1-16 / M1-88 降频）：写操作后 30 秒 + 每 30 分钟自动快照 ----------------
+/* ---------------- 实时备份（M1-16 / M1-88 降频 / M1-101 轻量化） ----------------
+ * 写操作后 30 秒防抖 + 每 30 分钟周期检查（仅当期间确有写操作才做，无写入不白做整库快照），
  * 用 VACUUM INTO 生成在线快照（不影响正在使用的库），存 backup\realtime\factory-时间.db，
- * 保留最近 10 份。启动时不立即快照（避免重启叠加 IO 尖峰拖慢订单查询）；每日备份仍保留 30 天。
+ * 保留最近 3 份。启动时不立即快照（避免重启叠加 IO 尖峰拖慢订单查询）；
+ * 每日备份严格一天 1 份（重启不重复复制）、保留 14 天。
  * 恢复 = 停服务 → 把备份文件改名覆盖 data\factory.db → 重启。 */
 let backupDebounce = null;
+let dirtySinceBackup = false;
 function touchRealtimeBackup() {
   if (!db) return;
+  dirtySinceBackup = true;
   clearTimeout(backupDebounce);
   backupDebounce = setTimeout(realtimeBackupNow, 30 * 1000);
 }
-function realtimeBackupNow() {
+function realtimeBackupNow(force) {
   if (!db) return null;
+  if (!force && !dirtySinceBackup) return null;   /* M1-101 无写操作则跳过整库快照，省 IO */
   try {
     const dir = path.join(backupDirReal, 'realtime');
     fs.mkdirSync(dir, { recursive: true });
@@ -58,7 +63,8 @@ function realtimeBackupNow() {
     const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
     const dest = path.join(dir, 'factory-' + stamp + '.db');
     db.exec("VACUUM INTO '" + dest.replace(/'/g, "''") + "'");
-    pruneBackups(dir, 10);
+    dirtySinceBackup = false;
+    pruneBackups(dir, 3);
     return dest;
   } catch (e) { return null; }   // 备份失败不影响服务（每日备份仍在）
 }
@@ -69,8 +75,8 @@ function pruneBackups(dir, keep) {
   } catch (e) { }
 }
 function startRealtimeBackup() {
-  /* M1-88：启动不立即 VACUUM INTO（1GB 库会占满磁盘 IO 数十秒），首次写操作后 30 秒自动快照；周期放宽到 30 分钟 */
-  setInterval(realtimeBackupNow, 30 * 60 * 1000);
+  /* M1-101：启动不立即快照；周期 30 分钟检查，仅 dirtySinceBackup 时做；最多留 3 份 */
+  setInterval(() => realtimeBackupNow(), 30 * 60 * 1000);
 }
 
 /* ---------------- 表结构 ---------------- */
@@ -348,7 +354,7 @@ function addAudit(userId, username, action, detail, ip) {
     .run(userId || null, username || '', action, detail || '', ip || '');
 }
 
-/* ---------------- 备份（每日一次，保留30天） ---------------- */
+/* ---------------- 备份（严格每日一次，保留14天） ---------------- */
 let lastBackupDate = '';
 function backupNow(reason) {
   const d = resolveDirs();
@@ -361,8 +367,8 @@ function backupNow(reason) {
   const dst = path.join(dir, 'factory-' + stamp + '-' + Date.now() + '.db');
   fs.copyFileSync(src, dst);
   lastBackupDate = stamp;
-  // 保留 30 天
-  const cutoff = Date.now() - 30 * 86400 * 1000;
+  // M1-101 保留 14 天（原 30 天 × 重启重复复制占空间过大）
+  const cutoff = Date.now() - 14 * 86400 * 1000;
   for (const name of fs.readdirSync(d.backupDir)) {
     const p = path.join(d.backupDir, name);
     try {
@@ -376,10 +382,19 @@ function backupNow(reason) {
   return dst;
 }
 function ensureDailyBackup() {
+  const d = resolveDirs();
   const today = new Date().toISOString().slice(0, 10);
-  if (today !== lastBackupDate) {
-    try { backupNow('daily'); } catch (e) { console.error('[备份失败]', e.message); }
-  }
+  if (today === lastBackupDate) return;
+  /* M1-101 磁盘去重：当天目录已有 factory-日期-*.db 即视为已备份，
+     服务重启不再重复整库复制（根因：lastBackupDate 原仅存内存，重启归零） */
+  try {
+    const dir = path.join(d.backupDir, today);
+    if (fs.existsSync(dir) && fs.readdirSync(dir).some(f => /^factory-\d{4}-\d{2}-\d{2}-\d+\.db$/.test(f))) {
+      lastBackupDate = today;
+      return;
+    }
+  } catch (e) { }
+  try { backupNow('daily'); } catch (e) { console.error('[备份失败]', e.message); }
 }
 function startBackupTimer() {
   ensureDailyBackup();
