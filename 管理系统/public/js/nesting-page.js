@@ -564,6 +564,8 @@
   let nsOpenSeq = 0;   /* M1-93 切页渲染序号：作废旧 open() 的异步响应，防止切走后覆盖当前页面 */
   function leave() {
     nsOpenSeq++;
+    const lockDlg = document.getElementById('np-lock-next');
+    if (lockDlg) lockDlg.remove();   /* M1-105 切页时清掉一键锁定后的续操作弹窗 */
     if (!active) return;
     active = false;
     clearTimeout(saveTimer);
@@ -2174,7 +2176,32 @@
       if (un) {
         state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = true; p.ulock = true; })));
         dirty = true; await saveNow(); await traceLock('lock'); render();
-        toast('🔒 已锁定全部 ' + total + ' 块板件并交车间（订单状态→已出料单）：排版图已冻结，重排/归一不改动板内位置；需要重排请再点本按钮解锁');
+        /* M1-105 方案A：锁定后给有订单管理权限的人接续操作入口；车间等无权限账号只出原 toast，不弹窗不跳转 */
+        const bridge = window.FmsDispatchBridge;
+        if (bridge && bridge.canManageOrders()) {
+          const dlg = document.createElement('div');
+          dlg.id = 'np-lock-next';
+          dlg.className = 'modal-mask';
+          dlg.innerHTML = '<div class="modal" style="min-width:460px">' +
+            '<h3>🔒 已锁定全部 ' + total + ' 块板件</h3>' +
+            '<p class="hint">排版图已冻结，重排/归一不改动板内位置；需要重排请再点本按钮解锁。</p>' +
+            '<p style="margin:10px 0">接下来要把本单下发车间吗？下发会记录交接时间、操作人，点错可在「下发台账」一键撤回。</p>' +
+            '<div class="mfoot"><button class="btn" id="np-lock-later">稍后再说</button>' +
+            '<button class="btn" id="np-lock-pick">📋 回订单管理并勾选本单</button>' +
+            '<button class="btn primary" id="np-lock-send">📤 直接下发本单</button></div></div>';
+          document.body.appendChild(dlg);
+          dlg.querySelector('#np-lock-later').onclick = () => dlg.remove();
+          dlg.querySelector('#np-lock-pick').onclick = () => { dlg.remove(); bridge.gotoOrdersPicked(orderId); };
+          dlg.querySelector('#np-lock-send').onclick = async function () {
+            const btn = dlg.querySelector('#np-lock-send');
+            btn.disabled = true; btn.textContent = '⏳ 准备中…';
+            const ok = await bridge.dispatchOrders(orderId);
+            dlg.remove();
+            if (!ok) toast('下发未打开，请稍后重试', 1);
+          };
+        } else {
+          toast('🔒 已锁定全部 ' + total + ' 块板件并交车间（订单状态→已出料单）：排版图已冻结，重排/归一不改动板内位置；需要重排请再点本按钮解锁');
+        }
       } else if (confirm('全部 ' + total + ' 块板件已处于锁定状态。\n\n要全部解锁吗？\n解锁后订单状态将回到「排版中」并留痕，重排/一键排版会重新分配板件位置。')) {
         state.groups.forEach(g => (g.sheets || []).forEach(sh => (sh.parts || []).forEach(p => { p.locked = false; delete p.ulock; })));
         dirty = true; await saveNow(); await traceLock('unlock'); render();

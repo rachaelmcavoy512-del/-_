@@ -1355,12 +1355,13 @@
   let odRenderSeq = 0;   /* M1-86 异步渲染序号：旧调用回来后不再覆盖新页面/绑定旧按钮 */
   let pageRenderSeq = 0; /* M1-93 切页统一序号：showPage 每次切换自增，作废订单详情/系统设置等异步渲染 */
   let odListCache = null; /* M1-89 切页秒开：保留最近一次 /api/orders 结果，切回订单管理先直出表格、后台并行刷新 */
+  const odSelected = new Set(); /* M1-105 勾选集合提升到模块级：从排版页「回订单管理并勾选本单」切页后仍保留 */
+  let odDispatchDialogRef = null; /* M1-105 下发确认弹窗引用，供一键锁定后「直接下发本单」复用 */
   async function renderOrders(main) {
     const seq = ++odRenderSeq;
     const fold = odFoldState();
     let readyFold = !!fold.ready, listFold = !!fold.list;   /* 默认展开 */
     /* M1-103 批量下发选单：跨页/跨筛选保留已选集合 + 常用「待下发」快捷筛选 */
-    const odSelected = new Set();
     let quickPick = '';
     main.innerHTML = '<h2>📋 订单管理</h2>' +
       '<p class="page-sub">按订单跟踪分流、排版、开料与打包状态；顶部三张概览卡可点击筛选对应订单，下方表格支持列宽拖拽（自动保存）。</p>' +
@@ -1936,6 +1937,7 @@
         } catch (e) { dlg.querySelector('#od-dsp-err').textContent = e.message; btn.disabled = false; btn.textContent = '确认下发车间'; }
       };
     }
+    odDispatchDialogRef = odDispatchDialog; /* M1-105 暴露给一键锁定后的「直接下发本单」 */
     function odUndoDispatchOne(o) {
       if (!confirm('撤回订单「' + o.order_no + '」的下发？\n状态将精确回到下发前，撤回会留痕；车间已开料/打包的订单不允许撤回。')) return;
       api('/api/orders/' + o.id + '/dispatch-undo', { method: 'POST' }).then(d => {
@@ -3481,6 +3483,30 @@
     importList: importListDialog,
     order: orderDialog,
     panels: importPanelsDialog,
+  };
+
+  /* M1-105 一键锁定后的续操作桥接（方案A）：只给有订单管理权限的人用，车间锁定不弹窗不跳转。
+     权限口径 = 可见 orders 模块 且 角色属于可操作订单的 admin/designer（与详情页 canDetail 一致）；
+     workshop 默认含 orders 菜单，只判模块会误放行，故必须叠加角色限制。 */
+  window.FmsDispatchBridge = {
+    canManageOrders: () => !!(me && (me.modules || []).includes('orders') && ['admin', 'designer'].includes(me.role)),
+    dispatchOrders: async (ids) => {
+      const list = (Array.isArray(ids) ? ids : [ids]).map(x => parseInt(x, 10)).filter(Boolean);
+      if (!list.length) return false;
+      if (!odDispatchDialogRef) { toast('请先打开一次订单管理，再下发本单', 1); return false; }
+      try {
+        const d = await api('/api/orders');
+        const pick = (d.orders || []).filter(o => list.includes(o.id));
+        if (!pick.length) { toast('找不到该订单，请回订单管理刷新后再试', 1); return false; }
+        odDispatchDialogRef(pick);
+        return true;
+      } catch (e) { toast('下发信息加载失败：' + e.message, 1); return false; }
+    },
+    gotoOrdersPicked: (id) => {
+      const oid = parseInt(id, 10);
+      if (oid) odSelected.add(oid);
+      showPage('orders');
+    },
   };
 
   boot();
