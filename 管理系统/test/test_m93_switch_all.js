@@ -22,7 +22,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const idx = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const ver = (idx.match(/FMS_FE_VERSION = '(200m\d+)'/) || [])[1] || '';
   ok(parseInt(ver.split('m')[1], 10) >= 159, '前端版本 ' + ver + ' 防缓存');
-  ok(cvSrc.includes('let cvRenderSeq = 0;') && cvSrc.includes('leave() { cvRenderSeq++;')
+  ok(cvSrc.includes('let cvRenderSeq = 0;') && /leave\(\)\s*\{\s*cvRenderSeq\+\+;/.test(cvSrc)
     && cvSrc.includes('state._dragCleanup'), '清单转换序号 + leave() + 拖放监听清理');
   ok(nsSrc.includes('let nsOpenSeq = 0;') && nsSrc.includes('nsOpenSeq++;')
     && nsSrc.includes('if (seq !== nsOpenSeq || !active) return;'), '开料排版 open() 序号与 active 校验');

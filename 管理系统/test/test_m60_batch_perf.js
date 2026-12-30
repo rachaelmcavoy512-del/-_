@@ -72,9 +72,14 @@ async function main() {
   ok(mainEl.querySelector('#cv-ovcount') && mainEl.querySelector('#cv-ovcount').textContent.includes('手动调整 ' + expectedManual + ' 块'),
     '手动调整数 = 原雕刻机 ' + expectedManual + ' 块（已在电子锯的自动取消标记）');
 
-  /* ★ 首行筛选输入防抖 + 重新进入清空筛选 */
-  const filterInput = mainEl.querySelector('input[data-cfval="板件名称"]');
-  ok(!!filterInput, '首行逐列筛选值输入框存在');
+  /* ★ M1-108 多条件筛选输入防抖 + 重新进入清空筛选 */
+  mainEl.querySelector('#cv-morefilter').click();
+  mainEl.querySelector('#cv-filterbox [data-cadd]').click();
+  const fsel = mainEl.querySelector('#cv-filterbox select[data-ck="field"]');
+  fsel.value = '板件名称';
+  fsel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  const filterInput = mainEl.querySelector('#cv-filterbox input[data-ck="val"]');
+  ok(!!filterInput, '多条件筛选值输入框存在');
   for (let i = 1; i <= 5; i++) {
     filterInput.value = '柜'.repeat(i);
     filterInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
@@ -87,8 +92,9 @@ async function main() {
   ok(rows().length < N && rows().length > 0, '停顿后筛选生效（显示 ' + rows().length + ' / ' + N + ' 行）');
   await CP.open(mainEl, { role: 'admin', username: 'admin' });
   await new Promise(r => setTimeout(r, 50));
-  const leftover = [...mainEl.querySelectorAll('input[data-cfval]')].filter(x => x.value.trim() !== '').length;
-  ok(leftover === 0, '重新进入清单转换页：所有逐列筛选值自动清空（不再残留上次输入）');
+  const leftover = [...mainEl.querySelectorAll('#cv-filterbox input[data-ck="val"]')].filter(x => x.value.trim() !== '').length;
+  ok(leftover === 0 && mainEl.querySelectorAll('#cv-filterbox .pk-frow').length === 0,
+    '重新进入清单转换页：所有筛选条件自动清空（不再残留上次输入）');
 
   console.log('\n=== 结果：' + pass.length + ' 过 / ' + fail.length + ' 挂 ===');
   process.exit(fail.length ? 1 : 0);

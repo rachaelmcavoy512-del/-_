@@ -92,10 +92,11 @@ async function main() {
   ok(checkedN() === N, '拖列重建表头后全选仍有效（实际 ' + checkedN() + '）');
   await setSelall(false);
 
-  /* ★ 首行筛选：材质 包含 木皮（180 全中）+ 开料长度 > 2000（引擎侧算基准） */
-  setFilter(mainEl, '材质', 'contains', '木皮');
-  setFilter(mainEl, '长度', '>', '2000');
-  await new Promise(r => setTimeout(r, 20));
+  /* ★ M1-108 多条件筛选：材质 包含 木皮 且 开料长度 > 2000（引擎侧算基准） */
+  mainEl.querySelector('#cv-morefilter').click();
+  addCond(mainEl, '材质', 'contains', '木皮');
+  addCond(mainEl, '长度', '>', '2000');
+  await new Promise(r => setTimeout(r, 360));
   const base = CE.run({ text: csvText });   // 引擎独立算基准（同条件：开料长>2000 且 材质含混油）
   const expect = base.recs.filter(x => x.cutL > 2000 && String(x.std['材质']).includes('木皮')).length;
   ok(rows().length === expect, '筛选「开料长度>2000 且 材质包含混油」命中 ' + expect + ' 块（实际显示 ' + rows().length + '）');
@@ -114,9 +115,8 @@ async function main() {
   ok(cncN === expectCnc, '批改后电子锯 ' + expectCnc + ' 块（实际 ' + cncN + '，其中 ' + alreadySaw + ' 块原本就是电子锯不改）');
   ok(mainEl.querySelectorAll('#cv-tbody .tag.orange').length > 0, '手动标记显示');
 
-  /* 清筛选 → 恢复 180 行显示（改判保留） */
-  setFilter(mainEl, '材质', 'contains', '');
-  setFilter(mainEl, '长度', '>', '');
+  /* 重置筛选 → 恢复 180 行显示（改判保留） */
+  mainEl.querySelector('#cv-filterbox [data-clear]').click();
   await new Promise(r => setTimeout(r, 20));
   ok(rows().length === N, '清掉筛选恢复 N 行');
 
@@ -162,35 +162,46 @@ async function main() {
   const autoCnc = parseInt((mainEl.querySelector('#cv-statline').textContent.match(/雕刻机 (\d+)/) || [])[1], 10);
   ok(autoCnc === base.stats['雕刻机'], '清除后回到自动分流（雕刻机 ' + autoCnc + ' = ' + base.stats['雕刻机'] + '）');
 
-  /* ★ 去重统计（M1-23）：颜色列 → 弹窗列出各颜色数量 → 点值=精确筛选 */
+  /* ★ M1-108 表头🔎整体筛选：颜色列 → 弹窗列出各颜色数量 → 勾选单值=精确筛选 */
   const colorDistinct = new Set(base.recs.map(x => String(x.std['颜色']).trim()).filter(Boolean)).size;
-  const thead2 = mainEl.querySelector('#cv-thead');
-  const colorOp = thead2.querySelector('select[data-cfop="颜色"]');
-  colorOp.value = 'distinct';
-  colorOp.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  const colorBtn = mainEl.querySelector('#cv-thead button[data-cvfilter="颜色"]');
+  ok(!!colorBtn, '颜色列表头旁有🔎整体筛选按钮');
+  colorBtn.click();
   await new Promise(r => setTimeout(r, 20));
   const distOv = document.getElementById('cv-distov');
-  ok(!!distOv && distOv.textContent.includes('共 ' + colorDistinct + ' 种'), '去重统计弹窗：颜色共 ' + colorDistinct + ' 种');
-  const firstRow = distOv.querySelector('[data-dv]');
+  ok(!!distOv && distOv.textContent.includes('共 ' + colorDistinct + ' 种'), '整体筛选弹窗：颜色共 ' + colorDistinct + ' 种');
+  const firstRow = distOv.querySelector('.cv-dist-item');
   const firstVal = firstRow.getAttribute('data-dv');
-  const expectN = base.recs.filter(x => String(x.std['颜色']).trim() === firstVal).length;
-  firstRow.click();
+  const expectN = base.recs.filter(x => (String(x.std['颜色']).trim() || '(空)') === firstVal).length;
+  distOv.querySelector('#cv-dist-none').click();
+  firstRow.querySelector('input[type=checkbox]').checked = true;
+  distOv.querySelector('#cv-dist-ok').click();
   await new Promise(r => setTimeout(r, 30));
-  ok(rows().length === expectN, '点颜色「' + firstVal + '」→ 精确筛选 ' + expectN + ' 块（实际 ' + rows().length + '）');
+  ok(rows().length === expectN, '勾选颜色「' + firstVal + '」→ 精确筛选 ' + expectN + ' 块（实际 ' + rows().length + '）');
 
   console.log('\n=== 结果：' + pass.length + ' 过 / ' + fail.length + ' 挂 ===');
   process.exit(fail.length ? 1 : 0);
 }
 
-/* 设置某列筛选（条件下拉 + 值输入），触发 input/change */
-function setFilter(mainEl, colKey, op, value) {
-  const opSel = mainEl.querySelector('select[data-cfop="' + colKey + '"]');
-  const valInp = mainEl.querySelector('input[data-cfval="' + colKey + '"]');
-  if (!opSel || !valInp) throw new Error('找不到筛选控件：' + colKey);
-  opSel.value = op;
-  opSel.dispatchEvent(new Event('change', { bubbles: true }));
-  valInp.value = value;
-  valInp.dispatchEvent(new Event('input', { bubbles: true }));
+/* M1-108 新增一条多条件：点「添加条件」→ 选字段 → 选运算符 → 填值（每次 select change 会重建筛选条，按索引重取） */
+function addCond(mainEl, colKey, op, value) {
+  const box = mainEl.querySelector('#cv-filterbox');
+  if (!box) throw new Error('找不到多条件筛选区');
+  const add = box.querySelector('[data-cadd]');
+  if (!add) throw new Error('找不到添加条件按钮');
+  const idx = box.querySelectorAll('.pk-frow').length;
+  add.click();
+  const row = () => mainEl.querySelectorAll('#cv-filterbox .pk-frow')[idx];
+  const fs = row().querySelector('select[data-ck="field"]');
+  fs.value = colKey;
+  fs.dispatchEvent(new Event('change', { bubbles: true }));
+  const os = row().querySelector('select[data-ck="op"]');
+  os.value = op;
+  os.dispatchEvent(new Event('change', { bubbles: true }));
+  const vi = row().querySelector('input[data-ck="val"]');
+  if (!vi) throw new Error('该运算符不需要值：' + op);
+  vi.value = value;
+  vi.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 main().catch(e => { console.error('[异常]', e); process.exit(1); });
