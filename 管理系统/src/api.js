@@ -1135,10 +1135,20 @@ route('PUT', '/api/orders/:id', {}, async (req, res, p, body, sess) => {
   for (const f of ['customer', 'address', 'designer', 'remark']) {
     if (body[f] != null) { sets.push(f + ' = ?'); args.push(esc(body[f])); }
   }
-  /* M1-73 交期与材质大板到位（例外手动覆盖默认规则） */
+  /* M1-73 交期与材质大板到位（例外手动覆盖默认规则）
+     M1-98 防绕过：列表已锁定交期时，禁止通过本接口直接改日期，必须走 /due-unlock 输入独立解锁密码 */
   if (body.due_date != null) {
     const d = esc(body.due_date).trim();
     if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: '交期格式应为 YYYY-MM-DD' });
+    if (d !== (o.due_date || '')) {
+      const trace = m90Trace(o);
+      let locked = false;
+      for (let i = trace.length - 1; i >= 0; i--) {
+        if (trace[i].act === 'due-lock') { locked = trace[i].due === (o.due_date || ''); break; }
+        if (trace[i].act === 'due-unlock') break;
+      }
+      if (locked) return json(res, 403, { error: '交期已锁定，请先在订单列表点「🔓」输入交期解锁密码后再修改' });
+    }
     sets.push('due_date = ?'); args.push(d);
   }
   if (body.mat_ready != null) {

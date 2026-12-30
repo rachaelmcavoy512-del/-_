@@ -428,30 +428,7 @@
     }
     return parts.length ? '<div class="od-row-extras">' + parts.join(' ') + '</div>' : '';
   }
-  /* 详情页排产卡：该单涉及材质分类 + 逐材质到位/到货日期 + 锁定/解锁/SAW 留痕时间线 */
-  function odOrderMats(o) {
-    const set = {};
-    const a = parseAreaStats(o);
-    if (a && Array.isArray(a.mats)) for (const m of a.mats) set[odMatClass(m)] = 1;
-    const cs = parseCutStatsRaw(o);
-    if (cs && Array.isArray(cs.matAreas)) for (const m of cs.matAreas) set[odMatClass(m.mat)] = 1;
-    else if (cs && Array.isArray(cs.details)) for (const m of cs.details) set[odMatClass(m.mat)] = 1;
-    if (!Object.keys(set).length) ['混油', '木皮', '免漆'].forEach(k => set[k] = 1);
-    return Object.keys(set);
-  }
-  function odMatReadyHtml(o, canEdit) {
-    const rows = odOrderMats(o).map(mc => {
-      const ready = odMatReady(o, mc), at = odMatArrival(o, mc);
-      return '<tr><td><b>' + esc(mc) + '</b></td>' +
-        '<td>' + (canEdit
-          ? '<select data-mr-mat="' + esc(mc) + '"><option value="1"' + (ready ? ' selected' : '') + '>✅ 大板到位（可开）</option><option value="0"' + (!ready ? ' selected' : '') + '>⏳ 等大板回来</option></select>'
-          : (ready ? '✅ 大板到位' : '⏳ 等大板')) + '</td>' +
-        '<td>' + (canEdit ? '<input type="date" data-mr-at="' + esc(mc) + '" value="' + esc(at) + '">' : esc(at || '—')) + '</td>' +
-        '<td class="hint">' + (odMatCfg(o, mc).ready == null ? '默认规则' : '手动覆盖') + '</td></tr>';
-    }).join('');
-    return '<table class="tbl"><thead><tr><th>材质</th><th>大板到位</th><th>到货日期</th><th>来源</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-      (canEdit ? '<div class="toolbar"><button class="btn sm primary" id="dt-mr-save">💾 保存材质到位</button><span class="hint">默认：混油有库存、木皮/免漆外购；有例外可逐材质改，到货后切「大板到位」即进可下清单。</span></div>' : '');
-  }
+  /* M1-98 详情页交期/材质录入已收口到列表交期列与「📊 材质到位总表」，此处只保留锁定/解锁/SAW 留痕时间线 */
   function odLockTraceHtml(o) {
     const log = odLockLog(o).slice(-8).reverse();
     if (!log.length) return '<p class="hint">暂无锁定/解锁/SAW 导出记录。</p>';
@@ -2653,17 +2630,10 @@
         : '<p class="hint">还没有排版项目。点「进入排版」开始：系统会自动读取清单（补单自动读板件明细）。</p>') +
       '</div></div>' +
 
-      '<div class="card" id="dt-dispatch-card"><div class="od-fold-hd"><h3 style="margin:0">📅 排产与下发</h3>' +
-        '<button class="od-fold" id="dt-dispatch-fold">展开 ▸</button>' +
-        '<span class="hint">交期 / 材质到位 / 锁定留痕（默认收起）</span></div>' +
-      '<div id="dt-dispatch-body" class="od-fold-hidden">' +
-      '<div class="toolbar"><label>交期 <input type="date" id="dt-due" value="' + esc(o.due_date || '') + '"></label>' +
-      (canEdit ? '<button class="btn sm primary" id="dt-due-save">💾 保存交期</button>' : '') +
-      '<span class="hint">「可下」清单按交期升序排；板没到位的单不会计入可下。</span></div>' +
-      odMatReadyHtml(o, canEdit) +
-      '<h4 style="margin:14px 0 6px;font-size:13px">锁定 / 解锁 / SAW 导出留痕</h4>' +
+      /* M1-98 交期与材质到位录入已统一收口到订单列表「交期列」与「📊 材质到位总表」，详情只保留完整留痕时间线 */
+      '<div class="card" id="dt-trace-card"><h3>🔒 锁定 / 解锁 / SAW 导出留痕</h3>' +
       odLockTraceHtml(o) +
-      '</div></div>' +
+      '</div>' +
 
       '<div class="card"><h3>📐 材质 × 去向面积统计' + (canEdit ? '<button class="btn sm" id="dt-rearea" style="float:right">🔄 一键重算</button>' : '') + '</h3>' +
       '<div id="dt-areabox">' + areaStatsTableHtml(parseAreaStats(o)) + '</div>' +
@@ -2717,27 +2687,6 @@
         renderOrderDetail(main, id);
       } catch (err) { toast(err.message, 1); }
     };
-    /* M1-73 交期保存与材质大板到位逐材质覆盖 */
-    const dueSave = document.getElementById('dt-due-save');
-    if (dueSave) dueSave.onclick = async () => {
-      try {
-        await api('/api/orders/' + id, { method: 'PUT', json: { due_date: document.getElementById('dt-due').value } });
-        toast('交期已保存'); renderOrderDetail(main, id);
-      } catch (err) { toast(err.message, 1); }
-    };
-    const mrSave = document.getElementById('dt-mr-save');
-    if (mrSave) mrSave.onclick = async () => {
-      const obj = {};
-      mrSave.parentNode.parentNode.querySelectorAll('select[data-mr-mat]').forEach(sel => {
-        const mc = sel.getAttribute('data-mr-mat');
-        const atEl = mrSave.parentNode.parentNode.querySelector('input[data-mr-at="' + mc + '"]');
-        obj[mc] = { ready: +sel.value, at: atEl ? atEl.value : '' };
-      });
-      try {
-        await api('/api/orders/' + id, { method: 'PUT', json: { mat_ready: JSON.stringify(obj) } });
-        toast('材质大板到位已保存'); renderOrderDetail(main, id);
-      } catch (err) { toast(err.message, 1); }
-    };
     const up = document.getElementById('dt-up');
     const fi = document.getElementById('dt-file');
     if (up) up.onclick = () => fi.click();
@@ -2786,12 +2735,6 @@
     if (fromParent) fromParent.onclick = () => importPanelsDialog(id, o.parent_order_id || 0, () => renderOrderDetail(main, id));
     const routeBtn = document.getElementById('dt-route');
     if (routeBtn) routeBtn.onclick = () => openOrderRoute(id, () => showPage('orderDetail', id));
-    /* M1-83「排产与下发」默认收起，点按钮展开/收起 */
-    const dfBtn = document.getElementById('dt-dispatch-fold');
-    if (dfBtn) dfBtn.onclick = () => {
-      const hidden = document.getElementById('dt-dispatch-body').classList.toggle('od-fold-hidden');
-      dfBtn.textContent = hidden ? '展开 ▸' : '收起 ▾';
-    };
     /* M1-83 详情里的开料提醒亦可点击快改 */
     const rmEl = main.querySelector('[data-act=remind]');
     if (rmEl) rmEl.onclick = () => odRemindDialog(o, () => renderOrderDetail(main, id));

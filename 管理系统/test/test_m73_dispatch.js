@@ -164,8 +164,9 @@ async function uiPart() {
   /* 详情页排产卡 */
   document.querySelector('#od-tbl tbody tr[data-id="1"] a[data-act=open]').click();
   await new Promise(r => setTimeout(r, 80));
-  ok(!!document.getElementById('dt-due') && document.getElementById('dt-due').value === '2026-12-28', '详情页显示交期输入');
-  ok(!!document.getElementById('dt-mr-save') && !!document.querySelector('select[data-mr-mat="木皮"]'), '详情页显示材质到位逐材质控件');
+  ok(!document.getElementById('dt-due') && !document.getElementById('dt-due-save') && !document.getElementById('dt-mr-save')
+    && !document.querySelector('select[data-mr-mat]'),
+    'M1-98 详情页已移除重复的交期/材质录入（统一由列表交期列与材质到位总表维护）');
   ok(document.getElementById('main').textContent.includes('导出 SAW 包') && document.getElementById('main').textContent.includes('SAW v2'),
     '详情页显示锁定/解锁/SAW 留痕时间线');
 
