@@ -1207,10 +1207,13 @@
       '<select id="od-mt-filter"><option value="">全部订单</option><option value="kit">✅ 齐套</option><option value="lack">⚠ 缺料</option>' +
       '<option value="外协">未到外协</option><option value="五金">未到五金</option></select>' +
       '<span class="hint" id="od-mt-count"></span></div>' +
-      '<div class="toolbar" style="background:#f7f9fc;border-radius:6px;padding:8px">' +
+      /* M1-99 批量应用拆两行：第一行选条件，第二行选动作，日期框与按钮不再挤在一行 */
+      '<div class="toolbar" style="background:#f7f9fc;border-radius:6px;padding:8px;gap:10px">' +
       '<b>批量应用：</b><select id="od-mt-mat">' + MATS.map(m => '<option>' + m + '</option>').join('') + '</select>' +
       '<select id="od-mt-ready"><option value="ready">✅ 到位</option><option value="wait">⏳ 未到</option><option value="none">— 无</option></select>' +
-      '<label>到货日期 <input type="date" id="od-mt-at"></label>' +
+      '<label style="display:inline-flex;align-items:center;gap:6px">到货日期 <input type="date" id="od-mt-at"></label>' +
+      '</div>' +
+      '<div class="toolbar" style="background:#f7f9fc;border-radius:6px;padding:8px;margin-top:-4px;gap:10px">' +
       '<button class="btn sm" id="od-mt-apply-sel">应用到勾选订单</button>' +
       '<button class="btn sm" id="od-mt-apply-all">应用到筛选结果</button>' +
       '<span class="hint">日期留空则不动原到货日期；板材按清单实际材质自动判「无」</span></div>' +
@@ -2630,10 +2633,13 @@
         : '<p class="hint">还没有排版项目。点「进入排版」开始：系统会自动读取清单（补单自动读板件明细）。</p>') +
       '</div></div>' +
 
-      /* M1-98 交期与材质到位录入已统一收口到订单列表「交期列」与「📊 材质到位总表」，详情只保留完整留痕时间线 */
-      '<div class="card" id="dt-trace-card"><h3>🔒 锁定 / 解锁 / SAW 导出留痕</h3>' +
+      /* M1-98 交期与材质到位录入已统一收口到订单列表「交期列」与「📊 材质到位总表」，详情只保留完整留痕时间线（默认收起） */
+      '<div class="card" id="dt-trace-card"><div class="od-fold-hd"><h3 style="margin:0">🔒 锁定 / 解锁 / SAW 导出留痕</h3>' +
+        '<button class="od-fold" id="dt-trace-fold">展开 ▸</button>' +
+        '<span class="hint">默认收起，点开查看完整时间线</span></div>' +
+      '<div id="dt-trace-body" class="od-fold-hidden">' +
       odLockTraceHtml(o) +
-      '</div>' +
+      '</div></div>' +
 
       '<div class="card"><h3>📐 材质 × 去向面积统计' + (canEdit ? '<button class="btn sm" id="dt-rearea" style="float:right">🔄 一键重算</button>' : '') + '</h3>' +
       '<div id="dt-areabox">' + areaStatsTableHtml(parseAreaStats(o)) + '</div>' +
@@ -2735,6 +2741,12 @@
     if (fromParent) fromParent.onclick = () => importPanelsDialog(id, o.parent_order_id || 0, () => renderOrderDetail(main, id));
     const routeBtn = document.getElementById('dt-route');
     if (routeBtn) routeBtn.onclick = () => openOrderRoute(id, () => showPage('orderDetail', id));
+    /* M1-99 留痕时间线默认收起，点按钮展开/收起 */
+    const trFold = document.getElementById('dt-trace-fold');
+    if (trFold) trFold.onclick = () => {
+      const hidden = document.getElementById('dt-trace-body').classList.toggle('od-fold-hidden');
+      trFold.textContent = hidden ? '展开 ▸' : '收起 ▾';
+    };
     /* M1-83 详情里的开料提醒亦可点击快改 */
     const rmEl = main.querySelector('[data-act=remind]');
     if (rmEl) rmEl.onclick = () => odRemindDialog(o, () => renderOrderDetail(main, id));
