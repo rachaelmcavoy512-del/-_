@@ -56,6 +56,9 @@ const orders = [
     '左侧菜单栏宽度走 CSS 变量并带拖拽手柄');
   ok(appSrc.includes("const OD_FOLD_KEY = 'fms_od_fold_v2'") && appSrc.includes("const SIDE_W_KEY = 'fms_side_w_v1'"),
     '折叠状态与菜单栏宽度独立持久化键');
+  ok(!css.includes('.od-fold-hd.folded .od-dlog-tools { display: none; }')
+    && css.includes('.od-fold-hd.folded .od-dlog-tools .od-dlog-acts { display: none; }'),
+    '收起态只隐藏台账搜索/切换，展开按钮始终保留（M1-108b）');
 
   const errors = [];
   const dom = new JSDOM('<!DOCTYPE html><html><body><div id="app"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });

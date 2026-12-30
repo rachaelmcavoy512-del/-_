@@ -171,7 +171,8 @@ input, select, button { font-family: inherit; font-size: 14px; }
 /* M1-107 折叠条统一整齐：三条收起态同高、标题左对齐、展开按钮统一靠右；搜索框仅展开态显示 */
 .od-ready { margin-bottom: 10px; }
 .od-ready.folded .od-ready-head { margin-bottom: 0; }
-.od-ready.folded .od-ready-load, .od-ready.folded .od-mini-kw, .od-fold-hd.folded .od-dlog-tools { display: none; }
+.od-ready.folded .od-ready-load, .od-ready.folded .od-mini-kw,
+.od-fold-hd.folded .od-dlog-tools .od-mini-kw, .od-fold-hd.folded .od-dlog-tools .od-dlog-acts { display: none; }
 .od-mini-kw { width: 190px; padding: 3px 8px; border: 1px solid #d5dde6; border-radius: 5px; font-size: 12px; color: #33475b; background: #fff; }
 .od-mini-kw:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(47, 111, 237, .12); }
 .od-dlog-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
@@ -332,10 +333,20 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .pk-frow select { max-width:120px; }
 .pk-frow input { width:110px; }
 .pk-frow2 { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-/* M1-108 清单转换：表头🔎整体筛选按钮（查看该列全部取值并多选） */
+/* M1-108 清单转换：表头漏斗整体筛选按钮（查看该列全部取值并多选） */
 .cv-th-label { display:inline-block; max-width:calc(100% - 26px); overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
-.cv-th-filter { position:absolute; right:9px; top:50%; transform:translateY(-50%); border:none; background:transparent; cursor:pointer; font-size:11px; padding:1px 2px; line-height:1; }
-.cv-th-filter:hover, .cv-th-filter.on { background:#eef5ff; border-radius:4px; color:#2f6fed; }
+.cv-th-filter { position:absolute; right:9px; top:50%; transform:translateY(-50%); border:none; background:transparent; cursor:pointer; padding:1px 2px; line-height:0; display:inline-flex; align-items:center; }
+.cv-th-filter:hover, .cv-th-filter.on { background:#eef5ff; border-radius:4px; }
+.cv-th-filter svg { display:block; }
+/* M1-108b 板件筛选弹窗（对标图4）：避免 .modal input{width:100%} 把复选框撑满挤没值文本 */
+#cv-distov .modal { width:380px; padding:18px 20px; }
+#cv-distov .cv-dist-allrow { display:flex; align-items:center; gap:6px; margin:8px 0; cursor:pointer; font-size:13px; }
+#cv-distov .cv-dist-allrow input[type=checkbox] { width:auto; }
+#cv-distov .cv-dist-item { display:flex; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px dashed #eef1f5; cursor:pointer; font-size:13px; }
+#cv-distov .cv-dist-item input[type=checkbox] { width:auto; flex:0 0 auto; }
+#cv-distov .cv-dist-item .cv-dv-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#cv-distov .cv-dist-item .cv-dv-n { flex:0 0 auto; color:#8a95a5; font-size:12px; }
+#cv-distov .mfoot { gap:8px; }
 
 /* ===== 列宽拖拽 ===== */
 #pk-ptbl th, #pk-ptbl2 th { position:relative; }

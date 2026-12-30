@@ -29,8 +29,10 @@ const CSV = [
   const idx = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'public/css/style.css'), 'utf8');
   const ver = (idx.match(/FMS_FE_VERSION = '(200m\d+)'/) || [])[1] || '';
-  ok(parseInt(ver.split('m')[1], 10) >= 183, '前端版本 ' + ver + ' 防缓存');
-  ok(css.includes('.cv-th-filter') && css.includes('.pk-filter'), '表头筛选按钮与多条件栏样式就位');
+  ok(parseInt(ver.split('m')[1], 10) >= 184, '前端版本 ' + ver + ' 防缓存');
+  ok(css.includes('.cv-th-filter') && css.includes('.pk-filter')
+    && css.includes('#cv-distov .cv-dist-item input[type=checkbox] { width:auto'),
+    '表头筛选按钮、多条件栏与弹窗复选框宽度修复样式就位');
 
   const errors = [];
   const dom = new JSDOM('<!DOCTYPE html><html><body><div id="main"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
@@ -74,8 +76,10 @@ const CSV = [
   ok(N === 4 && rows() === 4, '自造 CSV 载入 ' + N + ' 块板件');
   ok(!mainEl.querySelector('select[data-cfop]') && !mainEl.querySelector('input[data-cfval]'),
     '旧首行逐列筛选框已移除');
-  ok(mainEl.querySelectorAll('#cv-thead button[data-cvfilter]').length === mainEl.querySelectorAll('#cv-thead th[data-col]').length,
-    '每列表头旁均有🔎整体筛选按钮');
+  const fBtn = mainEl.querySelector('#cv-thead button[data-cvfilter]');
+  ok(mainEl.querySelectorAll('#cv-thead button[data-cvfilter]').length === mainEl.querySelectorAll('#cv-thead th[data-col]').length
+    && !!fBtn.querySelector('svg') && !fBtn.textContent.includes('🔎'),
+    '每列表头旁均有漏斗图标整体筛选按钮（非放大镜）');
   ok(!!mainEl.querySelector('#cv-morefilter') && mainEl.querySelector('#cv-filterbox').style.display === 'none',
     '多条件筛选区默认收起，可点「🔽 更多筛选」展开');
 
@@ -139,9 +143,14 @@ const CSV = [
   mainEl.querySelector('#cv-thead button[data-cvfilter="颜色"]').click();
   const ov = document.getElementById('cv-distov');
   const colors = new Set(base.recs.map(x => String(x.std['颜色'] || '').trim() || '(空)'));
-  ok(!!ov && ov.textContent.includes('共 ' + colors.size + ' 种'), '整体筛选弹窗列出颜色 ' + colors.size + ' 种取值');
-  ok(ov.querySelectorAll('.cv-dist-item').length === colors.size && ov.textContent.includes('块'),
-    '每种取值旁显示对应块数');
+  ok(!!ov && ov.textContent.includes('共 ' + colors.size + ' 种') && ov.textContent.includes('板件筛选'),
+    '「板件筛选」弹窗列出颜色 ' + colors.size + ' 种取值');
+  const texts = [...ov.querySelectorAll('.cv-dv-text')].map(el => el.textContent.trim());
+  ok(ov.querySelectorAll('.cv-dist-item').length === colors.size && texts.length === colors.size
+    && texts.every(Boolean) && new Set(texts).size === colors.size,
+    '每种取值的文本正常显示（不被复选框撑没），且与列内实际取值一一对应：' + texts.join(' / '));
+  ok(!!ov.querySelector('#cv-dist-allck') && !!ov.querySelector('#cv-dist-reset'),
+    '弹窗含全选复选框与「↺ 取消筛选」按钮');
   setSel(ov.querySelector('#cv-dist-kw'), '');
   ov.querySelector('#cv-dist-kw').value = 'VECO';
   ov.querySelector('#cv-dist-kw').dispatchEvent(new dom.window.Event('input', { bubbles: true }));
@@ -162,10 +171,24 @@ const CSV = [
   mainEl.querySelector('#cv-thead button[data-cvfilter="颜色"]').click();
   const ov2 = document.getElementById('cv-distov');
   ok(ov2.querySelectorAll('input[data-dv]:checked').length === 2, '再次打开弹窗回显已勾选的 2 种取值');
-  ov2.querySelector('#cv-dist-all').click();
+  const allck = ov2.querySelector('#cv-dist-allck');
+  allck.checked = true;
+  allck.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   ov2.querySelector('#cv-dist-ok').click();
   ok(rows() === N && mainEl.querySelectorAll('#cv-filterbox .pk-frow').length === 0,
     '全选全部取值后确认 = 自动清除该列筛选，恢复全量');
+
+  /* 「↺ 取消筛选」按钮直接清掉该列条件 */
+  mainEl.querySelector('#cv-thead button[data-cvfilter="颜色"]').click();
+  const ov3 = document.getElementById('cv-distov');
+  ov3.querySelector('#cv-dist-none').click();
+  ov3.querySelectorAll('.cv-dist-item input[data-dv]')[0].checked = true;
+  ov3.querySelector('#cv-dist-ok').click();
+  await sleep(20);
+  const beforeReset = rows();
+  mainEl.querySelector('#cv-thead button[data-cvfilter="颜色"]').click();
+  document.getElementById('cv-distov').querySelector('#cv-dist-reset').click();
+  ok(beforeReset < N && rows() === N, '「↺ 取消筛选」一键清掉该列条件恢复全量');
 
   /* 6. 切页清理弹窗（M1-93 防护） */
   mainEl.querySelector('#cv-thead button[data-cvfilter="颜色"]').click();
