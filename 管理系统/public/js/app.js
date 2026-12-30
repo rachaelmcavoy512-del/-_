@@ -1773,7 +1773,11 @@
       tb.querySelectorAll('a[data-act=route]').forEach(a => {
         /* M1-82 修复：回调必须整页重进订单管理，不能直接调订单页局部 renderPage——
            此刻 DOM 还在清单转换页，#od-kw 等筛选框不存在，读 .value 会报 null 并把已成功的定线误报成失败 */
-        a.onclick = () => openOrderRoute(parseInt(a.closest('tr').getAttribute('data-id'), 10), () => showPage('orders'));
+        /* M1-104 确认定线后直达该订单详情，省去回列表再搜索 */
+        a.onclick = () => {
+          const id = parseInt(a.closest('tr').getAttribute('data-id'), 10);
+          openOrderRoute(id, () => showPage('orderDetail', id));
+        };
       });
       tb.querySelectorAll('[data-act=designer]').forEach(a => {
         a.onclick = () => {

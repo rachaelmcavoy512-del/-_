@@ -24,8 +24,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const idx = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const ver = (idx.match(/FMS_FE_VERSION\s*=\s*'(\d+m\d+)'/) || [])[1] || '';
 
-  ok(appSrc.includes("openOrderRoute(parseInt(a.closest('tr').getAttribute('data-id'), 10), () => showPage('orders'))"),
-    '列表定产线完成回调改为 showPage("orders")，不再调用订单页局部 renderPage');
+  ok(appSrc.includes('openOrderRoute(id, () => showPage(\'orderDetail\', id))'),
+    'M1-104 列表定产线完成后直达该订单详情（不再回列表搜索）');
   ok(cvSrc.includes('function routeConservation(r)') && cvSrc.includes('板件守恒校验失败'),
     '上传前做板件守恒自检，不守恒即中止写入');
   ok(cvSrc.includes('window.ConvertEngine.buildCsv([r.csvHeaders || []])') && cvSrc.includes('0 块的去向传仅表头空文件覆盖旧文件'),
@@ -132,8 +132,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const toastTxt = toastEl ? toastEl.textContent : '';
   ok(!toastTxt.includes('定线失败') && toastTxt.includes('已定线') && toastTxt.includes('3 块板件守恒'),
     '确认定线成功提示「3 块板件守恒」，不再报 Cannot read properties of null');
-  ok(document.querySelector('#od-tbl tbody tr[data-id="11"]') && document.querySelector('#od-tbl tbody tr[data-id="11"]').textContent.includes('✅ 已定线'),
-    '自动整页回到订单管理并显示「✅ 已定线」');
+  ok(document.getElementById('main').textContent.includes('订单 M82-A') && document.getElementById('main').textContent.includes('清单 / 附件'),
+    'M1-104 确认定线后自动进入该订单详情页');
   const cl = uploads.filter(x => x.p.indexOf('kind=checklist') > 0);
   const cnc = uploads.filter(x => x.p.indexOf('kind=cnc-csv') > 0);
   ok(cl.length === 1 && cnc.length === catNames.length,
