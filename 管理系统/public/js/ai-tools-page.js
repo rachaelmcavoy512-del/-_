@@ -1,14 +1,13 @@
 /* ============================================================
- * AI 工具模块（M1-94 极简版）—— 一个入口查状态、生成并打包资料
- *   · 规则优先：订单号/地址/一句话查状态、缺项体检，命中零 Key 消耗
- *   · 规则未命中才走 OpenAI 兼容接口（服务端按人/按日限额，只读）
- *   · 一键打包下载：生产单 + 报价单 + 原始清单 → zip（前端 JSZip，零安装）
+ * AI 工具模块（M1-94 修正版）—— 双入口，办公室不丢老习惯
+ *   ① 一句话查询：规则优先（零 Key），未命中才走 OpenAI 兼容接口（只读、限额）
+ *   ② 直接选订单：一键生成/下载生产加工单、报价单、资料包（前端 JSZip）
  *   · 切页防护：atSeq 渲染序号 + leave() + await 后 DOM 判空
  * ============================================================ */
 (function () {
   'use strict';
   let main = null, active = false, atSeq = 0;
-  let curStatus = null;
+  let orders = [], selId = null, kwTimer = null, curStatus = null;
 
   function $(id) { return main ? main.querySelector('#' + id) : null; }
   function esc(s) {
@@ -40,7 +39,7 @@
     const seq = ++atSeq;
     main.innerHTML =
       '<h2>🤖 AI 工具</h2>' +
-      '<p class="page-sub">输入订单号、地址或一句话，直接查状态并一键打包资料。规则能查到的不消耗 AI 额度。</p>' +
+      '<p class="page-sub">可直接选订单生成/下载报价单与生产加工单，也可输入订单号或一句话查状态。规则能查到的不消耗 AI 额度。</p>' +
       '<div class="card">' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
       '<input id="at-q" placeholder="例如：26-11471 状态怎么样、哪些订单缺报价单" style="flex:1;min-width:240px">' +
@@ -50,13 +49,77 @@
       '<button class="btn at-chip" data-q="哪些订单尚未下发车间">未下发</button>' +
       '<button class="btn at-chip" data-q="哪些订单资料不齐套">资料不齐</button>' +
       '</div></div>' +
-      '<div id="at-answer"></div>';
-    const q = $('at-q'), ask = $('at-ask');
+      '<div id="at-answer"></div>' +
+      '<div class="card"><b>📄 直接选订单（生成 / 下载报价单与生产加工单）</b>' +
+      '<div class="toolbar"><input id="at-kw" placeholder="搜订单号/订单名/客户/设计师" style="width:260px"></div>' +
+      '<div style="max-height:260px;overflow:auto"><table class="tbl" id="at-tbl"><thead><tr>' +
+      '<th>订单号</th><th>订单名</th><th>客户</th><th>设计师</th><th>状态</th><th>原始清单</th><th>已生成</th>' +
+      '</tr></thead><tbody>' + orderRows() + '</tbody></table></div></div>';
+    const q = $('at-q'), ask = $('at-ask'), kw = $('at-kw');
     if (ask) ask.onclick = function () { doAsk(seq); };
     if (q) q.onkeydown = function (e) { if (e.key === 'Enter') doAsk(seq); };
+    if (kw) kw.oninput = function () { clearTimeout(kwTimer); kwTimer = setTimeout(function () { loadOrders(seq); }, 350); };
     main.querySelectorAll('.at-chip').forEach(b => {
       b.onclick = function () { if (q) q.value = b.getAttribute('data-q'); doAsk(seq); };
     });
+    bindRows(seq);
+    loadOrders(seq);
+  }
+
+  function orderRows() {
+    if (!orders.length) return '<tr><td colspan="7" class="hint">没有订单</td></tr>';
+    return orders.map(o =>
+      '<tr data-id="' + o.id + '" style="cursor:pointer' + (o.id === selId ? ';background:var(--accent-bg,#eef)"' : '"') + '>' +
+      '<td>' + esc(o.order_no) + '</td><td>' + esc(o.address) + '</td><td>' + esc(o.customer) + '</td>' +
+      '<td>' + esc(o.designer || '—') + '</td><td>' + esc(o.status) + '</td>' +
+      '<td>' + (o.csv_n ? '✔ 有' : '— 无') + '</td><td>' + (o.prod_n || 0) + ' 份</td></tr>'
+    ).join('');
+  }
+  function bindRows(seq) {
+    const tbl = $('at-tbl');
+    if (tbl) tbl.querySelectorAll('tr[data-id]').forEach(tr => {
+      tr.onclick = function () { showOrder(parseInt(tr.getAttribute('data-id'), 10), seq); };
+    });
+  }
+  function highlight() {
+    const tbl = $('at-tbl');
+    if (tbl) tbl.querySelectorAll('tr[data-id]').forEach(tr => {
+      tr.style.background = parseInt(tr.getAttribute('data-id'), 10) === selId ? 'var(--accent-bg,#eef)' : '';
+    });
+  }
+  async function loadOrders(seq) {
+    try {
+      const kwv = $('at-kw') ? $('at-kw').value.trim() : '';
+      const d = await api('/api/aitools/orders' + (kwv ? '?kw=' + encodeURIComponent(kwv) : ''));
+      if (seq !== atSeq || !active) return;
+      orders = d.orders || [];
+      const tb = $('at-tbl') && $('at-tbl').querySelector('tbody');
+      if (tb) { tb.innerHTML = orderRows(); bindRows(seq); }
+    } catch (e) { toast('订单列表加载失败：' + e.message, true); }
+  }
+  async function showOrder(id, seq) {
+    const box = $('at-answer');
+    if (!box) return;
+    selId = id; highlight();
+    /* 先用列表已有数据秒出生成/下载按钮，再后台补全完整状态，办公室点击零等待 */
+    const o = orders.find(x => x.id === id);
+    if (o) {
+      curStatus = {
+        id: o.id, order_no: o.order_no, address: o.address, customer: o.customer,
+        designer: o.designer || '', status: o.status, due_date: '', due_locked: false,
+        bundles: 0, csv_src: o.csv_n ? { id: 0, orig_name: '' } : null,
+        project: null, quote_file: null, prod_file: null, issues: [], csv_stale: false, _partial: true,
+      };
+      renderStatus(curStatus, 'select', seq);
+    }
+    try {
+      const d = await api('/api/aitools/orders/' + id + '/status');
+      if (seq !== atSeq || !active || !$('at-answer')) return;
+      if (d && d.status) { curStatus = d.status; renderStatus(d.status, 'select', seq); }
+    } catch (e) {
+      if (seq !== atSeq || !active || !$('at-answer')) return;
+      if (!o) box.innerHTML = '<div class="card" style="color:#b3261e">❌ ' + esc(e.message) + '</div>';
+    }
   }
 
   async function doAsk(seq) {
@@ -69,15 +132,14 @@
       const d = await api('/api/aitools/ask', { method: 'POST', json: { q: text } });
       if (seq !== atSeq || !active || !$('at-answer')) return;
       if (d.status) {
-        curStatus = d.status;
-        renderStatus(d.status, d.answer, d.source, seq);
+        selId = d.status.id; curStatus = d.status; highlight();
+        renderStatus(d.status, d.source, seq);
       } else {
         curStatus = null;
         const tag = d.source === 'ai' ? '<i class="tag">AI 接口</i>' :
           (d.source === 'rule' ? '<i class="tag">规则查询 · 免费</i>' : '<i class="tag">提示</i>');
         box.innerHTML = '<div class="card"><b>🤖 查询结果</b> ' + tag +
           '<pre style="white-space:pre-wrap;font-family:inherit;margin:8px 0 0">' + esc(d.answer || '') + '</pre></div>';
-        loadProducts(null, seq);
       }
     } catch (e) {
       if (seq !== atSeq || !active || !$('at-answer')) return;
@@ -85,24 +147,26 @@
     }
   }
 
-  function renderStatus(st, answer, source, seq) {
+  function renderStatus(st, source, seq) {
     const box = $('at-answer');
     if (!box) return;
     const f = (ok, label) => (ok ? '✅ ' : '❌ ') + label;
+    const tag = source === 'ai' ? '<i class="tag">AI 接口</i>' :
+      (source === 'select' ? '' : ' <i class="tag">规则查询 · 免费</i>');
     box.innerHTML =
       '<div class="card"><b>' + esc(st.order_no) + '</b> · ' + esc(st.address || st.customer || '无地址') +
-      ' <i class="tag">' + esc(st.status) + '</i>' +
-      (source === 'ai' ? ' <i class="tag">AI 接口</i>' : ' <i class="tag">规则查询 · 免费</i>') +
+      ' <i class="tag">' + esc(st.status) + '</i>' + tag +
       '<p class="hint">客户：' + esc(st.customer || '—') + '　设计师：' + esc(st.designer || '—') +
       '　交期：' + esc(st.due_date || '未设') + (st.due_date ? (st.due_locked ? '（已锁）' : '（未锁）') : '') +
       '　打包：' + st.bundles + ' 捆</p>' +
       '<p>' + f(st.csv_src, '原始清单') + '　' + f(st.project, '排版' + (st.project ? ' v' + st.project.version : '')) +
-      '　' + f(st.quote_file, '报价单') + '　' + f(st.prod_file, '生产加工单') + '</p>' +
-      (st.issues.length ? '<p class="hint" style="color:#b26a00">⚠️ 待补：' + esc(st.issues.join('、')) + '</p>' : '') +
+      '　' + f(st.quote_file, '报价单' + (st.quote_file ? ' <a href="/api/files/' + st.quote_file.id + '">⬇️ 下载</a>' : '')) +
+      '　' + f(st.prod_file, '生产加工单' + (st.prod_file ? ' <a href="/api/files/' + st.prod_file.id + '">⬇️ 下载</a>' : '')) + '</p>' +
+      (st._partial ? '<p class="hint">⏳ 正在补全状态与下载链接…</p>' : (st.issues.length ? '<p class="hint" style="color:#b26a00">⚠️ 待补：' + esc(st.issues.join('、')) + '</p>' : '')) +
       (st.csv_stale ? '<p class="hint" style="color:#b26a00">⚠️ 原始清单比报价单新，建议重新生成</p>' : '') +
       '<div class="toolbar">' +
-      '<button id="at-prod" class="btn" ' + (st.csv_src ? '' : 'disabled') + '>🏭 生成生产加工单</button>' +
-      '<button id="at-quote" class="btn" ' + (st.csv_src ? '' : 'disabled') + '>💰 生成报价单</button>' +
+      '<button id="at-prod" class="btn" ' + (st.csv_src ? '' : 'disabled') + '>🏭 ' + (st.prod_file ? '重新生成生产加工单' : '生成生产加工单') + '</button>' +
+      '<button id="at-quote" class="btn" ' + (st.csv_src ? '' : 'disabled') + '>💰 ' + (st.quote_file ? '重新生成报价单' : '生成报价单') + '</button>' +
       '<button id="at-pack" class="btn primary" ' + (st.csv_src ? '' : 'disabled') + '>📦 一键打包下载</button>' +
       '</div><div id="at-busy" class="hint" style="display:none">⏳ 处理中…</div><div id="at-msg"></div>' +
       '<div id="at-prod-list"><b>产物历史</b><div id="at-plist" class="hint">加载中…</div></div>' +
@@ -186,7 +250,8 @@
     const d = await api('/api/aitools/order-status?kw=' + encodeURIComponent(orderNo));
     if (seq !== atSeq || !active) return;
     const hit = (d.orders || []).find(x => x.order_no === orderNo) || (d.orders || [])[0];
-    if (hit) { curStatus = hit; renderStatus(hit, '', 'rule', seq); }
+    if (hit) { curStatus = hit; renderStatus(hit, 'select', seq); }
+    loadOrders(seq);
   }
 
   async function loadProducts(orderId, seq) {
@@ -205,6 +270,6 @@
     } catch (e) { if ($('at-plist')) $('at-plist').innerHTML = '<span class="hint">产物列表加载失败</span>'; }
   }
 
-  function leave() { atSeq++; active = false; curStatus = null; }
+  function leave() { atSeq++; active = false; curStatus = null; orders = []; selId = null; }
   window.AiToolsPage = { open: open, leave: leave };
 })();

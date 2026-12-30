@@ -40,8 +40,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     && atSrc.includes('atSeq++; active = false')
     && atSrc.includes('if (seq !== atSeq || !active'),
     '切页防护：showPage leave() + 渲染序号 + await 后判空');
-  ok(atSrc.includes('at-chip') && atSrc.includes('一键打包下载') && !atSrc.includes('at-tbl'),
-    '界面极简：一个输入框 + 快捷提问 + 操作按钮，去掉老订单大表');
+  ok(atSrc.includes('at-chip') && atSrc.includes('一键打包下载')
+    && atSrc.includes('id="at-tbl"') && atSrc.includes('id="at-kw"')
+    && atSrc.includes('/api/aitools/orders/') && atSrc.includes('产物历史'),
+    '双入口：一句话查询 + 直接选订单列表（生成/下载/产物历史全保留）');
   ok(apiSrc.includes('AT_LLM_SYSTEM') && apiSrc.includes('只读查询助手')
     && apiSrc.includes('不编造订单、数字或状态'),
     '系统提示词限定只读、不编造，模型不可写业务数据');
@@ -63,13 +65,31 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       } }) };
     }
     if (p === '/api/aitools/orders/1/products') return { ok: true, json: async () => ({ products: [] }) };
+    if (p === '/api/aitools/orders/1/status') return { ok: true, json: async () => ({ status: {
+      id: 1, order_no: 'M94-UI', address: '小区A', customer: '甲', designer: '乙', status: '已导入',
+      due_date: '', due_locked: false, bundles: 0, csv_src: { id: 1, orig_name: 'a.csv' },
+      project: null, quote_file: { id: 2, orig_name: '报价单.xlsx' }, prod_file: { id: 3, orig_name: '生产加工单.xlsx' },
+      issues: [], csv_stale: false,
+    } }) };
+    if (String(u) === '/api/aitools/orders' || String(u).startsWith('/api/aitools/orders?')) return { ok: true, json: async () => ({ orders: [
+      { id: 1, order_no: 'M94-UI', address: '小区A', customer: '甲', designer: '乙', status: '已导入', csv_n: 1, prod_n: 2 },
+    ] }) };
     return { ok: true, json: async () => ({}) };
   };
   require(path.join(ROOT, 'public/js/ai-tools-page.js'));
   const main = dom.window.document.getElementById('app');
   await dom.window.AiToolsPage.open(main);
+  await sleep(40);
   ok(!!main.querySelector('#at-q') && !!main.querySelector('#at-ask') && main.querySelectorAll('.at-chip').length === 3,
     '页面渲染极简查询入口 + 3 个免输入快捷提问');
+  ok(!!main.querySelector('#at-tbl') && !!main.querySelector('#at-kw')
+    && main.querySelectorAll('#at-tbl tr[data-id]').length === 1,
+    '办公室直接选订单列表保留（可搜索、可点行）');
+  main.querySelector('#at-tbl tr[data-id]').click();
+  await sleep(50);
+  ok(!!main.querySelector('#at-prod') && !!main.querySelector('#at-quote') && !!main.querySelector('#at-pack')
+    && main.textContent.includes('⬇️ 下载'),
+    '点订单行直接出生成/一键打包按钮与报价单/生产单下载链接');
   main.querySelector('#at-q').value = 'M94-UI 状态怎么样';
   main.querySelector('#at-ask').click();
   await sleep(60);
