@@ -12,7 +12,17 @@
     if (opts.json != null) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.json); }
     if (opts.raw != null) { init.headers['Content-Type'] = 'application/octet-stream'; init.body = opts.raw; }
     if (opts.headers) Object.assign(init.headers, opts.headers);
-    const r = await fetch(path, init);
+    let timer = null;
+    if (opts.timeout) {
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      if (ac) { init.signal = ac.signal; timer = setTimeout(() => ac.abort(), opts.timeout); }
+    }
+    let r;
+    try { r = await fetch(path, init); }
+    catch (e) {
+      if (e && e.name === 'AbortError') throw new Error('请求超时（' + Math.round(opts.timeout / 1000) + ' 秒），请重试');
+      throw e;
+    } finally { if (timer) clearTimeout(timer); }
     let data = {};
     try { data = await r.json(); } catch (e) { }
     if (!r.ok) { const err = new Error(data.error || ('HTTP ' + r.status)); err.status = r.status; throw err; }
@@ -2073,53 +2083,70 @@
       const designer = dsgInput.value.trim();
       if (!designer) { errEl.textContent = '请先填写设计师（必填）'; dsgInput.focus(); return; }
       okBtn.disabled = true;
+      errEl.textContent = '⏳ 正在导入，请稍候…';
       let made = 0, overwritten = 0, attached = 0; const fails = []; const madeOrders = [];
-      for (const r of rows) {
-        if (r.err) continue;
-        let oid = 0, pwd = '', isOverwrite = false;
-        if (r.dup) {
-          /* M1-96：与「📄 清单转换」共用同一套覆盖保护（影响面确认 + 按状态分级密码锁） */
-          const confirm = window.ConvertPage && window.ConvertPage._confirmOverwrite;
-          const auth = confirm ? await confirm(r.no) : null;
-          if (!auth) { fails.push(r.no + ' 已取消覆盖'); continue; }
-          const ex = existing.get(r.no);
-          if (!ex) { fails.push(r.no + ' 订单信息已变化，请重新导入'); continue; }
-          oid = ex.id; pwd = auth.password || ''; isOverwrite = true;
-        } else {
-          try {
-            const d = await api('/api/orders/import', { method: 'POST', json: { order_no: r.no, customer: r.cus, address: r.addr, designer: designer, remark: '' } });
-            oid = d.order.id; made++; madeOrders.push(d.order);
-          } catch (e) { fails.push(r.no + '：' + e.message); continue; }
-        }
-        /* 覆盖走 from=convert&confirm=1 并带覆盖密码头，服务端校验与清单转换完全一致；新建保持原行为 */
-        const q = isOverwrite ? '&from=convert&confirm=1' : '';
-        const headers = isOverwrite && pwd ? { 'X-Overwrite-Password': pwd } : {};
-        try {
-          if (r.cv) {
-            /* CSV 转换路径：附件=转换后标准清单(checklist) + 原样CSV存档 + 雕刻机清单存档 */
-            await api('/api/orders/' + oid + '/files?name=' + encodeURIComponent(r.cv.fullName) + '&kind=checklist' + q, { method: 'POST', raw: r.cv.fullBytes, headers });
-            await api('/api/orders/' + oid + '/files?name=' + encodeURIComponent(r.file.name) + '&kind=csv-src' + q, { method: 'POST', raw: r.cv.rawBuf, headers });
-            for (const c of r.cv.cncFiles) {
-              await api('/api/orders/' + oid + '/files?name=' + encodeURIComponent(c.name) + '&kind=cnc-csv' + q, { method: 'POST', raw: c.bytes, headers });
-            }
-            attached++;
-            /* M1-24：材质×去向面积统计逐单更新（仅用户本次导入/覆盖的订单，不做全库回刷） */
-            if (r.cv.areaStats && r.cv.areaStats.total.n) {
-              try { await postAreaStats(oid, r.cv.areaStats); } catch (e2) { fails.push(r.no + ' 面积统计保存失败：' + e2.message); }
-            }
-          } else {
-            const buf = await r.file.arrayBuffer();
-            await api('/api/orders/' + oid + '/files?name=' + encodeURIComponent(r.file.name) + '&kind=checklist' + q, { method: 'POST', raw: buf, headers });
-            attached++;
+      try {
+        for (const r of rows) {
+          if (r.err) continue;
+          let oid = 0, pwd = '', isOverwrite = false;
+          if (r.dup) {
+            /* M1-96：与「📄 清单转换」共用同一套覆盖保护（影响面确认 + 按状态分级密码锁） */
+            const confirm = window.ConvertPage && window.ConvertPage._confirmOverwrite;
+            errEl.textContent = '⏳ 等待确认覆盖：' + r.no;
+            let auth = null;
+            try { auth = confirm ? await confirm(r.no) : null; }
+            catch (e2) { fails.push(r.no + ' 覆盖确认异常：' + (e2 && e2.message || e2)); continue; }
+            if (!auth) { fails.push(r.no + ' 已取消覆盖'); continue; }
+            const ex = existing.get(r.no);
+            if (!ex) { fails.push(r.no + ' 订单信息已变化，请重新导入'); continue; }
+            oid = ex.id; pwd = auth.password || ''; isOverwrite = true;
+            errEl.textContent = '⏳ 正在覆盖 ' + r.no + ' 的清单附件…';
           }
-          if (isOverwrite) { overwritten++; madeOrders.push(existing.get(r.no)); }
-        } catch (e) { fails.push(r.no + (isOverwrite ? ' 覆盖失败：' : ' 清单上传失败：') + e.message); }
+          const up = (name, kind, bytes) => api('/api/orders/' + oid + '/files?name=' + encodeURIComponent(name)
+            + '&kind=' + kind + (isOverwrite ? '&from=convert&confirm=1' : ''), {
+            method: 'POST', raw: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []),
+            headers: isOverwrite && pwd ? { 'X-Overwrite-Password': pwd } : {},
+            timeout: 60000,
+          });
+          try {
+            if (!isOverwrite) {
+              const d = await api('/api/orders/import', {
+                method: 'POST', timeout: 60000,
+                json: { order_no: r.no, customer: r.cus, address: r.addr, designer: designer, remark: '' },
+              });
+              oid = d.order.id; made++; madeOrders.push(d.order);
+            }
+            if (r.cv) {
+              /* CSV 转换路径：附件=转换后标准清单(checklist) + 原样CSV存档 + 雕刻机清单存档 */
+              await up(r.cv.fullName, 'checklist', r.cv.fullBytes);
+              await up(r.file.name, 'csv-src', r.cv.rawBuf);
+              for (const c of r.cv.cncFiles) await up(c.name, 'cnc-csv', c.bytes);
+              attached++;
+              /* M1-24：材质×去向面积统计逐单更新（仅用户本次导入/覆盖的订单，不做全库回刷） */
+              if (r.cv.areaStats && r.cv.areaStats.total.n) {
+                try { await postAreaStats(oid, r.cv.areaStats); } catch (e2) { fails.push(r.no + ' 面积统计保存失败：' + e2.message); }
+              }
+            } else {
+              const buf = await r.file.arrayBuffer();
+              await up(r.file.name, 'checklist', buf);
+              attached++;
+            }
+            if (isOverwrite) { overwritten++; madeOrders.push(existing.get(r.no)); }
+          } catch (e) { fails.push(r.no + (isOverwrite ? ' 覆盖失败：' : ' 清单上传失败：') + e.message); }
+        }
+      } catch (e) {
+        /* 兜底：任何未预期异常都不允许把弹窗卡在灰选态，必须显示具体原因 */
+        fails.push('导入中断：' + (e && e.message || e));
+        errEl.textContent = '❌ 导入中断：' + (e && e.message || e);
+        console.error('[importListDialog]', e);
+      } finally {
+        okBtn.disabled = false;
+        dlg.remove();
+        toast((made ? '已创建 ' + made + ' 个订单' : '') + (overwritten ? (made ? '、' : '') + '覆盖 ' + overwritten + ' 个订单' : '') +
+          (attached ? '，清单附件 ' + attached + ' 份' : '') + (fails.length ? '；' + fails.length + ' 个失败：' + fails[0] : ''), !!fails.length);
+        try { if (onCreated && madeOrders.length) onCreated(madeOrders); else showPage('orders'); }
+        catch (e) { console.error('[importListDialog] 完成后跳转失败', e); }
       }
-      dlg.remove();
-      toast((made ? '已创建 ' + made + ' 个订单' : '') + (overwritten ? (made ? '、' : '') + '覆盖 ' + overwritten + ' 个订单' : '') +
-        (attached ? '，清单附件 ' + attached + ' 份' : '') + (fails.length ? '；' + fails.length + ' 个失败：' + fails[0] : ''));
-      if (onCreated && madeOrders.length) onCreated(madeOrders);
-      else showPage('orders');
     };
   }
 

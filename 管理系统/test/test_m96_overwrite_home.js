@@ -30,9 +30,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     && appSrc.includes('okBtn.disabled = !dsgInput.value.trim() || !rows.some(r => !r.err);'),
     '重复订单不再跳过，标记「已存在，确认后覆盖」且可点创建');
   ok(appSrc.includes('window.ConvertPage && window.ConvertPage._confirmOverwrite')
-    && appSrc.includes("q = isOverwrite ? '&from=convert&confirm=1' : ''")
+    && appSrc.includes("isOverwrite ? '&from=convert&confirm=1' : ''")
     && appSrc.includes("'X-Overwrite-Password': pwd"),
     '复用清单转换影响面确认+密码锁；覆盖附件带 from=convert&confirm=1 与密码头');
+  ok(appSrc.includes('} catch (e) {\n        /* 兜底：任何未预期异常都不允许把弹窗卡在灰选态')
+    && appSrc.includes('finally {\n        okBtn.disabled = false;\n        dlg.remove();')
+    && appSrc.includes("catch (e2) { fails.push(r.no + ' 覆盖确认异常：'")
+    && appSrc.includes("timeout: 60000"),
+    '点击全流程外层 try/catch/finally：异常显示具体原因+恢复按钮+关弹窗，请求带 60s 超时');
   ok(appSrc.includes('HOME_BY_ROLE = { admin: \'orders\', designer: \'quote\', workshop: \'nesting\', packing: \'packing\', sales: \'quote\' }')
     && appSrc.includes('showPage(page.name || defaultPageFor(me, items))')
     && appSrc.includes("let page = { name: '', orderId: null }"),
