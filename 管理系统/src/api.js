@@ -624,7 +624,8 @@ function packItemFromPanel(panel, qtyIn) {
     src: src,
   };
 }
-route('POST', '/api/orders/:id/panels/import', {}, async (req, res, p, body, sess) => {
+/* M1-97：大订单清单整包导入（含 src 原始行）超过默认 2MB → 放宽到 64MB，与 PUT /api/orders/:id/project 同口径 */
+route('POST', '/api/orders/:id/panels/import', { bodyLimit: 64 * 1024 * 1024 }, async (req, res, p, body, sess) => {
   const db = DB.get();
   const oid = parseInt(p.id, 10);
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(oid);

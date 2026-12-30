@@ -23,8 +23,8 @@ ok(/route\('PUT', '\/api\/pack-panels\/:id', \{ roles: \['admin'\] \}/.test(apiS
   '改板接口仅 admin');
 ok(/route\('DELETE', '\/api\/pack-panels\/:id', \{ roles: \['admin'\] \}/.test(apiSrc),
   '删板接口仅 admin');
-ok(/route\('POST', '\/api\/orders\/:id\/panels\/import', \{\}/.test(apiSrc),
-  '导入打包板件接口未加 admin 限制（打包员仍可导入/刷新清单）');
+ok(/route\('POST', '\/api\/orders\/:id\/panels\/import', \{ bodyLimit: 64 \* 1024 \* 1024 \}, async/.test(apiSrc),
+  '导入打包板件接口未加 admin 限制（打包员仍可导入/刷新清单），仅 M1-97 放宽 bodyLimit');
 ok(pgSrc.indexOf("(myRole === 'admin' ? '<a class=\"lnk\" data-act=\"edit\">编辑</a> ' : '')") >= 0
   && pgSrc.indexOf("(myRole === 'admin' && p.packed_qty === 0 ? ' <a class=\"lnk\" data-act=\"del\"") >= 0,
   '前端行末「编辑」「删」按 myRole 判断');
