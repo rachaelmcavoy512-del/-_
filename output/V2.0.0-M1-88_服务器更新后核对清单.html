@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>V2.0.0-M1-88 服务器更新后核对清单</title>
+<style>
+  body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; color: #1f2b3d; max-width: 960px; margin: 24px auto; padding: 0 20px; line-height: 1.65; }
+  h1 { font-size: 22px; margin-bottom: 4px; color: #0f2c52; }
+  h2 { font-size: 16px; margin: 26px 0 8px; padding-left: 10px; border-left: 4px solid #2f6fed; color: #0f2c52; }
+  .sub { color: #64748b; font-size: 13px; margin-top: 0; }
+  .box { background: #f4f8ff; border: 1px solid #d6e4ff; border-radius: 8px; padding: 12px 16px; margin: 12px 0; font-size: 13px; }
+  .warn { background: #fff8e6; border-color: #ffe0a3; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+  th, td { border: 1px solid #dbe3ec; padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef4fb; color: #0f2c52; font-weight: 600; }
+  label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; }
+  input[type=checkbox] { margin-top: 4px; flex: none; }
+  code { background: #eef2f7; padding: 1px 5px; border-radius: 3px; font-size: 12px; }
+  .foot { margin-top: 28px; color: #8593a4; font-size: 12px; border-top: 1px solid #e5ebf2; padding-top: 10px; }
+  @media print { .box { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<h1>V2.0.0-M1-88 服务器更新后核对清单</h1>
+<p class="sub">覆盖 M1-102 ~ M1-103（定线提速 / 备份降 IO / 详情秒开 / 批量下发选单）· 前端 200m178 · 从服务器 V2.0.0-M1-87 直升</p>
+
+<div class="box">
+  <b>升级不动原数据（已核验）：</b>打包与安装两侧 <code>CODE_ITEMS</code> 一致，仅 <code>server.js / VERSION / src / public / deploy / ai_tools</code>；<code>data / files / backup</code> 不入包、不覆盖，更新脚本只归档旧代码 → 装新代码 → 重启自检。本次 <code>src/db.js</code> 只改备份实现与防抖，<code>src/api.js</code> 只新增一个定线合并接口，<b>零建表、零改表、零迁移、零业务数据回刷</b>；排版引擎与 SAW/标签/锯切清单/PDF 导出链零改动，车间已拿到的 SAW 文件继续用。
+</div>
+
+<h2>一、更新步骤（5 步）</h2>
+<ol>
+  <li>拷一份 <code>D:\工厂管理系统\data\factory.db</code> 留底（双保险）。</li>
+  <li>把 <code>管理系统_V2.0.0-M1-88.zip</code> 拷到服务器桌面。</li>
+  <li>双击 <code>D:\工厂管理系统\app\deploy\更新系统.bat</code> 选包 → 自动归档旧版、装新代码、重启服务。</li>
+  <li>浏览器 <b>Ctrl+F5</b> 强刷，核对左下角显示 <b>V2.0.0-M1-88 · 前端 200m178</b>。</li>
+  <li>照下面清单逐项打勾。有异常双击 <code>回滚系统.bat</code>，只退代码、数据不受影响。</li>
+</ol>
+
+<h2>二、原有数据零变化核对（最重要）</h2>
+<label><input type="checkbox"> 订单总数与更新前一致，订单状态逐项不变</label>
+<label><input type="checkbox"> 订单详情「清单 / 附件」里原有附件都能下载，排版项目还在（进度与云端版本不变）</label>
+<label><input type="checkbox"> 电子锯 / 雕刻机已开张数、打包捆数、余料库条数、账号与操作日志不变</label>
+<label><input type="checkbox"> 车间正在使用的 SAW 包、标签、锯切清单照常打开，无需重导</label>
+
+<h2>三、本次新功能逐项验收</h2>
+<table>
+<thead><tr><th style="width:130px">功能</th><th>在哪里看 / 怎么点</th><th>正常应该是什么</th><th style="width:46px">通过</th></tr></thead>
+<tbody>
+<tr><td>定线一次事务</td><td>订单管理 → ⚙️ 定产线 → ✅ 确认定线</td><td>原 5 个串行请求合并成 1 次事务，按钮显示「⏳ 生成清单… → ⏳ 定线中…」后提示「N 块板件守恒」；三件套文件名仍带地址，与一键导入一致；不再报「附件数量不对」</td><td>□</td></tr>
+<tr><td>详情秒开与下载提速</td><td>定线后立刻进「详情」→ 点附件「下载」</td><td>详情先直接显示上次结果并在后台静默刷新，不再停在「加载中…」；下载 30KB 附件不再卡十几秒（备份改为轻量顺序复制）</td><td>□</td></tr>
+<tr><td>快捷筛选与跨页全选</td><td>订单管理 → 快捷筛选行 + 表头复选框</td><td>可按「全部 / ✅ 已定线 / ✅ 齐套可下 / 📤 从未下发 / ⚠ 缺料」快速筛出待下发集合；表头复选框全选当前筛选结果（跨页），显示「已选 N 单 · 清空选择」，换筛选不丢勾选</td><td>□</td></tr>
+<tr><td>下发前合规过滤</td><td>勾选多单 → 📤 下发车间</td><td>确认弹窗自动挡住「状态不允许 / 已下发过 / 尚未确认定产线 / 缺料」的订单并列出每条跳过原因，只下发合规订单；下发台账仍可一键撤回（无需密码）</td><td>□</td></tr>
+<tr><td>原有核验沿用</td><td>交期直锁 / 材质齐套总表 / 详情留痕 / 切页秒开</td><td>交期独立解锁密码、下发台账、齐套 6 项三态、留痕默认收起、余料库切分拣打包秒开等功能均照常（详见 V2.0.0-M1-87 清单）</td><td>□</td></tr>
+<tr><td>备用：旧版附件清理</td><td>服务器 <code>node 清理旧版附件.js</code></td><td>先只读预览清单；确认后停服务再带 <code>CONFIRM_CLEAN=YES --apply</code> 执行，只清 <code>order_files</code> 旧版本、不动业务数据</td><td>□</td></tr>
+</tbody>
+</table>
+
+<h2>四、备份轻量复制说明（本次同步生效）</h2>
+<div class="box warn">
+  <ul style="margin:0;padding-left:20px">
+    <li><b>防抖 30 秒 → 5 分钟</b>：连续操作期间不再触发实时快照，避开「定线 → 详情 → 下载」操作窗口。</li>
+    <li><b>弃用 <code>VACUUM INTO</code> 整库重写</b>：改为 <code>wal_checkpoint(TRUNCATE)</code> + 顺序文件复制（与已稳定运行一年的每日备份同款；遇并发事务 busy 则跳过本轮），IO 尖峰大幅降低。</li>
+    <li><b>保留策略不变</b>：实时快照最多 3 份、每天严格 1 份每日备份留 14 天；恢复方式不变（停服务 → 复制备份改名覆盖 <code>data\factory.db</code> → 重启）。</li>
+    <li>这些都是<b>备份副本</b>策略调整，<code>data / files</code> 里的订单数据与附件一个字节不动。</li>
+  </ul>
+</div>
+
+<div class="foot">V2.0.0-M1-88 · 前端 200m178 · 91/91 测试套件通过 · m14_engine 31 + m14_real 4 双引擎 SAW 逐字节对比通过 · 排版引擎与导出链零改动</div>
+</body>
+</html>
