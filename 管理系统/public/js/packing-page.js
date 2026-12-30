@@ -49,6 +49,7 @@
   let scanEntries = [];        // 本次扫码作业记录（本地回显，服务端真身在草稿捆里）
   let myRole = '';
   let pkRenderSeq = 0;         /* M1-92 切页渲染序号：离开/重进即作废旧异步回调，防止切页后读不到 #pk-kw 报 null.value */
+  let pkListCache = null;      /* M1-100 切页秒开：缓存上次 /api/pack/orders 列表，进页面先直出再静默拉最新 */
   const PK_FE_VERSION = (typeof window !== 'undefined' && window.FMS_FE_VERSION) || '200m21';   // 前端版本号：页头可见，用于排查浏览器缓存（旧页面会显示旧号）
   const fstateScan = { conds: [], logic: 'and' };      // 扫码页多条件筛选状态（切页保留）
   const fstateBundle = { conds: [], logic: 'and' };    // M1-75：已打捆列表「查板件在哪一捆」筛选状态
@@ -720,6 +721,11 @@
   }
   async function enterOrder(id, keepTab, seq) {
     if (seq == null) seq = ++pkRenderSeq;
+    /* M1-100 权限兜底：进具体打包工作台前确保 myRole 已就绪（选单页已秒开不等待） */
+    if (!myRole) {
+      try { const m = await api('/api/me'); myRole = (m.user && m.user.role) || ''; } catch (e) { }
+      if (seq !== pkRenderSeq || !active) return;
+    }
     const d = await api('/api/orders/' + id);
     if (seq !== pkRenderSeq || !active) return;   /* 切页后丢弃过期响应 */
     orderId = id; order = d.order;
@@ -752,7 +758,7 @@
     if (!orderId) { renderOrderPicker().catch(() => { }); }
     else renderShell();
   }
-  async function renderOrderPicker(seq) {
+  async function renderOrderPicker(seq, cached) {
     if (seq == null) seq = ++pkRenderSeq;
     main.innerHTML = '<h2>📦 分拣打包</h2>' +
       '<p class="page-sub">按订单进入打包工作台：扫码打包、冲正、打印捆包标签；进度条实时反映每条产线的打包完成度。</p>' +
@@ -881,16 +887,19 @@
       };
     }
 
+    /* M1-100 缓存直出：有上次列表立刻填表（不等待网络），随后静默拉最新覆盖 */
+    if (Array.isArray(cached) && cached.length) { orders = cached; page = 1; renderPage(); }
     try {
       const d = await api('/api/pack/orders');
       if (seq !== pkRenderSeq || !active) return;   /* 切页后丢弃过期响应，不再读已不存在的 #pk-kw */
       orders = d.orders || [];
+      pkListCache = orders;
       page = 1;
       renderPage();
     } catch (e) { if (seq === pkRenderSeq && active && $('pk-kw')) main.innerHTML += '<div class="card">' + esc(e.message) + '</div>'; }
     const refreshBtn = $('pk-refresh'), kwEl = $('pk-kw'), stSel = $('pk-status');
     if (refreshBtn) refreshBtn.onclick = async () => {
-      try { const d = await api('/api/pack/orders'); if (seq !== pkRenderSeq || !active) return; orders = d.orders || []; page = 1; renderPage(); } catch (er) { toast('查询失败：' + er.message, 1); }
+      try { const d = await api('/api/pack/orders'); if (seq !== pkRenderSeq || !active) return; orders = d.orders || []; pkListCache = orders; page = 1; renderPage(); } catch (er) { toast('查询失败：' + er.message, 1); }
     };
     if (kwEl) kwEl.oninput = () => { page = 1; renderPage(); };
     if (stSel) stSel.onchange = () => { page = 1; renderPage(); };
@@ -1866,10 +1875,10 @@
     async enter(container, id) {
       const seq = ++pkRenderSeq;
       main = container; active = true;
-      try { const d = await api('/api/me'); myRole = (d.user && d.user.role) || ''; } catch (e) { }
-      if (seq !== pkRenderSeq || !active) return;   /* 快速切换模块时丢弃旧 enter 的后续渲染 */
-      if (id) await enterOrder(id, false, seq).catch(e => { if (seq === pkRenderSeq) { toast(e.message, 1); renderOrderPicker(seq).catch(() => { }); } });
-      else await renderOrderPicker(seq);
+      /* M1-100 不再 await /api/me：先同步画骨架+缓存直出，权限后台补齐，服务端慢也不「没反应」 */
+      api('/api/me').then(d => { if (seq === pkRenderSeq && active) myRole = (d.user && d.user.role) || ''; }).catch(() => { });
+      if (id) await enterOrder(id, false, seq).catch(e => { if (seq === pkRenderSeq) { toast(e.message, 1); renderOrderPicker(seq, pkListCache).catch(() => { }); } });
+      else await renderOrderPicker(seq, id ? null : pkListCache);
     },
     leave() { active = false; pkRenderSeq++; },
     /* 测试钩子（jsdom 用）：暴露筛选纯函数与编辑弹窗，不影响正常 UI */

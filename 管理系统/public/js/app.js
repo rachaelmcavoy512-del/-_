@@ -2923,6 +2923,7 @@
   }
 
   /* ---------------- 余料库（M4 Phase1.5） ---------------- */
+  let rmListCache = null;   /* M1-100 切页秒开：缓存最近一次无筛选余料列表，切页先直出再静默刷新 */
   async function renderRemnants(main) {
     const canWrite = (me.modules || []).includes('remnants');
     const statuses = ['在库', '排版中', '已用', '用完'];
@@ -2953,17 +2954,15 @@
     document.getElementById('rm-f-status').innerHTML = statuses.map(s => '<option>' + s + '</option>').join('');
 
     const selIds = {};
-    const load = async () => {
-      const q = new URLSearchParams();
-      const kw = document.getElementById('rm-kw').value.trim();
-      if (kw) q.set('kw', kw);
-      const st = document.getElementById('rm-status').value;
-      if (st) q.set('status', st);
-      const d = await api('/api/remnants?' + q.toString());
-      lastRows = d.remnants;
-      const tb = document.querySelector('#rm-tbl tbody');
-      if (!d.remnants.length) { tb.innerHTML = '<tr><td colspan="10" class="empty">余料库是空的 — 排版页排完板点「📦 余料入库」，或点右上角手工入库</td></tr>'; return; }
-      tb.innerHTML = d.remnants.map(r =>
+    let lastRows = [];
+    /* M1-100 余料库秒开：无筛选时先用上次列表直出，再静默拉最新；切页序号作废旧响应 */
+    const rmSeq = pageRenderSeq;
+    const paint = list => {
+      lastRows = list || [];
+      const tb = document.querySelector("#rm-tbl tbody");
+      if (!tb) return;
+      if (!lastRows.length) { tb.innerHTML = '<tr><td colspan="10" class="empty">余料库是空的 — 排版页排完板点「📦 余料入库」，或点右上角手工入库</td></tr>'; return; }
+      tb.innerHTML = lastRows.map(r =>
         '<tr data-id="' + r.id + '">' +
         '<td><input type="checkbox" class="rm-chk" data-id="' + r.id + '"></td>' +
         '<td><b class="mono">' + esc(r.code) + '</b></td>' +
@@ -2980,26 +2979,43 @@
           (r.status === '在库' || r.status === '排版中' ? ' <a class="lnk" data-act="used">用掉</a> <a class="lnk" data-act="gone">用完</a>' : '') +
           (r.status !== '在库' ? ' <a class="lnk" data-act="back">回库</a>' : '') : '') +
         '</td></tr>'
-      ).join('');
-      tb.querySelectorAll('a[data-act]').forEach(a => {
-        const id = parseInt(a.closest('tr').getAttribute('data-id'), 10);
-        const row = d.remnants.find(x => x.id === id);
-        const act = a.getAttribute('data-act');
+      ).join("");
+      tb.querySelectorAll("a[data-act]").forEach(a => {
+        const id = parseInt(a.closest("tr").getAttribute("data-id"), 10);
+        const row = lastRows.find(x => x.id === id);
+        const act = a.getAttribute("data-act");
         a.onclick = async () => {
           try {
-            if (act === 'print') return printOne(row);
-            if (act === 'edit') return openModal(row);
-            if (act === 'used') return setStatus(row, '已用', '确认这块余料已整块用掉？');
-            if (act === 'gone') return setStatus(row, '用完', '确认这块余料已用完（不再可用）？');
-            if (act === 'back') return setStatus(row, '在库', '把这块余料恢复为在库？');
+            if (act === "print") return printOne(row);
+            if (act === "edit") return openModal(row);
+            if (act === "used") return setStatus(row, "已用", "确认这块余料已整块用掉？");
+            if (act === "gone") return setStatus(row, "用完", "确认这块余料已用完（不再可用）？");
+            if (act === "back") return setStatus(row, "在库", "把这块余料恢复为在库？");
           } catch (e) { toast(e.message, 1); }
         };
       });
-      tb.querySelectorAll('.rm-chk').forEach(c => {
-        c.onchange = () => { if (c.checked) selIds[c.getAttribute('data-id')] = 1; else delete selIds[c.getAttribute('data-id')]; };
+      tb.querySelectorAll(".rm-chk").forEach(c => {
+        c.onchange = () => { if (c.checked) selIds[c.getAttribute("data-id")] = 1; else delete selIds[c.getAttribute("data-id")]; };
       });
     };
-    let lastRows = [];
+    const load = async () => {
+      const kwEl = document.getElementById("rm-kw"), stEl = document.getElementById("rm-status");
+      if (!kwEl || !stEl || rmSeq !== pageRenderSeq) return;
+      const q = new URLSearchParams();
+      const kw = kwEl.value.trim();
+      if (kw) q.set("kw", kw);
+      const st = stEl.value;
+      if (st) q.set("status", st);
+      const noFilter = !kw && !st;
+      if (noFilter && Array.isArray(rmListCache)) paint(rmListCache);   /* 缓存直出，不等网络 */
+      try {
+        const d = await api("/api/remnants?" + q.toString());
+        if (noFilter && !rmListCache) rmListCache = d.remnants || [];   /* 切页后才回来的首次结果补缓存，不覆盖已有 */
+        if (rmSeq !== pageRenderSeq) return;
+        if (noFilter) rmListCache = d.remnants || [];
+        paint(d.remnants);
+      } catch (e) { if (rmSeq === pageRenderSeq) toast(e.message, 1); }
+    };
     function printOne(row) {
       const cv = document.createElement('canvas'); cv.width = 885; cv.height = 531;
       RemnantLabel.renderLabel(row, cv.getContext('2d'), 885, 531);
