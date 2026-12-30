@@ -1183,6 +1183,64 @@ route('POST', '/api/orders/:id/route-confirm', {}, async (req, res, p, body, ses
   DB.addAudit(sess.user_id, sess.username, 'order-route-confirm', o.order_no + ' 确认产线定线');
   json(res, 200, { ok: true, route_confirmed: arr });
 });
+/* M1-102 定线一次事务：把原「3 次附件上传 + 面积统计 + 定线确认」5 个串行请求合并为 1 个，
+   只触发一次备份防抖，避免写后 30 秒快照正好撞在后续「打开详情」上。
+   零表结构变更、零业务字段改动，附件与标记写入口径与逐条上传完全一致。 */
+route('POST', '/api/orders/:id/route-apply', { bodyLimit: 64 * 1024 * 1024 }, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const files = body && Array.isArray(body.files) ? body.files : [];
+  if (!files.length || files.length > 10) return json(res, 400, { error: '附件数量不对' });
+  let hasChecklist = false;
+  const decoded = [];
+  for (const f of files) {
+    const kind = String((f && f.kind) || '');
+    if (kind !== 'checklist' && kind !== 'cnc-csv') return json(res, 400, { error: '附件类型不允许：' + kind });
+    const orig = path.basename(String((f && f.name) || '')).slice(0, 200);
+    if (!orig || typeof f.b64 !== 'string' || f.b64.length > 48 * 1024 * 1024)
+      return json(res, 400, { error: '附件内容为空或过大' });
+    const buf = Buffer.from(f.b64, 'base64');
+    if (!buf.length || buf.length > 32 * 1024 * 1024) return json(res, 400, { error: '附件内容为空或过大' });
+    if (kind === 'checklist') hasChecklist = true;
+    decoded.push({ kind: kind, orig: orig, buf: buf });
+  }
+  if (!hasChecklist) return json(res, 400, { error: '缺少标准清单附件' });
+  const stats = body && body.stats;
+  if (stats != null) {
+    if (!stats.total || typeof stats.total.area !== 'number' || !Array.isArray(stats.routes))
+      return json(res, 400, { error: '统计格式不对' });
+    if (JSON.stringify(stats).length > 200 * 1024) return json(res, 400, { error: '统计数据过大' });
+  }
+  /* 先落物理文件，再在一个数据库事务里写 order_files / area_stats / route_confirmed */
+  const dir = path.join(DB.dirs().filesDir, 'o' + o.id);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const it of decoded) {
+    const stored = 'o' + o.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + (path.extname(it.orig) || '.bin');
+    fs.writeFileSync(path.join(dir, stored), it.buf);
+    it.stored = stored;
+  }
+  let arr = [];
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const ins = db.prepare('INSERT INTO order_files (order_id, kind, orig_name, stored_name, size, version, uploaded_by) VALUES (?,?,?,?,?,?,?)');
+    const cnt = db.prepare('SELECT COUNT(*) AS n FROM order_files WHERE order_id = ? AND kind = ?');
+    for (const it of decoded) {
+      const ver = cnt.get(o.id, it.kind).n + 1;
+      ins.run(o.id, it.kind, it.orig, it.stored, it.buf.length, ver, sess.username);
+    }
+    if (stats != null) db.prepare('UPDATE orders SET area_stats = ? WHERE id = ?').run(JSON.stringify(stats), o.id);
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'route_confirmed_orders'").get();
+    try { arr = JSON.parse((row && row.value) || '[]'); if (!Array.isArray(arr)) arr = []; } catch (e) { arr = []; }
+    if (!arr.includes(o.id)) arr.push(o.id);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('route_confirmed_orders', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(JSON.stringify(arr));
+    DB.addAudit(sess.user_id, sess.username, 'order-route-apply',
+      o.order_no + ' 确认定线（一次事务：' + decoded.length + ' 份附件' + (stats != null ? ' + 面积统计' : '') + '）');
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch (e2) { } throw e; }
+  json(res, 200, { ok: true, count: decoded.length, route_confirmed: arr });
+});
 /* M1-62 订单列表直接改设计师：按管理员在「⚙️ 系统设置」勾选的角色白名单校验 */
 route('POST', '/api/orders/:id/designer', {}, async (req, res, p, body, sess) => {
   const db = DB.get();

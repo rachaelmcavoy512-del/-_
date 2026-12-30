@@ -23,8 +23,9 @@ ok(app.includes("id=\"dt-trace-fold\"") && app.includes("document.getElementById
   '留痕折叠按钮绑定完整，点击可展开/收起');
 
 console.log('=== 2. 定产线附件名与一键导入统一（保留地址） ===');
-ok(cv.includes("const base = isRoute && state.csvName ? baseName() : sup.order_no;")
-  && cv.includes("base + '_标准清单.xlsx'") && cv.includes("base + '_' + name + '.csv'"),
+ok(cv.includes("const base = state.csvName ? baseName() : sup.order_no;")
+  && cv.includes("{ name: base + '_标准清单.xlsx', kind: 'checklist'")
+  && cv.includes("{ name: base + '_' + name + '.csv', kind: 'cnc-csv'"),
   '定产线三件套用 baseName()（订单号-地址），补单仍沿用旧短名');
 ok(cv.includes("function baseName() { return state.csvName.replace(/\\.csv$/i, ''); }")
   && cv.includes("await loadCsvText(state.supplementOrder.csvText, state.supplementOrder.csvName"),

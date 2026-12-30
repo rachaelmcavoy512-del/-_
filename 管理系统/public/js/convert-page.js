@@ -245,6 +245,13 @@
     return { ok: n === fullN && n === cncN, n: n, fullN: fullN, cncN: cncN };
   }
 
+  /* M1-102 二进制转 base64（供定线一次事务上传，分块避免栈溢出） */
+  function toB64(bytes) {
+    const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let s = '';
+    for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+    return btoa(s);
+  }
   /* 一键导入订单管理：调整好开料去向 → 创建/覆盖订单 + 自动挂三件套附件 */
   async function importToOrders(r) {
     const first = r.recs[0];
@@ -259,26 +266,38 @@
         const sup = state.supplementOrder;
         const cons = routeConservation(r);
         if (!cons.ok) throw new Error('板件守恒校验失败：原始 ' + cons.n + ' 块、标准清单 ' + cons.fullN + ' 行、分流合计 ' + cons.cncN + ' 行，已中止写入');
-        /* M1-99 定产线文件名与「一键导入」老规则统一：用原始 CSV 名（订单号-地址），补单沿用旧短名 */
-        const base = isRoute && state.csvName ? baseName() : sup.order_no;
-        const wb = window.ConvertEngine.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
-        await rawUpload(sup.id, base + '_标准清单.xlsx', 'checklist', window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), '', false);
-        /* M1-81 定线不重传 csv-src：原始清单保持设计师导入时原件，AI 工具报价单/生产单不受影响 */
-        if (!isRoute) await rawUpload(sup.id, state.csvName, 'csv-src', window.__gbkEncode ? window.__gbkEncode(state.csvText) : new TextEncoder().encode(state.csvText), '', false);
-        /* M1-82：每个已配置去向都回写一份 CSV；0 块的去向也上传「仅表头」空文件，
-           覆盖掉旧的同名分流 CSV，防止车间按文件名取到上一版已作废的板件清单 */
-        for (const c of ((r.rules && r.rules.categories) || [])) {
-          const name = c.name;
-          const csv = r.cncText[name] != null ? r.cncText[name] : window.ConvertEngine.buildCsv([r.csvHeaders || []]);
-          const bytes = window.__gbkEncode ? window.__gbkEncode(csv) : new TextEncoder().encode(csv);
-          await rawUpload(sup.id, base + '_' + name + '.csv', 'cnc-csv', bytes, '', false);
-        }
-        const st = window.ConvertEngine.computeAreaStats(r.fullAoa);
-        if (st && st.total.n) { try { await api('/api/orders/' + sup.id + '/area-stats', { method: 'POST', json: { stats: st } }); } catch (e2) { } }
+        /* M1-102 定产线：5 个串行请求合并为 1 次服务端事务（三件套+面积统计+定线标记），只触发一次备份防抖 */
         if (isRoute) {
-          await api('/api/orders/' + sup.id + '/route-confirm', { method: 'POST' });
+          btn.textContent = '⏳ 生成清单…';
+          const base = state.csvName ? baseName() : sup.order_no;   /* M1-99 带地址文件名 */
+          const wb = window.ConvertEngine.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
+          const files = [{ name: base + '_标准清单.xlsx', kind: 'checklist',
+            b64: toB64(window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' })) }];
+          /* 每个已配置去向都回写一份 CSV；0 块的去向传仅表头空文件覆盖旧文件 */
+          for (const c of ((r.rules && r.rules.categories) || [])) {
+            const name = c.name;
+            const csv = r.cncText[name] != null ? r.cncText[name] : window.ConvertEngine.buildCsv([r.csvHeaders || []]);
+            const bytes = window.__gbkEncode ? window.__gbkEncode(csv) : new TextEncoder().encode(csv);
+            files.push({ name: base + '_' + name + '.csv', kind: 'cnc-csv', b64: toB64(bytes) });
+          }
+          const st = window.ConvertEngine.computeAreaStats(r.fullAoa);
+          btn.textContent = '⏳ 定线中…';
+          await api('/api/orders/' + sup.id + '/route-apply', { method: 'POST', json: { files: files, stats: st && st.total.n ? st : null } });
           toast('✅ 订单「' + sup.order_no + '」已定线：' + cons.n + ' 块板件守恒（标准清单与分流 CSV 一致），进排版按提示重新导入');
         } else {
+          /* 补单产线调整沿用原逐条上传链（含 csv-src 重传），行为不变 */
+          const base = sup.order_no;
+          const wb = window.ConvertEngine.buildWorkbook(window.XLSX, r.fullAoa, r.rules);
+          await rawUpload(sup.id, base + '_标准清单.xlsx', 'checklist', window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), '', false);
+          await rawUpload(sup.id, state.csvName, 'csv-src', window.__gbkEncode ? window.__gbkEncode(state.csvText) : new TextEncoder().encode(state.csvText), '', false);
+          for (const c of ((r.rules && r.rules.categories) || [])) {
+            const name = c.name;
+            const csv = r.cncText[name] != null ? r.cncText[name] : window.ConvertEngine.buildCsv([r.csvHeaders || []]);
+            const bytes = window.__gbkEncode ? window.__gbkEncode(csv) : new TextEncoder().encode(csv);
+            await rawUpload(sup.id, base + '_' + name + '.csv', 'cnc-csv', bytes, '', false);
+          }
+          const st = window.ConvertEngine.computeAreaStats(r.fullAoa);
+          if (st && st.total.n) { try { await api('/api/orders/' + sup.id + '/area-stats', { method: 'POST', json: { stats: st } }); } catch (e2) { } }
           toast('✅ 已应用到补单「' + sup.order_no + '」：标准清单与分流 CSV 已更新，进排版时按提示重新导入');
         }
         /* M1-82：保存已完成，页面刷新回调单独兜底，绝不让回页面异常误报「定线失败」 */

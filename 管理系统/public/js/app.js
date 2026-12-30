@@ -2599,13 +2599,11 @@
   }
 
   /* 订单详情：信息/状态/清单文件/补单板件 */
+  let odDetailCache = null;   /* M1-102 详情缓存直出：上次打开的数据先显示，后台静默拉最新 */
   async function renderOrderDetail(main, id) {
     const seq = pageRenderSeq;
-    main.innerHTML = '<h2>订单详情</h2><div class="card" id="odbox">加载中…</div>';
-    let d;
-    try { d = await api('/api/orders/' + id); }
-    catch (e) { const box = seq === pageRenderSeq ? document.getElementById('odbox') : null; if (box) box.textContent = e.message; return; }
-    if (seq !== pageRenderSeq) return;
+    /* M1-102 把渲染与事件绑定收进 paint，供缓存直出与最新数据复用 */
+    const paint = d => {
     const o = d.order;
     const isManual = o.source === 'manual';
     const canEdit = me.role === 'admin' || me.role === 'designer';
@@ -2811,6 +2809,15 @@
         } catch (e) { toast(e.message, 1); }
       };
     });
+    };
+    if (odDetailCache && odDetailCache.id === id) paint(odDetailCache.d);
+    else main.innerHTML = '<h2>订单详情</h2><div class="card" id="odbox">加载中…</div>';
+    let d;
+    try { d = await api('/api/orders/' + id); }
+    catch (e) { const box = seq === pageRenderSeq ? document.getElementById('odbox') : null; if (box) box.textContent = e.message; return; }
+    if (seq !== pageRenderSeq) return;
+    odDetailCache = { id: id, d: d };
+    paint(d);
   }
 
   /* ---------------- 账号管理（M1-58 并入「⚙️ 系统设置」页，作为第三张卡） ---------------- */

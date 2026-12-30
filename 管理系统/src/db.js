@@ -39,8 +39,9 @@ function open() {
 function get() { return db; }
 
 /* ---------------- 实时备份（M1-16 / M1-88 降频 / M1-101 轻量化） ----------------
- * 写操作后 30 秒防抖 + 每 30 分钟周期检查（仅当期间确有写操作才做，无写入不白做整库快照），
- * 用 VACUUM INTO 生成在线快照（不影响正在使用的库），存 backup\realtime\factory-时间.db，
+ * 写操作后 5 分钟防抖 + 每 30 分钟周期检查（仅当期间确有写操作才做，无写入不白做整库快照），
+ * 用 wal_checkpoint(TRUNCATE) + 顺序文件复制生成在线快照（与每日备份同款，比 VACUUM INTO 整库重写轻得多，
+ * 不再让「下载附件 / 打开详情」等轻请求卡十几秒），存 backup\realtime\factory-时间.db，
  * 保留最近 3 份。启动时不立即快照（避免重启叠加 IO 尖峰拖慢订单查询）；
  * 每日备份严格一天 1 份（重启不重复复制）、保留 14 天。
  * 恢复 = 停服务 → 把备份文件改名覆盖 data\factory.db → 重启。 */
@@ -50,7 +51,8 @@ function touchRealtimeBackup() {
   if (!db) return;
   dirtySinceBackup = true;
   clearTimeout(backupDebounce);
-  backupDebounce = setTimeout(realtimeBackupNow, 30 * 1000);
+  /* M1-102：防抖 30 秒 → 5 分钟，避开「定线 → 打开详情」连续操作窗口，防止整库快照撞在详情查询上 */
+  backupDebounce = setTimeout(realtimeBackupNow, 5 * 60 * 1000);
 }
 function realtimeBackupNow(force) {
   if (!db) return null;
@@ -62,7 +64,11 @@ function realtimeBackupNow(force) {
     const pad = n => String(n).padStart(2, '0');
     const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
     const dest = path.join(dir, 'factory-' + stamp + '.db');
-    db.exec("VACUUM INTO '" + dest.replace(/'/g, "''") + "'");
+    /* M1-102：VACUUM INTO 会重建整库页与索引（1GB 库占 IO 数十秒，致下载/详情卡十几秒），
+       改为 checkpoint + 顺序复制（与每日备份同款已验证方案）；busy 则跳过本轮下轮再试 */
+    const cp = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    if (cp && cp.busy) return null;
+    fs.copyFileSync(path.join(dataDir, 'factory.db'), dest);
     dirtySinceBackup = false;
     pruneBackups(dir, 3);
     return dest;

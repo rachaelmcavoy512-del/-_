@@ -28,7 +28,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     '列表定产线完成回调改为 showPage("orders")，不再调用订单页局部 renderPage');
   ok(cvSrc.includes('function routeConservation(r)') && cvSrc.includes('板件守恒校验失败'),
     '上传前做板件守恒自检，不守恒即中止写入');
-  ok(cvSrc.includes('window.ConvertEngine.buildCsv([r.csvHeaders || []])') && cvSrc.includes('覆盖掉旧的同名分流 CSV'),
+  ok(cvSrc.includes('window.ConvertEngine.buildCsv([r.csvHeaders || []])') && cvSrc.includes('0 块的去向传仅表头空文件覆盖旧文件'),
     '0 块去向补传仅表头空 CSV，覆盖旧同名文件');
   ok(cvSrc.includes('try { sup.onApplied(); } catch (e3) { }'),
     '完成回调单独兜底，页面刷新异常不误报定线失败');
@@ -92,6 +92,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       items: [], files: [{ id: 99, kind: 'csv-src', orig_name: 'M82-A_原始清单.csv' }], project: null, statuses: ['已导入'] }) };
     if (p === '/api/files/99') return { ok: true, arrayBuffer: async () => new TextEncoder().encode(CSV).buffer };
     if (p === '/api/convert/settings') return { ok: true, json: async () => ({ rules: JSON.stringify(rules) }) };
+    if (p === '/api/orders/11/route-apply') {
+      const body = (init && init.json) || {};
+      /* M1-102：单次请求提交全部附件，映射为原上传形式供下方守恒断言复用 */
+      for (const f of (body.files || [])) uploads.push({ p: '/api/orders/11/files?name=' + encodeURIComponent(f.name) + '&kind=' + f.kind, body: f.b64 });
+      if (!confirmed.includes(11)) confirmed.push(11);
+      return { ok: true, json: async () => ({ ok: true, count: (body.files || []).length, route_confirmed: confirmed }) };
+    }
     if (p.indexOf('/api/orders/11/files?') === 0) {
       uploads.push({ p, body: init && init.body });
       return { ok: true, json: async () => ({ ok: true }) };
@@ -120,7 +127,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   /* 本次模拟：确认定线时 DOM 仍在清单转换页，#od-kw 不存在 —— 原版正是在这里崩的 */
   ok(!document.getElementById('od-kw'), '复现原报错环境：清单转换页无订单筛选框 #od-kw');
   document.querySelector('#cv-import-order').click();
-  await sleep(150);
+  await sleep(260);
   const toastEl = document.getElementById('fms-toast');
   const toastTxt = toastEl ? toastEl.textContent : '';
   ok(!toastTxt.includes('定线失败') && toastTxt.includes('已定线') && toastTxt.includes('3 块板件守恒'),
@@ -133,8 +140,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     '标准清单 1 份 + 每个去向各 1 份分流 CSV（含 0 块去向的空表头 CSV）');
   ok(cnc.some(x => x.p.indexOf(encodeURIComponent('_' + catNames[0] + '.csv')) > 0),
     '0 块去向也有同名 CSV 上传，旧文件不会残留为最新版');
-  ok(calls.some(x => x.p === '/api/orders/11/route-confirm') && !uploads.some(x => x.p.indexOf('kind=csv-src') > 0),
-    '定线标记已持久化，且不重传原始清单（AI 工具不受影响）');
+  ok(calls.some(x => x.p === '/api/orders/11/route-apply') && !uploads.some(x => x.p.indexOf('kind=csv-src') > 0),
+    '定线标记单次事务持久化，且不重传原始清单（AI 工具不受影响）');
 
   console.log('结果：' + pass.length + ' 通过，' + fail.length + ' 失败');
   process.exit(fail.length ? 1 : 0);

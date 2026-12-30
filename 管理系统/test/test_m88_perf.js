@@ -29,8 +29,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(dbSrc.includes('setInterval(() => realtimeBackupNow(), 30 * 60 * 1000)') && dbSrc.includes('pruneBackups(dir, 3)')
     && dbSrc.includes('if (!force && !dirtySinceBackup) return null;'),
     '实时备份 30 分钟检查、无写入跳过、保留 3 份');
-  ok(dbSrc.includes('backupDebounce = setTimeout(realtimeBackupNow, 30 * 1000)'),
-    '写操作后 30 秒防抖快照保留');
+  ok(dbSrc.includes('backupDebounce = setTimeout(realtimeBackupNow, 5 * 60 * 1000)'),
+    '写操作后 5 分钟防抖快照保留');
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fms-m88-'));
   try {

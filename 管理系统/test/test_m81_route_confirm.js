@@ -26,7 +26,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     '定线接口校验标准清单存在并写审计留痕');
   ok(apiSrc.includes('route_confirmed: confirmed') && apiSrc.includes('route_confirmed: arr'),
     '订单列表与确认接口均返回定线标记');
-  ok(cvSrc.includes("mode === 'route'") && cvSrc.includes('不重传 csv-src'), '定线模式复用改判界面且不重传原始清单');
+  ok(cvSrc.includes("mode === 'route'") && cvSrc.includes('/route-apply'), '定线模式复用改判界面且单次事务提交、不重传原始清单');
   ok(!apiSrc.includes("'待定线',") && !apiSrc.includes("'已定线',"), '未改订单状态枚举，仅显示层标记');
 
   /* ---------- 前端 jsdom：列表标记 + 定线流程 ---------- */
@@ -44,7 +44,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const rules = (CE && CE.defaultRules && CE.defaultRules()) || {};
   global.fetch = async (u, init) => {
     const p = String(u);
-    calls.push({ p, method: (init && init.method) || 'GET' });
+    calls.push({ p, method: (init && init.method) || 'GET', body: init && init.json });
     if (p === '/api/me') return { ok: true, json: async () => ({ user: {
       id: 1, username: 'admin', display_name: '管理员', role: 'admin', must_change: false,
       modules: ['orders', 'orderDetail', 'convert'], catalog: [
@@ -64,6 +64,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       items: [], files: [{ id: 99, kind: 'csv-src', orig_name: 'M81-A_原始清单.csv' }], project: null, statuses: ['已导入'] }) };
     if (p === '/api/files/99') return { ok: true, arrayBuffer: async () => new TextEncoder().encode(CSV).buffer };
     if (p === '/api/convert/settings') return { ok: true, json: async () => ({ rules: JSON.stringify(rules) }) };
+    if (p === '/api/orders/11/route-apply')
+      return { ok: true, json: async () => ({ ok: true, count: 3, route_confirmed: [11] }) };
     if (p.indexOf('/api/orders/11/files?') === 0 || p.indexOf('/api/orders/11/area-stats') === 0 || p === '/api/orders/11/route-confirm')
       return { ok: true, json: async () => ({ ok: true }) };
     return { ok: true, json: async () => ({}) };
@@ -95,13 +97,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const beforeCalls = calls.length;
   impBtn.click();
   await sleep(120);
-  const newCalls = calls.slice(beforeCalls).map(c => c.p);
-  ok(newCalls.some(p => p.indexOf('/api/orders/11/files?') === 0 && p.indexOf('kind=checklist') > 0),
-    '确认定线回写标准清单');
-  ok(newCalls.some(p => p.indexOf('/api/orders/11/files?') === 0 && p.indexOf('kind=cnc-csv') > 0),
-    '确认定线回写分流 CSV');
-  ok(!newCalls.some(p => p.indexOf('kind=csv-src') > 0), '确认定线不重传 csv-src，设计师 AI 工具转换不受影响');
-  ok(newCalls.some(p => p === '/api/orders/11/route-confirm'), '确认定线调用服务端持久化接口');
+  const newCalls = calls.slice(beforeCalls);
+  const applyCalls = newCalls.filter(c => c.p === '/api/orders/11/route-apply');
+  const applyFiles = applyCalls.length && applyCalls[0].body && applyCalls[0].body.files || [];
+  ok(applyCalls.length === 1 && applyFiles.some(f => f.kind === 'checklist'),
+    'M1-102 确认定线单次事务回写标准清单（5 个请求合并为 1 个）');
+  ok(applyFiles.some(f => f.kind === 'cnc-csv'), '确认定线同一次回写分流 CSV');
+  ok(!applyFiles.some(f => f.kind === 'csv-src') && !newCalls.some(c => c.p.indexOf('kind=csv-src') > 0),
+    '确认定线不重传 csv-src，设计师 AI 工具转换不受影响');
+  ok(!!(applyCalls[0] && applyCalls[0].body && applyCalls[0].body.stats),
+    '确认定线同一次提交面积统计与定线标记');
 
   console.log('结果：' + pass.length + ' 通过，' + fail.length + ' 失败');
   process.exit(fail.length ? 1 : 0);
