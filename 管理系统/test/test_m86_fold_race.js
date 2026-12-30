@@ -60,24 +60,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await wait('#od-tbl tbody tr[data-id="1"]');
 
   const fold = id => document.getElementById(id);
-  ok(!!fold('od-list-body') && !!fold('od-ready-body'), '默认展开时两个折叠容器 id 可查');
+  ok(!!fold('od-list-body') && !!fold('od-ready-body'), '默认收起时两个折叠容器 id 可查（M1-107）');
   fold('od-list-fold').click();
   fold('od-ready-fold').click();
-  ok(!!fold('od-list-body') && fold('od-list-body').classList.contains('od-fold-hidden')
-    && !!fold('od-ready-body') && fold('od-ready-body').classList.contains('od-fold-hidden'),
-    '收起后两个容器 id 仍可查、class 正确（不再报 null.classList）');
-  ok(fold('od-list-fold').textContent.includes('展开') && fold('od-ready-fold').textContent.includes('展开'),
-    '两个按钮文案同步变为「展开」');
+  ok(!!fold('od-list-body') && !fold('od-list-body').classList.contains('od-fold-hidden')
+    && !!fold('od-ready-body') && !fold('od-ready-body').classList.contains('od-fold-hidden'),
+    '展开后两个容器 id 仍可查、class 正确（不再报 null.classList）');
+  ok(fold('od-list-fold').textContent.includes('收起') && fold('od-ready-fold').textContent.includes('收起'),
+    '两个按钮文案同步变为「收起」');
 
   /* 触发局部重绘（概览卡筛选走 renderOverview → renderReadyList） */
   document.querySelector('#od-dispatch [data-f="q-todo"]').click();
   await sleep(60);
-  ok(!!fold('od-ready-body') && fold('od-ready-body').classList.contains('od-fold-hidden'),
-    '局部重绘后「可下清单」仍保持收起状态（不再一会儿好一会儿坏）');
+  ok(!!fold('od-ready-body') && !fold('od-ready-body').classList.contains('od-fold-hidden'),
+    '局部重绘后「可下清单」仍保持展开状态（不再一会儿好一会儿坏）');
   fold('od-ready-fold').click();
-  ok(!!fold('od-ready-body') && !fold('od-ready-body').classList.contains('od-fold-hidden')
-    && fold('od-ready-fold').textContent.includes('收起'),
-    '局部重绘后再点展开正常生效');
+  ok(!!fold('od-ready-body') && fold('od-ready-body').classList.contains('od-fold-hidden')
+    && fold('od-ready-fold').textContent.includes('展开'),
+    '局部重绘后再点收起正常生效');
 
   /* 异步重入：连续两次切回订单管理，等全部稳定后再折叠 */
   document.querySelector('.mi[data-page="settings"]').click();
@@ -85,16 +85,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   document.querySelector('.mi[data-page="orders"]').click();
   document.querySelector('.mi[data-page="orders"]').click();
   await wait('#od-tbl tbody tr[data-id="1"]');
-  ok(!!fold('od-list-body') && fold('od-list-body').classList.contains('od-fold-hidden')
-    && fold('od-list-fold').textContent.includes('展开'),
-    '异步重入后沿用已保存的收起状态，id 仍可查（渲染序号丢弃过期响应）');
-  fold('od-list-fold').click();
   ok(!!fold('od-list-body') && !fold('od-list-body').classList.contains('od-fold-hidden')
     && fold('od-list-fold').textContent.includes('收起'),
-    '重入后再展开正常');
+    '异步重入后沿用已保存的展开状态，id 仍可查（渲染序号丢弃过期响应）');
   fold('od-list-fold').click();
-  ok(!!fold('od-list-body') && fold('od-list-body').classList.contains('od-fold-hidden'),
-    '重入后再次收起正常');
+  ok(!!fold('od-list-body') && fold('od-list-body').classList.contains('od-fold-hidden')
+    && fold('od-list-fold').textContent.includes('展开'),
+    '重入后再收起正常');
+  fold('od-list-fold').click();
+  ok(!!fold('od-list-body') && !fold('od-list-body').classList.contains('od-fold-hidden'),
+    '重入后再次展开正常');
 
   /* 切页清空委托 */
   document.querySelector('.mi[data-page="settings"]').click();

@@ -804,9 +804,12 @@
       '<div class="help-item" data-help="faq"><span class="ico">📘</span><span><b>常见问题</b><span>导入失败、清单转换、SAW 导出、忘记密码……不联网也能看</span></span></div>' +
       '<div class="help-item" data-help="guide"><span class="ico">📖</span><span><b>使用教程</b><span>从导入清单到打包发货，一步一步教你用</span></span></div>' +
       '</div></div>' +
-      '<div class="ver" id="side-ver">前端 ' + esc(window.FMS_FE_VERSION || '') + '</div></aside>' +
+      '<div class="ver" id="side-ver">前端 ' + esc(window.FMS_FE_VERSION || '') + '</div>' +
+      '<div class="side-grip" id="side-grip" title="拖动调整菜单栏宽度（自动保存）"></div></aside>' +
       '<main id="main" class="main"></main>' +
       '</div>';
+    /* M1-107 恢复上次保存的菜单栏宽度 */
+    try { const sw = parseInt(localStorage.getItem(SIDE_W_KEY) || '0', 10); if (sw >= 160 && sw <= 340) document.documentElement.style.setProperty('--side-w', sw + 'px'); } catch (e) { }
     const helpBtn = document.getElementById('help-btn'), helpPop = document.getElementById('help-pop');
     if (helpBtn && helpPop) {
       helpBtn.onclick = (e) => { e.stopPropagation(); helpPop.classList.toggle('open'); };
@@ -822,6 +825,25 @@
       if (el && h.version) el.textContent = h.version + ' · 前端 ' + (window.FMS_FE_VERSION || '');
     }).catch(() => { });
     document.getElementById('out').onclick = doLogout;
+    /* M1-107 左侧菜单栏右缘拖拽调宽（160–340px，松手自动保存） */
+    const sideGrip = document.getElementById('side-grip');
+    if (sideGrip) sideGrip.onmousedown = function (ev) {
+      ev.preventDefault();
+      const startX = ev.clientX;
+      let curW = Math.round(document.querySelector('.side').getBoundingClientRect().width) ||
+        parseInt(window.getComputedStyle(document.documentElement).getPropertyValue('--side-w') || '220', 10) || 220;
+      const startW = curW;
+      function mv(e2) {
+        curW = Math.max(160, Math.min(340, Math.round(startW + e2.clientX - startX)));
+        document.documentElement.style.setProperty('--side-w', curW + 'px');
+      }
+      function up() {
+        document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up);
+        try { localStorage.setItem(SIDE_W_KEY, String(curW)); } catch (e) { }
+        toast('菜单栏宽度已保存');
+      }
+      document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+    };
     app.querySelectorAll('nav .mi').forEach(a => {
       a.onclick = () => showPage(a.getAttribute('data-page'));
     });
@@ -1350,9 +1372,11 @@
     };
     sum(); doFilter();
   }
-  const OD_FOLD_KEY = 'fms_od_fold';
+  const OD_FOLD_KEY = 'fms_od_fold_v2';   /* M1-107 新键：首次打开默认全收起，之后记住每次展开/收起，不被旧版全展开缓存挡住 */
+  const SIDE_W_KEY = 'fms_side_w_v1';     /* M1-107 左侧菜单栏宽度记忆 */
   function odFoldState() { try { return JSON.parse(localStorage.getItem(OD_FOLD_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function odFoldSave(s) { try { localStorage.setItem(OD_FOLD_KEY, JSON.stringify(s)); } catch (e) { } }
+  let readyKw = '', dlogKw = '', dlogAct = '';   /* M1-107 两个列表的筛选条件，重绘不丢 */
   let odRenderSeq = 0;   /* M1-86 异步渲染序号：旧调用回来后不再覆盖新页面/绑定旧按钮 */
   let pageRenderSeq = 0; /* M1-93 切页统一序号：showPage 每次切换自增，作废订单详情/系统设置等异步渲染 */
   let odListCache = null; /* M1-89 切页秒开：保留最近一次 /api/orders 结果，切回订单管理先直出表格、后台并行刷新 */
@@ -1361,7 +1385,8 @@
   async function renderOrders(main) {
     const seq = ++odRenderSeq;
     const fold = odFoldState();
-    let readyFold = !!fold.ready, listFold = !!fold.list;   /* 默认展开 */
+    let readyFold = fold.ready == null ? true : !!fold.ready;   /* M1-107 首次打开默认全收起，之后按记忆 */
+    let listFold = fold.list == null ? true : !!fold.list;
     /* M1-103 批量下发选单：跨页/跨筛选保留已选集合 + 常用「待下发」快捷筛选 */
     let quickPick = '';
     main.innerHTML = '<h2>📋 订单管理</h2>' +
@@ -1585,39 +1610,58 @@
       const L = disp.load;
       const loadTxt = '车间在手：🪚 电子锯 ' + L.saw.orders + ' 单 / ' + L.saw.sheets + ' 张 / ' + L.saw.part.toFixed(1) +
         ' ㎡ · 🪛 雕刻机 ' + L.cnc.orders + ' 单 / ' + L.cnc.sheets + ' 张 / ' + L.cnc.part.toFixed(1) + ' ㎡';
-      const items = disp.pend;
-      const body = items.length
-        ? '<div style="overflow-x:auto"><table class="tbl od-ready-tbl"><thead><tr>' +
-          '<th>建议</th><th>地址</th><th>交期</th><th>到位材质</th><th>产线</th><th>大板</th><th>板件成品面积</th><th>排活依据</th><th>操作</th>' +
-          '</tr></thead><tbody>' + items.map(it => {
-            const addr = it.order.address || it.id;
-            return '<tr><td><span class="od-advice' + (it.days != null && it.days <= 2 ? ' urgent' : it.days == null ? ' none' : '') + '">' + it.tag + '</span></td>' +
-              '<td title="' + esc(addr) + '"><span class="od-ready-addr">' + esc(addr) + '</span></td>' +
-              '<td>' + (it.due ? '<span class="od-due-badge ' + odDueInfo(it.order).cls + '">' + esc(it.due) + '</span>' : '<span class="hint">未设</span>') + '</td>' +
-              '<td>✅ ' + esc(it.mat) + (it.waitMats && it.waitMats.length ? '<div class="od-ready-waitmat">另等大板：' + esc(it.waitMats.join('/')) + '</div>' : '') + '</td><td>' + it.routeName + '</td><td><b>' + it.sheets + '</b> 张</td>' +
-              '<td>' + it.part.toFixed(1) + ' ㎡</td><td class="od-reason">' + esc(it.reason) + '</td>' +
-              '<td><a class="lnk" data-locate="' + esc(addr) + '">定位</a>' +
-              (canDetail ? ' <a class="lnk" data-open-id="' + it.order.id + '">详情</a>' : '') + '</td></tr>';
-          }).join('') +
-          '</tbody></table></div>'
-        : '<p class="hint" style="margin:8px 0">当前没有可下的订单（只有「已交车间 + 大板到位 + 尚未开料」的才进这里）。</p>';
-      const waitTip = disp.wait.length
-        ? '<div class="od-ready-wait">⏳ 另有 ' + disp.wait.length + ' 条等大板（不进可下）：' +
-          disp.wait.slice(0, 6).map(w => esc(w.id) + '·' + esc(w.mat) +
-            (w.at ? '（到货 ' + esc(w.at) + (w.waitDays ? '，已等' + w.waitDays + '天' : '') + '）' : '')).join('、') +
-          (disp.wait.length > 6 ? ' 等' : '') + '</div>'
-        : '';
-      box.innerHTML = '<div class="od-ready"><div class="od-ready-head"><b>📋 可下清单（建议优先级）</b>' +
+      const all = disp.pend || [];
+      /* M1-107 可下清单搜索：只过滤显示行，不改变顶部统计与车间在手口径；每次重绘按最新 readyKw 重算 */
+      function bodyHtml() {
+        const kw = readyKw.trim().toLowerCase();
+        const items = kw ? all.filter(it => [it.id, it.order && it.order.order_no, it.order && it.order.address,
+          it.order && it.order.customer, it.mat, it.routeName, it.reason]
+          .some(v => String(v || '').toLowerCase().includes(kw))) : all;
+        const body = items.length
+          ? '<div style="overflow-x:auto"><table class="tbl od-ready-tbl"><thead><tr>' +
+            '<th>建议</th><th>地址</th><th>交期</th><th>到位材质</th><th>产线</th><th>大板</th><th>板件成品面积</th><th>排活依据</th><th>操作</th>' +
+            '</tr></thead><tbody>' + items.map(it => {
+              const addr = it.order.address || it.id;
+              return '<tr><td><span class="od-advice' + (it.days != null && it.days <= 2 ? ' urgent' : it.days == null ? ' none' : '') + '">' + it.tag + '</span></td>' +
+                '<td title="' + esc(addr) + '"><span class="od-ready-addr">' + esc(addr) + '</span></td>' +
+                '<td>' + (it.due ? '<span class="od-due-badge ' + odDueInfo(it.order).cls + '">' + esc(it.due) + '</span>' : '<span class="hint">未设</span>') + '</td>' +
+                '<td>✅ ' + esc(it.mat) + (it.waitMats && it.waitMats.length ? '<div class="od-ready-waitmat">另等大板：' + esc(it.waitMats.join('/')) + '</div>' : '') + '</td><td>' + it.routeName + '</td><td><b>' + it.sheets + '</b> 张</td>' +
+                '<td>' + it.part.toFixed(1) + ' ㎡</td><td class="od-reason">' + esc(it.reason) + '</td>' +
+                '<td><a class="lnk" data-locate="' + esc(addr) + '">定位</a>' +
+                (canDetail ? ' <a class="lnk" data-open-id="' + it.order.id + '">详情</a>' : '') + '</td></tr>';
+            }).join('') +
+            '</tbody></table></div>'
+          : '<p class="hint" style="margin:8px 0">' + (kw ? '没有匹配「' + esc(readyKw) + '」的可下订单 — 清空搜索词试试。' : '当前没有可下的订单（只有「已交车间 + 大板到位 + 尚未开料」的才进这里）。') + '</p>';
+        const waitTip = disp.wait.length
+          ? '<div class="od-ready-wait">⏳ 另有 ' + disp.wait.length + ' 条等大板（不进可下）：' +
+            disp.wait.slice(0, 6).map(w => esc(w.id) + '·' + esc(w.mat) +
+              (w.at ? '（到货 ' + esc(w.at) + (w.waitDays ? '，已等' + w.waitDays + '天' : '') + '）' : '')).join('、') +
+            (disp.wait.length > 6 ? ' 等' : '') + '</div>'
+          : '';
+        return body + waitTip;
+      }
+      function bindBody() {
+        /* M1-86 折叠按钮由 renderOrders 的 main.onclick 统一委托处理，避免局部重绘后按钮引用失效 */
+        box.querySelectorAll('a[data-locate]').forEach(a => {
+          a.onclick = () => { document.getElementById('od-kw').value = a.getAttribute('data-locate'); page = 1; renderPage(); };
+        });
+        box.querySelectorAll('a[data-open-id]').forEach(a => {
+          a.onclick = () => renderOrderDetail(main, +a.getAttribute('data-open-id'));
+        });
+      }
+      box.innerHTML = '<div class="od-ready' + (readyFold ? ' folded' : '') + '"><div class="od-ready-head"><b>📋 可下清单（建议优先级）' +
+        '<span class="hint" style="font-weight:normal">可下 ' + all.length + ' 单</span></b>' +
         '<span class="od-ready-load">' + loadTxt + '</span>' +
+        '<input id="od-ready-kw" class="od-mini-kw" placeholder="搜地址/订单号/材质/产线" value="' + esc(readyKw) + '">' +
         '<button class="od-fold" id="od-ready-fold">' + (readyFold ? '展开 ▸' : '收起 ▾') + '</button></div>' +
-        '<div id="od-ready-body" class="' + (readyFold ? 'od-fold-hidden' : '') + '">' + body + waitTip + '</div></div>';
-      /* M1-86 折叠按钮由 renderOrders 的 main.onclick 统一委托处理，避免局部重绘后按钮引用失效 */
-      box.querySelectorAll('a[data-locate]').forEach(a => {
-        a.onclick = () => { document.getElementById('od-kw').value = a.getAttribute('data-locate'); page = 1; renderPage(); };
-      });
-      box.querySelectorAll('a[data-open-id]').forEach(a => {
-        a.onclick = () => renderOrderDetail(main, +a.getAttribute('data-open-id'));
-      });
+        '<div id="od-ready-body" class="' + (readyFold ? 'od-fold-hidden' : '') + '">' + bodyHtml() + '</div></div>';
+      bindBody();
+      const kwInp = document.getElementById('od-ready-kw');
+      if (kwInp) kwInp.oninput = function () {
+        readyKw = this.value;
+        const bd = document.getElementById('od-ready-body');
+        if (bd) { bd.innerHTML = bodyHtml(); bindBody(); }   /* 只重绘表格体，输入焦点不丢 */
+      };
     }
 
     /* 列宽：有保存过就按保存的宽度锁定布局；表头右缘拖拽可调，松手自动保存（独立键，不碰开料排版选单页） */
@@ -1951,7 +1995,7 @@
     function renderDispatchLog() {
       const box = document.getElementById('od-dispatch-log');
       if (!box) return;
-      const fold = odFoldState(), open = !!fold.dlog;
+      const fold = odFoldState(), open = fold.dlog == null ? false : !!fold.dlog;
       const evts = [];
       let sent = 0, undone = 0;
       for (const o of orders) {
@@ -1962,10 +2006,14 @@
       }
       evts.sort((a, b) => String(b.t.t || '').localeCompare(String(a.t.t || '')));
       const todo = orders.filter(o => ['已导入', '排版中'].includes(o.status)).length;
-      const head = '<div class="od-fold-hd"><b>📤 下发台账 <span class="hint" style="font-weight:normal">已下发 ' + sent + ' 次 · 撤回 ' + undone + ' 次 · 我手上待排版 ' + todo + ' 单</span></b>' +
-        '<button class="od-fold" id="od-dlog-fold">' + (open ? '收起 ▾' : '展开 ▸') + '</button></div>';
+      /* M1-107 台账搜索+动作切换：只过滤显示行，顶部统计仍按全量（过滤在 paintCard 内按最新条件重算） */
+      const head = '<div class="od-fold-hd' + (open ? '' : ' folded') + '"><b>📤 下发台账 <span class="hint" style="font-weight:normal">已下发 ' + sent + ' 次 · 撤回 ' + undone + ' 次 · 我手上待排版 ' + todo + ' 单</span></b>' +
+        '<span class="od-dlog-tools"><input id="od-dlog-kw" class="od-mini-kw" placeholder="搜订单号/地址/操作人" value="' + esc(dlogKw) + '">' +
+        '<span class="od-dlog-acts"><button class="btn sm' + (!dlogAct ? ' on' : '') + '" data-dact="">全部</button>' +
+        '<button class="btn sm' + (dlogAct === 'dispatch' ? ' on' : '') + '" data-dact="dispatch">仅下发</button>' +
+        '<button class="btn sm' + (dlogAct === 'dispatch-undo' ? ' on' : '') + '" data-dact="dispatch-undo">仅撤回</button></span>' +
+        '<button class="od-fold" id="od-dlog-fold">' + (open ? '收起 ▾' : '展开 ▸') + '</button></span></div>';
       if (!open) { box.innerHTML = head; return; }
-      const rows = evts.slice(0, 40);
       /* M1-106 下发台账加「地址」列（同订单列表 o.address）+ 独立列宽拖拽保存 */
       const cols = [
         { k: 'time', label: '时间', w: 145 },
@@ -1979,46 +2027,63 @@
       let savedDlog = {};
       try { savedDlog = JSON.parse(localStorage.getItem(DLOG_COLW_KEY) || '{}') || {}; } catch (e) { }
       const cgHtml = '<colgroup>' + cols.map(c => '<col style="width:' + (savedDlog[c.k] || c.w) + 'px">').join('') + '</colgroup>';
-      box.innerHTML = head + '<div class="card" style="margin-top:6px">' + (rows.length
-        ? '<div style="overflow-x:auto"><table class="tbl" id="od-dlog-tbl" style="table-layout:fixed;min-width:900px">' + cgHtml +
-          '<thead><tr>' + cols.map(c => '<th>' + c.label + '</th>').join('') + '</tr></thead><tbody>' +
-          rows.map(e => '<tr><td>' + esc(e.t.t || '') + '</td><td>' + esc(e.t.by || '') + '</td><td><b>' + esc(e.o.order_no) + '</b></td>' +
-            '<td class="dlog-addr" title="' + esc(e.o.address || '') + '">' + (e.o.address ? esc(e.o.address) : '<span class="hint">—</span>') + '</td>' +
-            '<td>' + (e.t.act === 'dispatch' ? '<span class="st st-已出料单">📤 下发车间</span>' : '<span class="st st-排版中">↺ 撤回下发</span>') + '</td>' +
-            '<td>' + esc(e.t.prev_status || '—') + '</td><td>' +
-            (e.t.act === 'dispatch' && odCanUndoDispatch(e.o) ? '<a class="lnk" data-undo=' + e.o.id + '>↺ 撤回</a>' : '<span class="hint">—</span>') +
-            '</td></tr>').join('') + '</tbody></table></div>'
-        : '<p class="hint" style="margin:6px 0">暂无下发记录。勾选订单点「📤 下发车间」后，这里会记下每一次交接时间与操作人。</p>') + '</div>';
-      box.querySelectorAll('a[data-undo]').forEach(a => {
-        a.onclick = () => {
-          const o = orders.find(x => x.id === parseInt(a.getAttribute('data-undo'), 10));
-          if (o) odUndoDispatchOne(o);
-        };
-      });
-      const dlogTbl = document.getElementById('od-dlog-tbl');
-      if (dlogTbl) {
-        dlogTbl.querySelectorAll('thead th').forEach((th, idx) => {
-          const grip = document.createElement('div');
-          grip.className = 'col-grip'; grip.title = '拖动调整列宽（自动保存）';
-          if (th.ownerDocument.defaultView.getComputedStyle(th).position === 'static') th.style.position = 'relative';
-          th.appendChild(grip);
-          grip.addEventListener('mousedown', function (ev) {
-            ev.preventDefault(); ev.stopPropagation();
-            const cg = dlogTbl.querySelector('colgroup');
-            const startX = ev.clientX, startW = parseFloat(cg.children[idx].style.width) || cols[idx].w;
-            function move(e2) { cg.children[idx].style.width = Math.max(40, startW + (e2.clientX - startX)) + 'px'; }
-            function up() {
-              document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up);
-              const w = {};
-              try { w = JSON.parse(localStorage.getItem(DLOG_COLW_KEY) || '{}') || {}; } catch (e) { }
-              cols.forEach((c, i) => { w[c.k] = Math.round(parseFloat(cg.children[i].style.width) || c.w); });
-              try { localStorage.setItem(DLOG_COLW_KEY, JSON.stringify(w)); } catch (e) { }
-              toast('列宽已保存');
-            }
-            document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
-          });
+      box.innerHTML = head + '<div class="card" id="od-dlog-card" style="margin-top:6px"></div>';
+      function paintCard() {
+        const card = document.getElementById('od-dlog-card');
+        if (!card) return;
+        const kw = dlogKw.trim().toLowerCase();
+        const rows = evts.filter(e => (!dlogAct || e.t.act === dlogAct) && (!kw ||
+          [e.t.t, e.t.by, e.o.order_no, e.o.address, e.t.prev_status, e.t.act === 'dispatch' ? '下发车间' : '撤回下发']
+          .some(v => String(v || '').toLowerCase().includes(kw)))).slice(0, 40);
+        card.innerHTML = rows.length
+          ? '<div style="overflow-x:auto"><table class="tbl" id="od-dlog-tbl" style="table-layout:fixed;min-width:900px">' + cgHtml +
+            '<thead><tr>' + cols.map(c => '<th>' + c.label + '</th>').join('') + '</tr></thead><tbody>' +
+            rows.map(e => '<tr><td>' + esc(e.t.t || '') + '</td><td>' + esc(e.t.by || '') + '</td><td><b>' + esc(e.o.order_no) + '</b></td>' +
+              '<td class="dlog-addr" title="' + esc(e.o.address || '') + '">' + (e.o.address ? esc(e.o.address) : '<span class="hint">—</span>') + '</td>' +
+              '<td>' + (e.t.act === 'dispatch' ? '<span class="st st-已出料单">📤 下发车间</span>' : '<span class="st st-排版中">↺ 撤回下发</span>') + '</td>' +
+              '<td>' + esc(e.t.prev_status || '—') + '</td><td>' +
+              (e.t.act === 'dispatch' && odCanUndoDispatch(e.o) ? '<a class="lnk" data-undo=' + e.o.id + '>↺ 撤回</a>' : '<span class="hint">—</span>') +
+              '</td></tr>').join('') + '</tbody></table></div>'
+          : '<p class="hint" style="margin:6px 0">' + ((kw || dlogAct)
+            ? '没有符合条件的下发记录 — 换关键词或动作筛选试试。'
+            : '暂无下发记录。勾选订单点「📤 下发车间」后，这里会记下每一次交接时间与操作人。') + '</p>';
+        card.querySelectorAll('a[data-undo]').forEach(a => {
+          a.onclick = () => {
+            const o = orders.find(x => x.id === parseInt(a.getAttribute('data-undo'), 10));
+            if (o) odUndoDispatchOne(o);
+          };
         });
+        const dlogTbl = card.querySelector('#od-dlog-tbl');
+        if (dlogTbl) {
+          dlogTbl.querySelectorAll('thead th').forEach((th, idx) => {
+            const grip = document.createElement('div');
+            grip.className = 'col-grip'; grip.title = '拖动调整列宽（自动保存）';
+            if (th.ownerDocument.defaultView.getComputedStyle(th).position === 'static') th.style.position = 'relative';
+            th.appendChild(grip);
+            grip.addEventListener('mousedown', function (ev) {
+              ev.preventDefault(); ev.stopPropagation();
+              const cg = dlogTbl.querySelector('colgroup');
+              const startX = ev.clientX, startW = parseFloat(cg.children[idx].style.width) || cols[idx].w;
+              function move(e2) { cg.children[idx].style.width = Math.max(40, startW + (e2.clientX - startX)) + 'px'; }
+              function up() {
+                document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up);
+                const w = {};
+                try { w = JSON.parse(localStorage.getItem(DLOG_COLW_KEY) || '{}') || {}; } catch (e) { }
+                cols.forEach((c, i) => { w[c.k] = Math.round(parseFloat(cg.children[i].style.width) || c.w); });
+                try { localStorage.setItem(DLOG_COLW_KEY, JSON.stringify(w)); } catch (e) { }
+                toast('列宽已保存');
+              }
+              document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+            });
+          });
+        }
       }
+      paintCard();
+      const kwInp = document.getElementById('od-dlog-kw');
+      if (kwInp) kwInp.oninput = function () { dlogKw = this.value; paintCard(); };   /* 只重绘表格，输入焦点不丢 */
+      box.querySelectorAll('[data-dact]').forEach(b => {
+        b.onclick = () => { dlogAct = b.getAttribute('data-dact') || ''; renderDispatchLog(); };
+      });
     }
     document.getElementById('od-quickpick').onclick = e => {
       const b = e.target && e.target.closest && e.target.closest('[data-pick]');

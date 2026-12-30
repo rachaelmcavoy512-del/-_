@@ -107,14 +107,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     '地址列两行：上行地址、下行醒目开料提醒，补单标签并入订单号不丢信息');
   ok(row1.children[10].classList.contains('od-ops-cell') && row1.querySelectorAll('a[data-act=route],a[data-act=open]').length === 2,
     '固定操作列两按钮竖排（定产线/详情）');
-  ok(!document.getElementById('od-list-body').classList.contains('od-fold-hidden')
-    && !document.getElementById('od-ready-body').classList.contains('od-fold-hidden'),
-    '订单明细与可下清单默认展开');
-  document.getElementById('od-list-fold').click();
-  document.getElementById('od-ready-fold').click();
   ok(document.getElementById('od-list-body').classList.contains('od-fold-hidden')
     && document.getElementById('od-ready-body').classList.contains('od-fold-hidden'),
-    '订单明细与可下清单均可收起');
+    '订单明细与可下清单默认收起（M1-107）');
+  document.getElementById('od-list-fold').click();
+  document.getElementById('od-ready-fold').click();
+  ok(!document.getElementById('od-list-body').classList.contains('od-fold-hidden')
+    && !document.getElementById('od-ready-body').classList.contains('od-fold-hidden'),
+    '订单明细与可下清单均可展开');
   document.getElementById('od-list-fold').click();
   document.getElementById('od-ready-fold').click();
 
