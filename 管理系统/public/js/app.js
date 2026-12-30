@@ -1984,11 +1984,11 @@
     const dlg = document.createElement('div');
     dlg.className = 'modal-mask';
     dlg.innerHTML = '<div class="modal" style="min-width:560px"><h3>导入清单建订单</h3>' +
-      '<p class="hint" style="margin:0 0 8px">把一个或多个开料清单 Excel 拖到下面方框（或点击选择）。<b>支持新版拆单样表 CSV</b>（自动按分流规则转换：开料尺寸算好、板件分电子锯/雕刻机，原 CSV 与雕刻机清单一并存档）。订单号/客户/小区地址自动从清单读取。设计师可以现在填（对本批全部订单生效）或留空以后在详情页补充。</p>' +
+      '<p class="hint" style="margin:0 0 8px">把一个或多个开料清单 Excel 拖到下面方框（或点击选择）。<b>支持新版拆单样表 CSV</b>（自动按分流规则转换：开料尺寸算好、板件分电子锯/雕刻机，原 CSV 与雕刻机清单一并存档）。订单号/客户/小区地址自动从清单读取。<b>设计师必填</b>，将应用到本批全部订单。</p>' +
       '<div id="il-drop" style="border:2px dashed #b8c4d0;border-radius:10px;padding:22px;text-align:center;cursor:pointer;background:#f8fafc">' +
       '<b>⬆ 拖拽开料清单到这里</b><br><span class="hint">或点击选择文件（可多选，.xlsx/.xls/.csv）</span></div>' +
       '<input type="file" id="il-file" accept=".xlsx,.xls,.csv" multiple style="display:none">' +
-      '<label style="margin-top:10px">设计师（可选，对本批全部订单生效）</label><input id="il-dsg" placeholder="留空则导入后在订单详情补充">' +
+      '<label style="margin-top:10px">设计师（必填，对本批全部订单生效）</label><input id="il-dsg" placeholder="请输入设计师姓名">' +
       '<div id="il-list" style="max-height:260px;overflow:auto;margin-top:8px"></div>' +
       '<p class="err" id="il-err"></p>' +
       '<div class="mfoot"><button class="btn" id="il-cancel">取消</button><button class="btn primary" id="il-ok" disabled>创建订单</button></div></div></div>';
@@ -2044,19 +2044,25 @@
       }
       renderRows();
     }
+    const dsgInput = dlg.querySelector('#il-dsg');
+    function syncOk() {
+      okBtn.disabled = !dsgInput.value.trim() || !rows.some(r => !r.err && !r.dup);
+    }
+    dsgInput.oninput = () => { errEl.textContent = ''; syncOk(); };
     function renderRows() {
-      if (!rows.length) { listEl.innerHTML = ''; okBtn.disabled = true; return; }
+      if (!rows.length) { listEl.innerHTML = ''; syncOk(); return; }
       listEl.innerHTML = '<table class="tbl" style="font-size:12px"><thead><tr><th>清单文件</th><th>订单号</th><th>客户</th><th>小区/地址</th><th>板件</th><th>状态</th></tr></thead><tbody>' +
         rows.map((r, i) => '<tr' + (r.err || r.dup ? ' style="background:#fdf3f0"' : '') + '><td>' + esc(r.file.name) + '</td>' +
           '<td><b>' + esc(r.no || '—') + '</b></td><td>' + esc(r.cus || '—') + '</td><td>' + esc(r.addr || '—') + '</td>' +
           '<td>' + (r.panels || '—') + '</td>' +
           '<td>' + (r.err ? '<span class="tag red">' + esc(r.err) + '</span>' : r.dup ? '<span class="tag orange">订单号已存在，跳过</span>' : '<span class="tag blue">待创建</span>') + '</td></tr>').join('') +
         '</tbody></table>';
-      okBtn.disabled = !rows.some(r => !r.err && !r.dup);
+      syncOk();
     }
     okBtn.onclick = async () => {
+      const designer = dsgInput.value.trim();
+      if (!designer) { errEl.textContent = '请先填写设计师（必填）'; dsgInput.focus(); return; }
       okBtn.disabled = true;
-      const designer = dlg.querySelector('#il-dsg').value.trim();
       let made = 0, attached = 0; const fails = []; const madeOrders = [];
       for (const r of rows) {
         if (r.err || r.dup) continue;

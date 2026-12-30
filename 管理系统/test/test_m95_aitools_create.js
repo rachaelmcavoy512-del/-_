@@ -42,6 +42,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(!apiSrc.includes('CREATE TABLE IF NOT EXISTS ai_') && !apiSrc.includes('ALTER TABLE orders ADD COLUMN'),
     '零服务端/表结构改动');
   ok(!/lib\/|sawexport|printview|labeljpg/.test(atSrc), '零排版引擎/导出链引用，SAW 零影响');
+  ok(appSrc.includes('设计师（必填，对本批全部订单生效）') && appSrc.includes('placeholder="请输入设计师姓名"')
+    && !appSrc.includes('设计师（可选，对本批全部订单生效）')
+    && appSrc.includes('请先填写设计师（必填）')
+    && appSrc.includes('okBtn.disabled = !dsgInput.value.trim()'),
+    '导入清单建订单：设计师改必填，未填时按钮禁用且给明确提示');
+  ok(/route\('POST', '\/api\/orders\/import'[\s\S]*?if \(!orderNo\) return json\(res, 400/.test(apiSrc)
+    && !/route\('POST', '\/api\/orders\/import'[\s\S]*?缺少设计师/.test(apiSrc),
+    '服务端不强制设计师（保护「清单转换」一键导入调用同一接口）');
 
   /* jsdom：两个入口建单后自动刷新列表、选中新单、出导出按钮 */
   const dom = new JSDOM('<!DOCTYPE html><html><body><div id="app"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
