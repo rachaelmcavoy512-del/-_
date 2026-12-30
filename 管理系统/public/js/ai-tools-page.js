@@ -51,7 +51,9 @@
       '</div></div>' +
       '<div id="at-answer"></div>' +
       '<div class="card"><b>📄 直接选订单（生成 / 下载报价单与生产加工单）</b>' +
-      '<div class="toolbar"><input id="at-kw" placeholder="搜订单号/订单名/客户/设计师" style="width:260px"></div>' +
+      '<div class="toolbar"><input id="at-kw" placeholder="搜订单号/订单名/客户/设计师" style="width:260px">' +
+      '<button class="btn primary" id="at-new-supp">＋ 新建补单</button>' +
+      '<button class="btn" id="at-import-list">⬆ 导入清单建订单</button></div>' +
       '<div style="max-height:260px;overflow:auto"><table class="tbl" id="at-tbl"><thead><tr>' +
       '<th>订单号</th><th>订单名</th><th>客户</th><th>设计师</th><th>状态</th><th>原始清单</th><th>已生成</th>' +
       '</tr></thead><tbody>' + orderRows() + '</tbody></table></div></div>';
@@ -63,7 +65,24 @@
       b.onclick = function () { if (q) q.value = b.getAttribute('data-q'); doAsk(seq); };
     });
     bindRows(seq);
+    const dNew = $('at-new-supp'), dImp = $('at-import-list');
+    if (dNew) dNew.onclick = function () { openCreateDialog('order', seq); };
+    if (dImp) dImp.onclick = function () { openCreateDialog('importList', seq); };
     loadOrders(seq);
+  }
+
+  /* M1-95：复用「📋 订单管理」原封不动的两个建单弹窗，建完自动选中新订单直接导出 */
+  function openCreateDialog(kind, seq) {
+    const D = window.FmsOrderDialogs;
+    if (!D || !D[kind]) { toast('建单组件未加载，请刷新页面', true); return; }
+    D[kind](function (created) {
+      if (seq !== atSeq || !active) return;
+      const first = Array.isArray(created) ? created[0] : created;
+      loadOrders(seq).then(() => {
+        if (seq !== atSeq || !active) return;
+        if (first && first.id) { selId = first.id; showOrder(first.id, seq); }
+      });
+    });
   }
 
   function orderRows() {

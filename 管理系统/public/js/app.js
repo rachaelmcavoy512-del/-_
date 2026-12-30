@@ -1978,7 +1978,9 @@
     };
   }
 
-  function importListDialog() {
+  /* onCreated（M1-95）：可选回调，供「🤖 AI 工具」复用同一弹窗后直接选中新单导出；
+     不传则完全沿用「📋 订单管理」原有跳转行为 */
+  function importListDialog(onCreated) {
     const dlg = document.createElement('div');
     dlg.className = 'modal-mask';
     dlg.innerHTML = '<div class="modal" style="min-width:560px"><h3>导入清单建订单</h3>' +
@@ -2055,12 +2057,12 @@
     okBtn.onclick = async () => {
       okBtn.disabled = true;
       const designer = dlg.querySelector('#il-dsg').value.trim();
-      let made = 0, attached = 0; const fails = [];
+      let made = 0, attached = 0; const fails = []; const madeOrders = [];
       for (const r of rows) {
         if (r.err || r.dup) continue;
         try {
           const d = await api('/api/orders/import', { method: 'POST', json: { order_no: r.no, customer: r.cus, address: r.addr, designer: designer, remark: '' } });
-          made++;
+          made++; madeOrders.push(d.order);
           try {
             if (r.cv) {
               /* CSV 转换路径：附件=转换后标准清单(checklist) + 原样CSV存档 + 雕刻机清单存档 */
@@ -2084,11 +2086,12 @@
       }
       dlg.remove();
       toast('已创建 ' + made + ' 个订单' + (attached ? '，清单附件 ' + attached + ' 份' : '') + (fails.length ? '；' + fails.length + ' 个失败：' + fails[0] : ''));
-      showPage('orders');
+      if (onCreated && madeOrders.length) onCreated(madeOrders);
+      else showPage('orders');
     };
   }
 
-  function orderDialog(mode, edit) {
+  function orderDialog(mode, edit, onCreated) {
     const isImport = mode === 'import';
     const dlg = document.createElement('div');
     dlg.className = 'modal-mask';
@@ -2145,15 +2148,21 @@
           body.order_no = dlg.querySelector('#dl-no').value.trim();
           const d = await api('/api/orders/import', { method: 'POST', json: body });
           dlg.remove(); toast('订单 ' + d.order.order_no + ' 已创建，请在详情页上传清单');
-          showPage('orderDetail', d.order.id);
+          if (onCreated) onCreated(d.order);
+          else showPage('orderDetail', d.order.id);
         } else if (edit) {
           await api('/api/orders/' + edit.id, { method: 'PUT', json: body });
           dlg.remove(); toast('已保存'); showPage(page.name, page.orderId);
         } else {
           const d = await api('/api/orders', { method: 'POST', json: body });
           dlg.remove(); toast('补单 ' + d.order.order_no + ' 已创建');
-          showPage('orderDetail', d.order.id);
-          if (body.parent_order_id) importPanelsDialog(d.order.id, body.parent_order_id, () => showPage('orderDetail', d.order.id));
+          if (onCreated) {
+            if (body.parent_order_id) importPanelsDialog(d.order.id, body.parent_order_id, () => onCreated(d.order));
+            else onCreated(d.order);
+          } else {
+            showPage('orderDetail', d.order.id);
+            if (body.parent_order_id) importPanelsDialog(d.order.id, body.parent_order_id, () => showPage('orderDetail', d.order.id));
+          }
         }
       } catch (e) { dlg.querySelector('#dl-err').textContent = e.message; }
     };
@@ -3356,6 +3365,13 @@
         '出问题双击 回滚系统.bat 一键退回老版本，数据目录永远不受更新影响。</p></div>';
     });
   }
+
+  /* M1-95 暴露两个既有建单弹窗给「🤖 AI 工具」复用（弹窗逻辑零改动，仅加可选建单回调） */
+  window.FmsOrderDialogs = {
+    importList: importListDialog,
+    order: orderDialog,
+    panels: importPanelsDialog,
+  };
 
   boot();
 })();
