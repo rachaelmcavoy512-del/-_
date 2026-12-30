@@ -95,6 +95,52 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       role + ' 登录首页 = ' + wantTitle + '（实际：' + (h2 ? h2.textContent : '无') + '）');
   }
 
+  /* 真实执行 importListDialog 覆盖流程：防「existing is not defined」这类作用域事故 */
+  const uploads = [];
+  global.fetch = async (u, init) => {
+    const p = String(u);
+    if (p === '/api/orders' || p.startsWith('/api/orders?')) return { ok: true, json: async () => ({
+      orders: [{ id: 7, order_no: '30261119-137', customer: '宁波章总', address: '26-12658幸福家园', designer: '', status: '已导入', csv_n: 1, prod_n: 0 }],
+    }) };
+    if (p.startsWith('/api/orders/impact')) return { ok: true, json: async () => ({ impact: {
+      status: '已导入', cut_sheets: 0, total_sheets: 0, customer: '宁波章总', created_at: '',
+      projects: 1, files: 3, quote_files: 0, pack_qty: 0, packed_qty: 0, bundles: 0,
+    } }) };
+    if (p === '/api/settings/overwrite-password') return { ok: true, json: async () => ({ configured: false }) };
+    if (p.includes('/files?')) { uploads.push(p); return { ok: true, json: async () => ({ ok: true }) }; }
+    if (p.includes('/area-stats')) return { ok: true, json: async () => ({ ok: true }) };
+    return { ok: true, json: async () => ({}) };
+  };
+  global.window.ConvertEngine = {
+    run: () => ({ fullAoa: [], rules: {}, cncText: {}, stats: {} }),
+    buildWorkbook: () => ({}),
+    computeAreaStats: () => ({ total: { n: 0 } }),
+  };
+  global.Importer = global.window.Importer = { parseWorkbook: () => ({ parts: [{ orderNo: '30261119-137', customer: '宁波章总', orderName: '26-12658幸福家园103-201-301KB' }] }) };
+  global.XLSX = { read: () => ({}), write: () => new Uint8Array([1]) };
+  global.window.XLSX = global.XLSX;
+  global.window.ConvertPage = { _confirmOverwrite: async () => ({ ok: true, password: '' }), leave() { } };
+  dom.window.ConvertEngine = global.window.ConvertEngine;
+  dom.window.Importer = global.window.Importer;
+  dom.window.XLSX = global.XLSX;
+  dom.window.ConvertPage = global.window.ConvertPage;
+  dom.window.FmsOrderDialogs.importList(null);
+  const dsg = dom.window.document.querySelector('#il-dsg');
+  dsg.value = 'baiqiang';
+  dsg.oninput();
+  const fi = dom.window.document.querySelector('#il-file');
+  Object.defineProperty(fi, 'files', { value: [{ name: '30261119-137.csv', arrayBuffer: async () => new TextEncoder().encode('a,b\n1,2').buffer }], configurable: true });
+  fi.onchange();
+  await sleep(120);
+  const okBtn = dom.window.document.querySelector('#il-ok');
+  okBtn.click();
+  await sleep(160);
+  const toastEl = dom.window.document.getElementById('fms-toast');
+  ok(!dom.window.document.querySelector('#il-dsg')
+    && !String(toastEl && toastEl.textContent || '').includes('existing is not defined')
+    && uploads.some(u => u.includes('/api/orders/7/files') && u.includes('from=convert&confirm=1')),
+    '重复订单真跑覆盖流程：无作用域异常、弹窗正常关闭、走 from=convert&confirm=1 覆盖上传');
+
   /* 真实服务端回环：覆盖保护按订单状态分级（支撑新流程的底层红线） */
   const { spawn } = require('child_process');
   const { DatabaseSync } = require('node:sqlite');

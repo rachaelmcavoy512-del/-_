@@ -2015,6 +2015,7 @@
     document.body.appendChild(dlg);
     const drop = dlg.querySelector('#il-drop'), fi = dlg.querySelector('#il-file'), listEl = dlg.querySelector('#il-list'), errEl = dlg.querySelector('#il-err'), okBtn = dlg.querySelector('#il-ok');
     let rows = [];
+    const existing = new Map();   /* M1-96 修：提到弹窗顶层作用域，handleFiles 与 okBtn.onclick 共用 */
     dlg.querySelector('#il-cancel').onclick = () => dlg.remove();
     drop.onclick = () => fi.click();
     fi.onchange = () => handleFiles(fi.files);
@@ -2024,7 +2025,8 @@
 
     async function handleFiles(fl) {
       errEl.textContent = '';
-      const existing = new Map((await api('/api/orders')).orders.map(o => [o.order_no, o]));
+      existing.clear();
+      (await api('/api/orders')).orders.forEach(o => existing.set(o.order_no, o));
       rows = [];
       for (const f of fl) {
         if (/\.csv$/i.test(f.name)) {
