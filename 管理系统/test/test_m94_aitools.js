@@ -160,7 +160,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     /* 未配置 Key 时规则未命中 → 友好提示，不报错 */
     const h0 = await req('POST', '/api/aitools/ask', { q: '今天天气适合开料吗' }, cookie);
-    ok(h0.status === 200 && h0.json.source === 'hint', '未配置 Key 时规则未命中优雅降级，不报错');
+    ok(h0.status === 200 && h0.json.source === 'hint'
+      && h0.json.missing && h0.json.missing.length === 3
+      && h0.json.answer.includes('接口地址') && h0.json.answer.includes('deepseek-chat'),
+      '未配置时明确列出缺项（接口地址/模型名/API Key）并给出 DeepSeek 填法');
 
     /* 配置接口（Key 不明文返回）+ 每日上限 1 */
     const cfg = await req('PUT', '/api/aitools/llm-settings', {
@@ -185,6 +188,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     ok(miss2.status === 200 && miss2.json.source === 'limit' && miss2.json.answer.includes('额度已用完'),
       '达到每人每日上限后拒绝再调 Key，引导回规则提问');
 
+    const full = await req('PUT', '/api/aitools/llm-settings', {
+      base_url: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-chat',
+    }, cookie);
+    ok(full.status === 200 && full.json.base_url === 'https://api.deepseek.com/v1',
+      '填入完整 /chat/completions 链接自动归一到 /v1，不必记版本规则');
     const clr = await req('PUT', '/api/aitools/llm-settings', { clear_key: true }, cookie);
     ok(clr.status === 200 && clr.json.has_key === false, '可一键清除 Key 回到纯规则模式');
     const colsAfter = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name).join(',');

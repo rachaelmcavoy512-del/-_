@@ -1906,12 +1906,16 @@ function atToday() {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
+function atNormBaseUrl(u) {
+  /* 兼容用户直接粘贴完整端点：自动去掉尾部 /chat/completions，统一保留到 /v1 */
+  return String(u || '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/i, '');
+}
 function atLlmCfg(db) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(AT_LLM_CFG_KEY);
   let c = {};
   try { c = row && row.value ? JSON.parse(row.value) : {}; } catch (e) { c = {}; }
   return {
-    base_url: String(c.base_url || '').trim().replace(/\/+$/, ''),
+    base_url: atNormBaseUrl(c.base_url),
     model: String(c.model || '').trim(),
     api_key: String(c.api_key || ''),
     daily_limit: Math.min(200, Math.max(1, parseInt(c.daily_limit, 10) || AT_DAILY_DEFAULT)),
@@ -2109,7 +2113,7 @@ route('GET', '/api/aitools/llm-settings', {}, async (req, res, p, body, sess) =>
 });
 route('PUT', '/api/aitools/llm-settings', { roles: ['admin'] }, async (req, res, p, body, sess) => {
   const db = DB.get(), cfg = atLlmCfg(db);
-  if (typeof body.base_url === 'string') cfg.base_url = body.base_url.trim().replace(/\/+$/, '');
+  if (typeof body.base_url === 'string') cfg.base_url = atNormBaseUrl(body.base_url);
   if (typeof body.model === 'string') cfg.model = body.model.trim();
   if (typeof body.api_key === 'string' && body.api_key.trim()) cfg.api_key = body.api_key.trim();
   if (body.clear_key) cfg.api_key = '';
@@ -2131,10 +2135,17 @@ route('POST', '/api/aitools/ask', {}, async (req, res, p, body, sess) => {
   const cfg = atLlmCfg(db);
   const today = atToday(), use = atLlmUsage(db, today);
   if (!cfg.api_key || !cfg.base_url || !cfg.model || !cfg.enabled) {
+    const miss = [];
+    if (!cfg.base_url) miss.push('接口地址（填 https://api.deepseek.com/v1）');
+    if (!cfg.model) miss.push('模型名（填 deepseek-chat）');
+    if (!cfg.api_key) miss.push('API Key');
+    if (!cfg.enabled) miss.push('启用开关');
     return json(res, 200, {
       source: 'hint',
-      answer: '规则没有匹配到这条问题，且尚未启用 AI 接口（由管理员在「⚙️ 系统设置 → 🤖 转换关键字」页配置）。\n可以直接问：某个订单号的状态 / 哪些订单缺报价单 / 哪些订单尚未下发车间 / 交期、材质、打包情况。',
-      configured: false,
+      answer: '规则没有匹配到这条问题，且 AI 接口尚未启用——还缺：' + miss.join('、') + '。\n' +
+        '由管理员在「⚙️ 系统设置 → 🤖 转换关键字 → 🤖 AI 问答接口」补齐即可（DeepSeek：地址 https://api.deepseek.com/v1，模型 deepseek-chat）。\n' +
+        '可以直接问：某个订单号的状态 / 哪些订单缺报价单 / 哪些订单尚未下发车间 / 交期、材质、打包情况。',
+      configured: false, missing: miss,
     });
   }
   const mine = use.day.by[sess.username] || 0;

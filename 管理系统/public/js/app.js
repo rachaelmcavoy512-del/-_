@@ -3133,8 +3133,8 @@
       '不配置也能正常使用全部规则查询。接口调用由服务器发出，员工电脑无需安装任何东西。</p>' +
       '<p id="st-llm-cur" class="hint">正在读取配置…</p>' +
       '<div style="display:flex;gap:16px;flex-wrap:wrap">' +
-      '<div style="flex:1;min-width:260px"><label>接口地址（OpenAI 兼容 base_url，如 https://api.deepseek.com/v1）</label>' +
-      '<input id="st-llm-url" placeholder="留空=不启用 AI 兜底"></div>' +
+      '<div style="flex:1;min-width:260px"><label>接口地址（DeepSeek 填 https://api.deepseek.com/v1，填到 /v1 为止；填完整链接也能自动识别）</label>' +
+      '<input id="st-llm-url" placeholder="https://api.deepseek.com/v1"></div>' +
       '<div style="flex:1;min-width:180px"><label>模型名（如 deepseek-chat）</label>' +
       '<input id="st-llm-model" placeholder="deepseek-chat"></div></div>' +
       '<label>API Key（留空=不修改已保存的 Key）</label><input id="st-llm-key" type="password" autocomplete="new-password">' +
@@ -3220,9 +3220,13 @@
       try {
         const d = await api('/api/aitools/llm-settings');
         if (seq !== pageRenderSeq || !llmCur) return;
-        llmCur.innerHTML = d.has_key && d.base_url && d.model
+        const miss = [];
+        if (!d.base_url) miss.push('接口地址');
+        if (!d.model) miss.push('模型名');
+        if (!d.has_key) miss.push('API Key');
+        llmCur.innerHTML = !miss.length
           ? '当前状态：<b style="color:#389e0d">已启用 AI 兜底</b>（Key 尾号 ' + esc(d.key_tail) + '）｜今日已用 ' + d.today_used + ' / 全厂 ' + d.global_cap + ' 次，你 ' + d.today_mine + ' / ' + d.daily_limit + ' 次'
-          : '当前状态：<b style="color:#d4380d">未配置</b>（规则查询照常可用，不消耗额度）';
+          : '当前状态：<b style="color:#d4380d">未启用</b>，还缺：' + esc(miss.join('、')) + '（补齐后规则查不到才走 AI；规则查询照常免费可用）';
         const u = document.getElementById('st-llm-url'), m = document.getElementById('st-llm-model'), l = document.getElementById('st-llm-limit');
         if (u && document.activeElement !== u) u.value = d.base_url || '';
         if (m && document.activeElement !== m) m.value = d.model || '';
