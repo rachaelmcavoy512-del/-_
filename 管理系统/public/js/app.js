@@ -866,6 +866,7 @@
     if (window.NestingPage) NestingPage.leave();   // 切页时补交排版项目的待存改动
     if (window.PackingPage) window.PackingPage.leave();   /* M1-92 切页作废分拣打包在途异步渲染 */
     if (window.ConvertPage) window.ConvertPage.leave();   /* M1-93 切页作废清单转换在途异步渲染与拖放监听 */
+    if (window.AiToolsPage) window.AiToolsPage.leave();   /* M1-94 切页作废 AI 工具在途问答/打包回调 */
     if (name === 'nesting') page = { name, orderId: arg || null };
     else page = { name, orderId: arg || (page.orderId || null) };
     app.querySelectorAll('.mi').forEach(a => a.classList.toggle('on', a.getAttribute('data-page') === name));
@@ -3125,6 +3126,23 @@
       '</div>' +
       '<p class="err" id="st-kwerr"></p>' +
       '<div class="toolbar"><button class="btn primary" id="st-save-kws">💾 存为默认</button></div></div>' +
+      /* 卡3.2：AI 问答接口（M1-94，规则优先，Key 仅兜底） */
+      '<div class="card"><h3>🤖 AI 问答接口（可选 · 规则优先）</h3>' +
+      '<p class="hint">「🤖 AI 工具」里能用规则查到的（订单状态、缺报价单、未下发、交期、材质、打包）一律<b>不调用接口、不消耗额度</b>；' +
+      '只有规则答不上来时才用这里配置的 OpenAI 兼容接口回答，且<b>只读</b>——模型不能修改任何订单、排版或开料数据。' +
+      '不配置也能正常使用全部规则查询。接口调用由服务器发出，员工电脑无需安装任何东西。</p>' +
+      '<p id="st-llm-cur" class="hint">正在读取配置…</p>' +
+      '<div style="display:flex;gap:16px;flex-wrap:wrap">' +
+      '<div style="flex:1;min-width:260px"><label>接口地址（OpenAI 兼容 base_url，如 https://api.deepseek.com/v1）</label>' +
+      '<input id="st-llm-url" placeholder="留空=不启用 AI 兜底"></div>' +
+      '<div style="flex:1;min-width:180px"><label>模型名（如 deepseek-chat）</label>' +
+      '<input id="st-llm-model" placeholder="deepseek-chat"></div></div>' +
+      '<label>API Key（留空=不修改已保存的 Key）</label><input id="st-llm-key" type="password" autocomplete="new-password">' +
+      '<label>每人每日 Key 问答上限（1~200，默认 20；全厂每日硬上限 200）</label>' +
+      '<input id="st-llm-limit" type="number" min="1" max="200" style="width:120px">' +
+      '<p class="err" id="st-llm-err"></p>' +
+      '<div class="toolbar"><button class="btn primary" id="st-llm-save">💾 保存接口配置</button>' +
+      '<button class="btn danger" id="st-llm-clear">清除 Key</button></div></div>' +
       '</div>' +
       '<div class="st-pane" id="st-pane-users">' +
       /* 卡3：账号管理（原左侧独立菜单） */
@@ -3197,8 +3215,22 @@
           '<input type="checkbox" data-role="' + esc(r) + '"' + (cur.includes(r) ? ' checked' : '') + '>' + esc(ROLE_NAMES[r] || r) + '</label>').join('');
       } catch (e) { if (seq === pageRenderSeq && box) box.textContent = '读取失败：' + e.message; }
     }
+    const llmCur = document.getElementById('st-llm-cur'), llmErr = document.getElementById('st-llm-err');
+    async function loadLlm() {
+      try {
+        const d = await api('/api/aitools/llm-settings');
+        if (seq !== pageRenderSeq || !llmCur) return;
+        llmCur.innerHTML = d.has_key && d.base_url && d.model
+          ? '当前状态：<b style="color:#389e0d">已启用 AI 兜底</b>（Key 尾号 ' + esc(d.key_tail) + '）｜今日已用 ' + d.today_used + ' / 全厂 ' + d.global_cap + ' 次，你 ' + d.today_mine + ' / ' + d.daily_limit + ' 次'
+          : '当前状态：<b style="color:#d4380d">未配置</b>（规则查询照常可用，不消耗额度）';
+        const u = document.getElementById('st-llm-url'), m = document.getElementById('st-llm-model'), l = document.getElementById('st-llm-limit');
+        if (u && document.activeElement !== u) u.value = d.base_url || '';
+        if (m && document.activeElement !== m) m.value = d.model || '';
+        if (l && document.activeElement !== l) l.value = d.daily_limit || 20;
+      } catch (e) { if (seq === pageRenderSeq && llmCur) llmCur.textContent = '读取失败：' + e.message; }
+    }
     const reloadUsers = () => renderUsersCard(main.querySelector('#st-users'), reloadUsers);
-    await Promise.all([load(), loadCncPwd(), loadSawPwd(), loadDuePwd(), loadDesignerRoles(), loadKws(), reloadUsers()]);
+    await Promise.all([load(), loadCncPwd(), loadSawPwd(), loadDuePwd(), loadDesignerRoles(), loadKws(), loadLlm(), reloadUsers()]);
     if (seq !== pageRenderSeq) return;
     document.getElementById('st-cc-save').onclick = async () => {
       const p1 = document.getElementById('st-cc-pwd').value, p2 = document.getElementById('st-cc-pwd2').value;
@@ -3280,6 +3312,27 @@
         await api('/api/aitools/settings', { method: 'PUT', json: { double_kws: dk, special_kws: sk } });
         toast('已保存为默认关键字');
       } catch (e) { kwErr.textContent = e.message; }
+    };
+    document.getElementById('st-llm-save').onclick = async () => {
+      const body = {
+        base_url: document.getElementById('st-llm-url').value,
+        model: document.getElementById('st-llm-model').value,
+        api_key: document.getElementById('st-llm-key').value,
+        daily_limit: document.getElementById('st-llm-limit').value,
+        enabled: true,
+      };
+      llmErr.textContent = '';
+      try {
+        await api('/api/aitools/llm-settings', { method: 'PUT', json: body });
+        document.getElementById('st-llm-key').value = '';
+        toast('AI 问答接口已保存（规则优先，不配置也能用）');
+        await loadLlm();
+      } catch (e) { llmErr.textContent = e.message; }
+    };
+    document.getElementById('st-llm-clear').onclick = async () => {
+      if (!confirm('清除 API Key？清除后只保留规则查询，不再调用 AI 接口。')) return;
+      try { await api('/api/aitools/llm-settings', { method: 'PUT', json: { clear_key: true } }); toast('已清除 API Key'); await loadLlm(); }
+      catch (e) { llmErr.textContent = e.message; }
     };
   }
 

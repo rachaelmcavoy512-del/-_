@@ -1895,6 +1895,281 @@ route('POST', '/api/aitools/convert', {}, async (req, res, p, body, sess) => {
   json(res, 200, { ok: true, file_id: (db.prepare('SELECT id FROM order_files WHERE stored_name = ?').get(stored) || {}).id, file_name: r.file_name, rows: r.rows, stats: r.stats });
 });
 
+/* ===== M1-94 AI 工具增强：订单一屏查 + 规则优先问答 + OpenAI 兼容接口（用量可控） =====
+   全部只读业务数据：不碰排版引擎/导出链/订单状态/表结构，仅用 settings 存接口配置与调用计数。 */
+const AT_LLM_CFG_KEY = 'at_llm_cfg';
+const AT_LLM_USE_KEY = 'at_llm_usage';
+const AT_DAILY_DEFAULT = 20;        // 每人每日 Key 问答上限
+const AT_GLOBAL_DAILY_CAP = 200;    // 全厂每日硬上限（安全网）
+
+function atToday() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function atLlmCfg(db) {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(AT_LLM_CFG_KEY);
+  let c = {};
+  try { c = row && row.value ? JSON.parse(row.value) : {}; } catch (e) { c = {}; }
+  return {
+    base_url: String(c.base_url || '').trim().replace(/\/+$/, ''),
+    model: String(c.model || '').trim(),
+    api_key: String(c.api_key || ''),
+    daily_limit: Math.min(200, Math.max(1, parseInt(c.daily_limit, 10) || AT_DAILY_DEFAULT)),
+    enabled: c.enabled !== false,
+  };
+}
+function atLlmUsage(db, today) {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(AT_LLM_USE_KEY);
+  let u = {};
+  try { u = row && row.value ? JSON.parse(row.value) : {}; } catch (e) { u = {}; }
+  const day = u[today] || { total: 0, by: {} };
+  return { all: u, day: { total: day.total || 0, by: day.by || {} } };
+}
+function atSaveUsage(db, today, all, day, user) {
+  day.total = (day.total || 0) + 1;
+  day.by = day.by || {};
+  day.by[user] = (day.by[user] || 0) + 1;
+  all[today] = day;
+  const keys = Object.keys(all).sort().slice(-7);
+  const trimmed = {};
+  keys.forEach(k => { trimmed[k] = all[k]; });
+  db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(AT_LLM_USE_KEY, JSON.stringify(trimmed));
+}
+
+/* 单订单只读状态聚合（供「一屏查」与规则问答共用） */
+function atOrderStatus(db, o) {
+  const files = db.prepare('SELECT id, kind, orig_name, size, uploaded_at FROM order_files WHERE order_id = ? ORDER BY id DESC').all(o.id);
+  const csvSrc = files.find(f => f.kind === 'csv-src') || null;
+  const quotes = files.filter(f => f.kind === 'quote');
+  const quoteFile = quotes.find(f => /报价/.test(f.orig_name)) || null;
+  const prodFile = quotes.find(f => /生产加工单|生产单/.test(f.orig_name)) || null;
+  const proj = db.prepare('SELECT version, saved_at, saved_by FROM projects WHERE order_id = ? ORDER BY version DESC LIMIT 1').get(o.id) || null;
+  const bundles = db.prepare('SELECT COUNT(*) AS n FROM pack_bundles WHERE order_id = ?').get(o.id).n;
+  const panelN = db.prepare('SELECT COUNT(*) AS n FROM pack_panels WHERE order_id = ?').get(o.id).n;
+  const trace = m90Trace(o);
+  let dueLocked = false, dispatch = null;
+  trace.forEach(t => {
+    if (t.act === 'due-lock') dueLocked = true;
+    else if (t.act === 'due-unlock') dueLocked = false;
+    else if (t.act === 'dispatch') dispatch = t;
+    else if (t.act === 'dispatch-undo') dispatch = null;
+  });
+  let mat = {};
+  try { mat = o.mat_ready ? JSON.parse(o.mat_ready) : {}; } catch (e) { mat = {}; }
+  const issues = [];
+  if (!csvSrc) issues.push('缺原始清单');
+  if (!proj) issues.push('缺排版项目');
+  if (!quoteFile) issues.push('缺报价单');
+  if (!prodFile) issues.push('缺生产加工单');
+  if (!o.designer) issues.push('未填设计师');
+  if (!o.due_date) issues.push('未设交期');
+  else if (!dueLocked) issues.push('交期未锁定');
+  return {
+    id: o.id, order_no: o.order_no, address: o.address, customer: o.customer,
+    designer: o.designer || '', status: o.status, status_at: o.status_at,
+    due_date: o.due_date || '', due_locked: dueLocked,
+    cnc_cut: !!o.cnc_cut, saw_done: !!o.saw_done, saw_ver: o.saw_ver || 0,
+    dispatch: dispatch ? { at: dispatch.t, by: dispatch.by } : null,
+    csv_src: csvSrc ? { id: csvSrc.id, orig_name: csvSrc.orig_name, uploaded_at: csvSrc.uploaded_at } : null,
+    project: proj ? { version: proj.version, saved_at: proj.saved_at, saved_by: proj.saved_by } : null,
+    quote_file: quoteFile ? { id: quoteFile.id, orig_name: quoteFile.orig_name, uploaded_at: quoteFile.uploaded_at } : null,
+    prod_file: prodFile ? { id: prodFile.id, orig_name: prodFile.orig_name, uploaded_at: prodFile.uploaded_at } : null,
+    bundles: bundles, pack_panels: panelN, mat_ready: mat, issues: issues,
+    csv_stale: !!(csvSrc && quoteFile && csvSrc.uploaded_at > quoteFile.uploaded_at),
+  };
+}
+/* 状态一屏查：按关键字模糊找订单，或按 id 直取 */
+route('GET', '/api/aitools/orders/:id/status', {}, async (req, res, p) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10) || 0);
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  json(res, 200, { status: atOrderStatus(db, o) });
+});
+route('GET', '/api/aitools/order-status', {}, async (req, res, p, body, sess, url) => {
+  const db = DB.get();
+  const kw = String(url.searchParams.get('kw') || '').trim();
+  if (!kw) return json(res, 400, { error: '请输入订单号、地址或客户' });
+  const like = '%' + kw + '%';
+  const list = db.prepare('SELECT * FROM orders WHERE order_no LIKE ? OR address LIKE ? OR customer LIKE ? OR designer LIKE ? ORDER BY id DESC LIMIT 10')
+    .all(like, like, like, like);
+  json(res, 200, { orders: list.map(o => atOrderStatus(db, o)) });
+});
+
+/* 规则问答引擎：命中即直接返回确定性答案，零 Key 消耗 */
+function atRuleAnswer(db, q) {
+  const s = String(q || '').trim();
+  if (!s) return { hit: false };
+  const lower = s.toLowerCase();
+  /* 1) 聚合类问题（不指定订单） */
+  if (/哪些|所有|列表|汇总|有没有|哪些订单|缺|未下发|未排版|齐套/.test(s) &&
+      !/\d{5,}/.test(s) && !/(状态怎么样|到哪了|进度如何)/.test(s)) {
+    const all = db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 200').all().map(o => atOrderStatus(db, o));
+    let pick = null, title = '';
+    if (/报价/.test(s)) { pick = all.filter(x => x.issues.includes('缺报价单')); title = '缺报价单的订单'; }
+    else if (/生产单|加工单/.test(s)) { pick = all.filter(x => x.issues.includes('缺生产加工单')); title = '缺生产加工单的订单'; }
+    else if (/下发|车间/.test(s)) { pick = all.filter(x => !x.dispatch); title = '尚未下发车间的订单'; }
+    else if (/交期|到期/.test(s)) { pick = all.filter(x => x.due_date && !x.due_locked); title = '交期未锁定的订单'; }
+    else if (/齐套|缺|资料|完整/.test(s)) { pick = all.filter(x => x.issues.length); title = '资料不齐套的订单'; }
+    if (pick) {
+      const lines = pick.slice(0, 10).map(x => '· ' + x.order_no + '（' + (x.address || x.customer || '无地址') + '）：' + (x.issues.join('、') || '已齐套'));
+      return {
+        hit: true, answer: title + '共 ' + pick.length + ' 单：\n' + (lines.join('\n') || '（无）') +
+          (pick.length > 10 ? '\n……另有 ' + (pick.length - 10) + ' 单，请缩小范围' : ''),
+        aggregate: true, count: pick.length,
+      };
+    }
+  }
+  /* 2) 找目标订单：优先精确单号片段，其次关键字匹配 */
+  const tokens = s.match(/BD-\d{8}-\d+|\d{6}-\d{1,4}|2\d-\d{4,6}/gi) || [];
+  let found = [];
+  for (const t of tokens) {
+    found = db.prepare('SELECT * FROM orders WHERE order_no LIKE ? OR address LIKE ? LIMIT 5').all('%' + t + '%', '%' + t + '%');
+    if (found.length) break;
+  }
+  if (!found.length && tokens.length === 0) {
+    const like = '%' + s.replace(/[订单号地址客户状态查询一下进度怎么样了吗?？，"'，。]/g, '').trim() + '%';
+    if (like.replace(/%/g, '').length >= 2) {
+      found = db.prepare('SELECT * FROM orders WHERE order_no LIKE ? OR address LIKE ? OR customer LIKE ? ORDER BY id DESC LIMIT 5')
+        .all(like, like, like);
+    }
+  }
+  if (!found.length) return { hit: false };
+  if (found.length > 1) {
+    return { hit: true, answer: '找到 ' + found.length + ' 个相关订单，请说得更具体一点（用完整订单号）：\n' +
+      found.map(o => '· ' + o.order_no + '（' + (o.address || o.customer) + '）').join('\n'), multiple: true, candidates: found.map(o => o.order_no) };
+  }
+  const st = atOrderStatus(db, found[0]);
+  const base = st.order_no + '（' + (st.address || st.customer || '无地址') + '）· 当前状态：' + st.status;
+  let ans = '';
+  if (/交期|货期|到期/.test(s)) {
+    ans = base + '\n交期：' + (st.due_date || '未设置') + '，' + (st.due_locked ? '已锁定' : '未锁定') + '。';
+  } else if (/材质|到位|缺料/.test(s)) {
+    const items = Object.keys(st.mat_ready || {});
+    ans = base + '\n材质到位：' + (items.length ? items.map(k => k + '（' + (st.mat_ready[k] && st.mat_ready[k].ready ? '已到位' : '未到') + '）').join('、') : '无特别标记（按清单默认规则）');
+    if (st.issues.length) ans += '\n资料待补：' + st.issues.join('、');
+  } else if (/报价/.test(s)) {
+    ans = base + '\n报价单：' + (st.quote_file ? '已生成（' + st.quote_file.orig_name + '）' : '尚未生成') +
+      (st.csv_stale ? ' ⚠️ 原始清单比报价单新，建议重新生成' : '');
+  } else if (/生产单|加工单/.test(s)) {
+    ans = base + '\n生产加工单：' + (st.prod_file ? '已生成（' + st.prod_file.orig_name + '）' : '尚未生成');
+  } else if (/打包|捆/.test(s)) {
+    ans = base + '\n打包：' + st.bundles + ' 捆，清单板件 ' + st.pack_panels + ' 条。';
+  } else if (/下发|车间/.test(s)) {
+    ans = base + '\n下发车间：' + (st.dispatch ? st.dispatch.at + '（' + st.dispatch.by + '）' : '尚未下发');
+  } else {
+    ans = base +
+      '\n' + (st.csv_src ? '✅' : '❌') + ' 原始清单　' + (st.project ? '✅ 已排版(v' + st.project.version + ')' : '❌ 未排版') +
+      '　' + (st.quote_file ? '✅' : '❌') + ' 报价单　' + (st.prod_file ? '✅' : '❌') + ' 生产加工单' +
+      '\n打包 ' + st.bundles + ' 捆｜交期 ' + (st.due_date || '未设') + (st.due_locked ? '（已锁）' : '（未锁）') +
+      '｜下发车间 ' + (st.dispatch ? st.dispatch.at : '未下发') +
+      (st.issues.length ? '\n⚠️ 待补：' + st.issues.join('、') : '\n✅ 资料齐套');
+  }
+  return { hit: true, answer: ans, order_id: st.id, status: st };
+}
+
+const AT_LLM_SYSTEM = '你是工厂管理系统的只读查询助手。只用提供的系统数据回答，不编造订单、数字或状态；' +
+  '回答简短、分点、说人话；涉及订单必须写出订单号；绝不提供修改订单、排版、SAW 或任何生产数据的操作建议或指令。' +
+  '如果问题超出这些系统数据范围，直接说明「这个问题我只能按系统内订单数据回答」。';
+
+async function atLlmCall(cfg, q, ctxText) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 25000);
+  try {
+    const r = await fetch(cfg.base_url + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.api_key },
+      body: JSON.stringify({
+        model: cfg.model, temperature: 0.2, max_tokens: 500,
+        messages: [
+          { role: 'system', content: AT_LLM_SYSTEM },
+          { role: 'user', content: '系统只读数据：\n' + ctxText + '\n\n用户问题：' + q },
+        ],
+      }),
+      signal: ac.signal,
+    });
+    const text = await r.text();
+    if (!r.ok) throw new Error('接口返回 HTTP ' + r.status + '：' + String(text).slice(0, 160));
+    const j = JSON.parse(text);
+    const answer = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+    if (!answer) throw new Error('接口未返回回答内容');
+    return String(answer).trim();
+  } finally { clearTimeout(timer); }
+}
+
+/* AI 接口配置（管理员可改；Key 不明文返回） */
+route('GET', '/api/aitools/llm-settings', {}, async (req, res, p, body, sess) => {
+  const db = DB.get(), cfg = atLlmCfg(db), today = atToday(), use = atLlmUsage(db, today);
+  json(res, 200, {
+    base_url: cfg.base_url, model: cfg.model, daily_limit: cfg.daily_limit, enabled: cfg.enabled,
+    has_key: !!cfg.api_key, key_tail: cfg.api_key ? cfg.api_key.slice(-4) : '',
+    today_used: use.day.total, global_cap: AT_GLOBAL_DAILY_CAP,
+    today_mine: use.day.by[sess.username] || 0,
+  });
+});
+route('PUT', '/api/aitools/llm-settings', { roles: ['admin'] }, async (req, res, p, body, sess) => {
+  const db = DB.get(), cfg = atLlmCfg(db);
+  if (typeof body.base_url === 'string') cfg.base_url = body.base_url.trim().replace(/\/+$/, '');
+  if (typeof body.model === 'string') cfg.model = body.model.trim();
+  if (typeof body.api_key === 'string' && body.api_key.trim()) cfg.api_key = body.api_key.trim();
+  if (body.clear_key) cfg.api_key = '';
+  if (body.daily_limit !== undefined) cfg.daily_limit = Math.min(200, Math.max(1, parseInt(body.daily_limit, 10) || AT_DAILY_DEFAULT));
+  if (typeof body.enabled === 'boolean') cfg.enabled = body.enabled;
+  db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(AT_LLM_CFG_KEY, JSON.stringify(cfg));
+  DB.addAudit(sess.user_id, sess.username, 'aitools-llm-settings', '更新 AI 问答接口配置（规则优先，Key 仅兜底）');
+  json(res, 200, { ok: true, has_key: !!cfg.api_key, base_url: cfg.base_url, model: cfg.model, daily_limit: cfg.daily_limit, enabled: cfg.enabled });
+});
+/* 问答：规则命中零消耗；未命中才走 Key，且受每人每日/全厂每日双重上限约束 */
+route('POST', '/api/aitools/ask', {}, async (req, res, p, body, sess) => {
+  const q = String(body.q || '').trim();
+  if (!q) return json(res, 400, { error: '请输入要查询的内容' });
+  if (q.length > 500) return json(res, 400, { error: '问题太长（最多 500 字）' });
+  const db = DB.get();
+  const rule = atRuleAnswer(db, q);
+  if (rule.hit) return json(res, 200, { source: 'rule', answer: rule.answer, order_id: rule.order_id || null, status: rule.status || null, multiple: !!rule.multiple });
+  const cfg = atLlmCfg(db);
+  const today = atToday(), use = atLlmUsage(db, today);
+  if (!cfg.api_key || !cfg.base_url || !cfg.model || !cfg.enabled) {
+    return json(res, 200, {
+      source: 'hint',
+      answer: '规则没有匹配到这条问题，且尚未启用 AI 接口（由管理员在「⚙️ 系统设置 → 🤖 转换关键字」页配置）。\n可以直接问：某个订单号的状态 / 哪些订单缺报价单 / 哪些订单尚未下发车间 / 交期、材质、打包情况。',
+      configured: false,
+    });
+  }
+  const mine = use.day.by[sess.username] || 0;
+  if (mine >= cfg.daily_limit || use.day.total >= AT_GLOBAL_DAILY_CAP) {
+    return json(res, 200, {
+      source: 'limit',
+      answer: '今日 AI 接口额度已用完（每人每日 ' + cfg.daily_limit + ' 次，全厂每日 ' + AT_GLOBAL_DAILY_CAP + ' 次）。\n按订单号或「哪些订单缺报价单」这类规则提问不消耗额度，随时可用。',
+      usage: { today_used: use.day.total, mine: mine, daily_limit: cfg.daily_limit },
+    });
+  }
+  /* 组装只读上下文：只给相关订单摘要（最多 4 单），不含任何可写操作或密钥 */
+  const like = '%' + q.slice(0, 20) + '%';
+  const rows = db.prepare('SELECT * FROM orders WHERE order_no LIKE ? OR address LIKE ? OR customer LIKE ? ORDER BY id DESC LIMIT 4').all(like, like, like);
+  const ctx = (rows.length ? rows : db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 3').all())
+    .map(o => {
+      const st = atOrderStatus(db, o);
+      return st.order_no + '｜' + (st.address || st.customer) + '｜状态:' + st.status +
+        '｜交期:' + (st.due_date || '未设') + (st.due_locked ? '(锁)' : '(未锁)') +
+        '｜下发:' + (st.dispatch ? st.dispatch.at : '未下发') +
+        '｜排版:' + (st.project ? 'v' + st.project.version : '无') +
+        '｜报价单:' + (st.quote_file ? '有' : '无') + '｜生产加工单:' + (st.prod_file ? '有' : '无') +
+        '｜打包:' + st.bundles + '捆｜待补:' + (st.issues.join('、') || '无');
+    }).join('\n') + '\n当前查询人角色：' + sess.role;
+  atSaveUsage(db, today, use.all, use.day, sess.username);   // 先计数，防并发超额
+  let answer;
+  try {
+    answer = await atLlmCall(cfg, q, ctx);
+  } catch (e) {
+    return json(res, 502, { error: 'AI 接口调用失败：' + e.message, source: 'ai' });
+  }
+  DB.addAudit(sess.user_id, sess.username, 'aitools-ask', 'AI 接口兜底问答（规则未命中）');
+  json(res, 200, { source: 'ai', answer: answer, configured: true,
+    usage: { today_used: use.day.total, mine: use.day.by[sess.username], daily_limit: cfg.daily_limit } });
+});
+
 /* ===== 分发 ===== */
 async function handle(req, res, pathname, url) {
   const m = req.method.toUpperCase();
