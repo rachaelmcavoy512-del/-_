@@ -387,6 +387,14 @@
     return false;
   }
   function odCanDispatch(o) { return ['已导入', '排版中', '已出料单'].includes(o.status); }
+  function odDispatched(o) {
+    const log = odLockLog(o);
+    for (let i = log.length - 1; i >= 0; i--) {
+      if (log[i].act === 'dispatch') return true;
+      if (log[i].act === 'dispatch-undo') return false;
+    }
+    return false;
+  }
   function odCanUndoDispatch(o) {
     if (!['已导入', '排版中', '已出料单'].includes(o.status)) return false;
     const log = odLockLog(o);
@@ -1351,6 +1359,9 @@
     const seq = ++odRenderSeq;
     const fold = odFoldState();
     let readyFold = !!fold.ready, listFold = !!fold.list;   /* 默认展开 */
+    /* M1-103 批量下发选单：跨页/跨筛选保留已选集合 + 常用「待下发」快捷筛选 */
+    const odSelected = new Set();
+    let quickPick = '';
     main.innerHTML = '<h2>📋 订单管理</h2>' +
       '<p class="page-sub">按订单跟踪分流、排版、开料与打包状态；顶部三张概览卡可点击筛选对应订单，下方表格支持列宽拖拽（自动保存）。</p>' +
       '<div class="ov-row" id="od-overview"></div>' +
@@ -1371,10 +1382,19 @@
       '<button class="btn primary" id="od-dispatch-batch" title="勾选订单后批量下发车间，会记录时间与操作人">📤 下发车间</button>' +
       '<button class="btn" id="od-mat-table" title="一屏维护各订单材质到位与到货日期">📊 材质到位总表</button>' +
       '</div>' +
-      '<div class="card"><div class="info-bar">列宽在表头右缘拖拽调整，自动保存；右侧「操作」列固定不动，地址悬停可看全文。</div>' +
+      '<div class="toolbar" style="padding:4px 0;gap:6px" id="od-quickpick">' +
+      '<span class="hint">快捷筛选：</span>' +
+      '<button class="btn sm on" data-pick="">全部</button>' +
+      '<button class="btn sm" data-pick="routed">✅ 已定线</button>' +
+      '<button class="btn sm" data-pick="ready">✅ 齐套可下</button>' +
+      '<button class="btn sm" data-pick="never">📤 从未下发</button>' +
+      '<button class="btn sm" data-pick="lack">⚠ 缺料</button>' +
+      '<span style="flex:1"></span><span id="od-sel-bar" class="hint"></span>' +
+      '</div>' +
+      '<div class="card"><div class="info-bar">表头复选框可全选当前筛选结果（跨页），勾选会一直保留；右侧「操作」列固定不动，地址悬停可看全文。</div>' +
       '<div id="od-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">' +
       '<table class="tbl" id="od-tbl" style="min-width:1420px"><thead><tr>' +
-      '<th data-k="ck" class="od-ck-col"><input type="checkbox" id="od-check-all" title="全选本页订单"></th>' +
+      '<th data-k="ck" class="od-ck-col"><input type="checkbox" id="od-check-all" title="全选当前筛选结果（跨页）"></th>' +
       '<th data-k="no">订单号</th><th data-k="cus">客户</th><th data-k="addr">地址 / 开料提醒</th>' +
       '<th data-k="dsg">设计师</th><th data-k="st">状态</th>' +
       '<th data-k="due" class="od-sortable" title="点击按交期排序（无交期排最后）"><span id="od-due-arrow">↕</span> 交期</th>' +
@@ -1645,6 +1665,14 @@
       page = 1; renderPage();
     };
 
+    function odUpdateSelBar() {
+      const bar = document.getElementById('od-sel-bar');
+      if (!bar) return;
+      const n = odSelected.size;
+      bar.innerHTML = n ? '已选 <b style="color:#2f6fed">' + n + '</b> 单 <a class="lnk" id="od-sel-clear">清空选择</a>' : '';
+      const clr = document.getElementById('od-sel-clear');
+      if (clr) clr.onclick = () => { odSelected.clear(); renderPage(); };
+    }
     function filtered() {
       const kw = document.getElementById('od-kw').value.trim().toLowerCase();
       const status = sel.value, source = document.getElementById('od-source').value, line = document.getElementById('od-line').value;
@@ -1655,6 +1683,11 @@
           (o.address || '').toLowerCase().includes(kw) || (o.designer || '').toLowerCase().includes(kw))) return false;
         if (status && o.status !== status) return false;
         if (source && o.source !== source) return false;
+        /* M1-103 快捷筛选：按定线/齐套/未下发/缺料快速圈定要下发的单 */
+        if (quickPick === 'routed' && !(routeConfirmed || []).includes(o.id)) return false;
+        if (quickPick === 'ready' && (!(routeConfirmed || []).includes(o.id) || odLackMats(o).length || !odCanDispatch(o) || odDispatched(o))) return false;
+        if (quickPick === 'never' && (!odCanDispatch(o) || odLockLog(o).some(t => t.act === 'dispatch'))) return false;
+        if (quickPick === 'lack' && !odLackMats(o).length) return false;
         if (line) {
           const L = lineInfo(o);
           if (line === 'split' && !L.split) return false;
@@ -1707,7 +1740,7 @@
         '</td></tr>'; }
       else tb.innerHTML = slice.map(o => {
         return '<tr data-id="' + o.id + '">' +
-          '<td class="od-ck-col"><input type="checkbox" class="od-ck" value="' + o.id + '"></td>' +
+          '<td class="od-ck-col"><input type="checkbox" class="od-ck" value="' + o.id + '"' + (odSelected.has(o.id) ? ' checked' : '') + '></td>' +
           '<td title="' + esc(o.order_no) + '"><b>' + esc(o.order_no) + '</b>' +
             (o.source === 'manual' ? ' <span class="tag orange">补单</span>' : '') + '</td>' +
           '<td title="' + esc(o.customer) + '">' + esc(o.customer) + '</td>' +
@@ -1804,8 +1837,21 @@
           if (o) odUndoDispatchOne(o);
         };
       });
+      /* M1-103 勾选跨页/跨筛选保留，表头复选框全选当前筛选结果 */
+      tb.querySelectorAll('.od-ck').forEach(c => {
+        c.onchange = () => { const id = parseInt(c.value, 10); if (c.checked) odSelected.add(id); else odSelected.delete(id); odUpdateSelBar(); };
+      });
       const ckAll = document.getElementById('od-check-all');
-      if (ckAll) ckAll.onchange = () => tb.querySelectorAll('.od-ck').forEach(c => { c.checked = ckAll.checked; });
+      if (ckAll) {
+        const vis = filtered(), allSel = vis.length > 0 && vis.every(o => odSelected.has(o.id));
+        ckAll.checked = allSel;
+        ckAll.indeterminate = !allSel && vis.some(o => odSelected.has(o.id));
+        ckAll.onchange = () => {
+          filtered().forEach(o => { if (ckAll.checked) odSelected.add(o.id); else odSelected.delete(o.id); });
+          renderPage();
+        };
+      }
+      odUpdateSelBar();
       const pg = document.getElementById('od-pager');
       if (!orders.length) { pg.innerHTML = ''; return; }
       pg.innerHTML =
@@ -1845,14 +1891,28 @@
       renderOverview(); renderPage();
     }
     function odDispatchDialog(list) {
-      const picked = list.filter(odCanDispatch);
-      if (!picked.length) { toast('所选订单当前状态不能下发（已开料/已打包/已发货的无需下发）', 1); return; }
-      const skip = list.length - picked.length;
+      /* M1-103 下发前合规过滤：状态不允许 / 未定线 / 缺料一律挡住并给出具体原因 */
+      const picked = [], skipped = [];
+      for (const o of list) {
+        let reason = '';
+        if (!odCanDispatch(o)) reason = '状态不允许（已开料/已打包/已发货等）';
+        else if (odDispatched(o)) reason = '已下发车间（如需重发请先在台账撤回）';
+        else if (['已导入', '排版中'].includes(o.status) && !(routeConfirmed || []).includes(o.id)) reason = '尚未确认定产线';
+        else if (odLackMats(o).length) reason = '缺料：' + odLackMats(o).join('/');
+        if (reason) skipped.push({ o: o, reason: reason }); else picked.push(o);
+      }
+      if (!picked.length) {
+        toast('所选订单没有符合下发条件的' + (skipped.length && skipped[0].reason ? '（' + skipped[0].reason + '）' : ''), 1);
+        return;
+      }
       const dlg = document.createElement('div');
       dlg.className = 'modal-mask';
       dlg.innerHTML = '<div class="modal" style="min-width:520px"><h3>📤 下发车间确认</h3>' +
-        '<p class="hint">即将下发 <b>' + picked.length + '</b> 单' + (skip ? '（已跳过 ' + skip + ' 单不可下发）' : '') +
+        '<p class="hint">即将下发 <b>' + picked.length + '</b> 单' + (skipped.length ? '，已自动跳过 <b>' + skipped.length + '</b> 单不合规订单' : '') +
         '，系统会记录<b>下发时间、操作人、下发前状态</b>；点错可在「下发台账」一键撤回，撤回无需密码但会留痕。</p>' +
+        (skipped.length ? '<p class="hint" style="color:#d4380d">跳过明细：' +
+          skipped.slice(0, 8).map(x => esc(x.o.order_no) + '（' + esc(x.reason) + '）').join('、') +
+          (skipped.length > 8 ? ' 等 ' + skipped.length + ' 单' : '') + '</p>' : '') +
         '<div style="max-height:260px;overflow:auto"><table class="tbl"><thead><tr><th>订单号</th><th>地址</th><th>交期</th><th>当前状态</th></tr></thead><tbody>' +
         picked.map(o => '<tr><td><b>' + esc(o.order_no) + '</b></td><td title="' + esc(o.address) + '">' + esc(o.address) + '</td>' +
           '<td>' + esc(o.due_date || '—') + '</td><td>' + esc(o.status) + '</td></tr>').join('') +
@@ -1914,10 +1974,17 @@
         };
       });
     }
+    document.getElementById('od-quickpick').onclick = e => {
+      const b = e.target && e.target.closest && e.target.closest('[data-pick]');
+      if (!b) return;
+      quickPick = b.getAttribute('data-pick') || '';
+      document.querySelectorAll('#od-quickpick [data-pick]').forEach(x => x.classList.toggle('on', x === b));
+      page = 1; renderPage();
+    };
     document.getElementById('od-dispatch-batch').onclick = () => {
-      const ids = Array.prototype.map.call(document.querySelectorAll('#od-tbl .od-ck:checked'), c => parseInt(c.value, 10));
-      if (!ids.length) { toast('请先勾选要下发的订单', 1); return; }
-      odDispatchDialog(ids.map(id => orders.find(o => o.id === id)).filter(Boolean));
+      const list = orders.filter(o => odSelected.has(o.id));
+      if (!list.length) { toast('请先勾选要下发的订单（可用快捷筛选 + 表头全选跨页选取）', 1); return; }
+      odDispatchDialog(list);
     };
     document.getElementById('od-mat-table').onclick = () => odMatTableDialog(() => { renderOverview(); renderPage(); });
     /* M1-89 切页秒开：有上次列表缓存先直出表格（不等网络），再并行两跳拉权限+最新订单静默刷新 */

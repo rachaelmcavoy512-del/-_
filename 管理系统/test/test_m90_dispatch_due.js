@@ -77,7 +77,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (p === '/api/health') return { ok: true, json: async () => ({ version: 'V2.0.0-M1-81' }) };
     if (p === '/api/settings/designer-roles') return { ok: true, json: async () => ({ roles: ['admin'], all: ['admin'] }) };
     if (p === '/api/settings/due-unlock-password') return { ok: true, json: async () => ({ configured: true }) };
-    if (p === '/api/orders' || p.indexOf('/api/orders?') === 0) return { ok: true, json: async () => ({ orders, statuses: ['排版中'], route_confirmed: [] }) };
+    if (p === '/api/orders' || p.indexOf('/api/orders?') === 0) return { ok: true, json: async () => ({ orders, statuses: ['排版中'], route_confirmed: [1] }) };
     if (p === '/api/orders/1/due-lock') {
       orders[0].due_date = body.due_date || '';
       orders[0].lock_trace = JSON.stringify([{ act: 'due-lock', due: orders[0].due_date, by: 'admin', t: '2026-12-29 18:00:00' }]);
@@ -144,6 +144,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const cks = document.querySelectorAll('#od-tbl .od-ck');
   ok(cks.length === 2, '每行均有勾选框支持多选');
   cks[0].checked = true; cks[1].checked = true;
+  if (cks[0].onchange) cks[0].onchange();   /* M1-103 勾选写入跨页保留集合 */
+  if (cks[1].onchange) cks[1].onchange();
   document.getElementById('od-dispatch-batch').click();
   await sleep(60);
   const dlg = document.querySelector('.modal-mask');

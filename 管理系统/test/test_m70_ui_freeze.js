@@ -105,7 +105,7 @@ async function main() {
   const appSrc = read('public/js/app.js');
   ok(appSrc.includes("'<p class=\"page-sub\">按订单跟踪分流、排版、开料与打包状态"),
     '订单管理页新增灰色副说明（参考界面排版层级）');
-  ok(appSrc.includes('<div class="info-bar">列宽在表头右缘拖拽调整'),
+  ok(appSrc.includes('<div class="info-bar">表头复选框可全选当前筛选结果'),
     '订单管理提示改为淡蓝信息条（含冻结列/地址悬停说明）');
   const pkSrc = read('public/js/packing-page.js');
   ok(pkSrc.includes("'<div id=\"pk-list-wrap\">' +"), '分拣打包表格包进滚动容器（表头吸顶生效前提）');

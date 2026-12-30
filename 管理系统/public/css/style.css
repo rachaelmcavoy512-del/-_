@@ -241,6 +241,7 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .od-fold { border: 1px solid #d5dde6; background: #fff; color: #33475b; border-radius: 5px; padding: 2px 9px;
   font-size: 11px; cursor: pointer; white-space: nowrap; }
 .od-fold:hover { border-color: var(--accent); color: var(--accent); background: #f5f9ff; }
+#od-quickpick .btn.sm.on { border-color: var(--accent); background: #eef5ff; color: var(--accent); font-weight: 600; }
 .od-fold-hd { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .od-fold-hd b { font-size: 14px; color: #1b2a41; }
 .od-fold-hidden { display: none; }
