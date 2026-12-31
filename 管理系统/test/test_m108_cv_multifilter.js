@@ -149,6 +149,19 @@ const CSV = [
   ok(ov.querySelectorAll('.cv-dist-item').length === colors.size && texts.length === colors.size
     && texts.every(Boolean) && new Set(texts).size === colors.size,
     '每种取值的文本正常显示（不被复选框撑没），且与列内实际取值一一对应：' + texts.join(' / '));
+  /* M1-112 全选只作用于当前搜索结果：搜「VECO」→ 全选 → 只勾 1 种 → 确认只显示该种 */
+  ov.querySelector('#cv-dist-kw').value = 'VECO';
+  ov.querySelector('#cv-dist-kw').dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  const allck = ov.querySelector('#cv-dist-allck');
+  allck.checked = true;
+  allck.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  ok(ov.querySelectorAll('input[data-dv]:checked').length === 1
+    && [...ov.querySelectorAll('.cv-dist-item')].filter(el => el.style.display !== 'none').length === 1,
+    '搜索过滤后点「全选」只勾选可见取值（不再把隐藏项一起勾上导致变成不筛）');
+  ov.querySelector('#cv-dist-ok').click();
+  await sleep(20);
+  const veExpect2 = base.recs.filter(x => String(x.std['颜色'] || '').trim() === 'VECO705').length;
+  ok(rows() === veExpect2, '搜「VECO」→ 全选 → 确认 = 只显示 VECO705 的板件（' + veExpect2 + ' 块）');
   ok(!!ov.querySelector('#cv-dist-allck') && !!ov.querySelector('#cv-dist-reset'),
     '弹窗含全选复选框与「↺ 取消筛选」按钮');
   setSel(ov.querySelector('#cv-dist-kw'), '');
@@ -171,9 +184,9 @@ const CSV = [
   mainEl.querySelector('#cv-thead button[data-cvfilter="颜色"]').click();
   const ov2 = document.getElementById('cv-distov');
   ok(ov2.querySelectorAll('input[data-dv]:checked').length === 2, '再次打开弹窗回显已勾选的 2 种取值');
-  const allck = ov2.querySelector('#cv-dist-allck');
-  allck.checked = true;
-  allck.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  const allck2 = ov2.querySelector('#cv-dist-allck');
+  allck2.checked = true;
+  allck2.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   ov2.querySelector('#cv-dist-ok').click();
   ok(rows() === N && mainEl.querySelectorAll('#cv-filterbox .pk-frow').length === 0,
     '全选全部取值后确认 = 自动清除该列筛选，恢复全量');

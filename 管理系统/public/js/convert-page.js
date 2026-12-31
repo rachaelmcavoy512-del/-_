@@ -812,8 +812,8 @@
       '<h3 style="margin:0;flex:1">板件筛选</h3>' +
       '<span class="hint" style="font-size:12px">' + esc(label) + ' · 共 ' + items.length + ' 种（' + shown.length + ' 块板）</span>' +
       '<a class="lnk" id="cv-dist-x" style="font-size:17px;color:#999;line-height:1">✕</a></div>' +
-      '<input id="cv-dist-kw" placeholder="🔍 搜索" style="box-sizing:border-box;margin-bottom:6px">' +
-      '<label class="cv-dist-allrow"><input type="checkbox" id="cv-dist-allck"' + (picked.size === items.length ? ' checked' : '') + '> 全选' +
+      '<input id="cv-dist-kw" placeholder="🔍 搜索（如：木皮）→ 点全选 = 只选匹配的取值" style="box-sizing:border-box;margin-bottom:6px">' +
+      '<label class="cv-dist-allrow"><input type="checkbox" id="cv-dist-allck"' + (picked.size === items.length ? ' checked' : '') + '> 全选<span class="hint" style="font-weight:normal">（只作用于当前搜索结果）</span>' +
       '<span style="flex:1"></span><span class="hint" id="cv-dist-picked"></span>' +
       '<button class="btn sm" id="cv-dist-none" style="padding:1px 8px">清空</button></label>' +
       '<div id="cv-dist-list" style="max-height:320px;overflow:auto;border:1px solid #edf1f5;border-radius:6px;padding:2px 8px">' +
@@ -829,18 +829,30 @@
     const kwInp = ov.querySelector('#cv-dist-kw');
     const allck = ov.querySelector('#cv-dist-allck');
     const pickedLabel = ov.querySelector('#cv-dist-picked');
+    /* M1-112 全选/清空只作用于当前搜索过滤后可见的取值（Excel 同款）：
+       搜「木皮」→ 全选 → 确认 = 只显示木皮板件，而不是勾上全部又变成不筛 */
+    const visibleCks = () => Array.prototype.filter.call(list.querySelectorAll('input[data-dv]'),
+      c => !c.closest('.cv-dist-item') || c.closest('.cv-dist-item').style.display !== 'none');
     function syncPicked() {
       const cks = list.querySelectorAll('input[data-dv]');
       const sel = Array.prototype.filter.call(cks, c => c.checked).map(c => c.getAttribute('data-dv'));
       pickedLabel.textContent = '已选 ' + sel.length + ' / ' + items.length + ' 种';
-      allck.checked = cks.length > 0 && sel.length === cks.length;
+      allck.checked = visibleCks().length > 0 && visibleCks().every(c => c.checked);
     }
     syncPicked();
     kwInp.oninput = () => {
       const q = kwInp.value.trim().toLowerCase();
       list.querySelectorAll('.cv-dist-item').forEach(el => { el.style.display = !q || el.getAttribute('data-dv').toLowerCase().includes(q) ? '' : 'none'; });
+      syncPicked();
     };
-    allck.onchange = () => { list.querySelectorAll('input[data-dv]').forEach(c => { c.checked = allck.checked; }); syncPicked(); };
+    allck.onchange = () => {
+      /* 搜索过滤状态下点全选 = 只选可见取值；被搜索隐藏的取值一律取消勾选（否则确认时又被算进筛选） */
+      list.querySelectorAll('input[data-dv]').forEach(c => {
+        const vis = !c.closest('.cv-dist-item') || c.closest('.cv-dist-item').style.display !== 'none';
+        c.checked = vis ? allck.checked : false;
+      });
+      syncPicked();
+    };
     ov.querySelector('#cv-dist-none').onclick = () => { list.querySelectorAll('input[data-dv]').forEach(c => { c.checked = false; }); syncPicked(); };
     list.querySelectorAll('input[data-dv]').forEach(c => { c.onchange = syncPicked; });
     ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
@@ -859,9 +871,10 @@
       }
       ov.remove();
       renderHead(); renderFilterBar(); renderRows();
+      /* M1-112 toast 语义修正：全选=不筛（明确说明），部分勾选=只显示勾选的板件 */
       toast(checked.length && checked.length < items.length
-        ? '已按「' + label + '」勾选的 ' + checked.length + ' 种取值筛选'
-        : '已清除「' + label + '」筛选');
+        ? '已按「' + label + '」显示勾选的 ' + checked.length + ' 种取值（' + r.recs.filter(x => recMatchAll(x, r)).length + ' 块板）'
+        : '已选「' + label + '」全部 ' + items.length + ' 种取值 = 不筛选，显示全部 ' + shown.length + ' 块板');
     };
   }
 
