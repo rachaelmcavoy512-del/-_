@@ -57,10 +57,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   global.window.XLSX = global.XLSX;
   const orders = [
     { id: 1, order_no: 'M90-A', source: 'import', customer: '甲', address: '小区A', designer: '白强',
-      status: '排版中', due_date: '', remark: '', mat_ready: '', lock_trace: '', saw_done: 0, cnc_cut: 0,
+      status: '排版中', due_date: '', remark: '', mat_ready: '', lock_trace: JSON.stringify([{ act: 'lock', t: '2026-12-29 17:00', by: 'admin' }]), saw_done: 0, cnc_cut: 0,
       cut_stats: '', area_stats: '' },
     { id: 2, order_no: 'M90-B', source: 'import', customer: '乙', address: '小区B', designer: '',
-      status: '已出料单', due_date: '2026-12-28', remark: '', mat_ready: '', lock_trace: '', saw_done: 0, cnc_cut: 0,
+      status: '已出料单', due_date: '2026-12-28', remark: '', mat_ready: '', lock_trace: JSON.stringify([{ act: 'lock', t: '2026-12-29 17:00', by: 'admin' }]), saw_done: 0, cnc_cut: 0,
       cut_stats: '', area_stats: '' },
   ];
   const calls = [];
@@ -77,15 +77,19 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (p === '/api/health') return { ok: true, json: async () => ({ version: 'V2.0.0-M1-81' }) };
     if (p === '/api/settings/designer-roles') return { ok: true, json: async () => ({ roles: ['admin'], all: ['admin'] }) };
     if (p === '/api/settings/due-unlock-password') return { ok: true, json: async () => ({ configured: true }) };
-    if (p === '/api/orders' || p.indexOf('/api/orders?') === 0) return { ok: true, json: async () => ({ orders, statuses: ['排版中'], route_confirmed: [1] }) };
+    if (p === '/api/orders' || p.indexOf('/api/orders?') === 0) return { ok: true, json: async () => ({ orders, statuses: ['排版中'], route_confirmed: [1, 2] }) };
     if (p === '/api/orders/1/due-lock') {
       orders[0].due_date = body.due_date || '';
-      orders[0].lock_trace = JSON.stringify([{ act: 'due-lock', due: orders[0].due_date, by: 'admin', t: '2026-12-29 18:00:00' }]);
+      const t = JSON.parse(orders[0].lock_trace || '[]');
+      t.push({ act: 'due-lock', due: orders[0].due_date, by: 'admin', t: '2026-12-29 18:00:00' });
+      orders[0].lock_trace = JSON.stringify(t);   /* M1-111 mock 改追加：排版锁定留痕不被交期操作覆盖 */
       return { ok: true, json: async () => ({ ok: true, due_date: orders[0].due_date, lock_trace: JSON.parse(orders[0].lock_trace) }) };
     }
     if (p === '/api/orders/1/due-unlock') {
       if (body.password !== '123') return { ok: false, status: 403, json: async () => ({ error: '交期解锁密码不正确' }) };
-      orders[0].lock_trace = JSON.stringify([{ act: 'due-unlock', due: orders[0].due_date, by: 'admin', t: '2026-12-29 18:01:00' }]);
+      const t = JSON.parse(orders[0].lock_trace || '[]');
+      t.push({ act: 'due-unlock', due: orders[0].due_date, by: 'admin', t: '2026-12-29 18:01:00' });
+      orders[0].lock_trace = JSON.stringify(t);
       return { ok: true, json: async () => ({ ok: true, lock_trace: JSON.parse(orders[0].lock_trace) }) };
     }
     if (p === '/api/orders/dispatch') {

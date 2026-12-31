@@ -379,6 +379,16 @@
     const cs = parseJsonCached(o, 'cut_stats');   /* M1-88 缓存口径：不额外裸 JSON.parse */
     return !!(cs && +cs.cut > 0);
   }
+  /* M1-111 排版锁定状态：lock_trace 最后一条 lock=已一键锁定 / unlock=已解锁（默认未锁定）。
+     下发前置条件之一：没点过「🔒 一键锁定全部板件」不能下发。 */
+  function odNestLocked(o) {
+    const log = odLockLog(o);
+    for (let i = log.length - 1; i >= 0; i--) {
+      if (log[i].act === 'lock') return true;
+      if (log[i].act === 'unlock') return false;
+    }
+    return false;
+  }
   /* M1-74 订单列表独立「交期」列：逾期红底 / 2 天内橙底 / 已排蓝底 / 未设灰，表头可点排序 */
   function odDueInfo(o) {
     const d = (o && o.due_date) || '';
@@ -1966,32 +1976,54 @@
       });
       renderOverview(); renderPage();
     }
+    /* M1-111 下发即视为料已到：把该单缺的材质自动标记为已到（今天），走既有 PUT 接口 */
+    async function odAutoMatReady(o, lack) {
+      let cur = {};
+      try { cur = JSON.parse(o.mat_ready || '{}') || {}; } catch (e) { }
+      const t = new Date();
+      const today = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+      lack.forEach(m => { cur[m] = Object.assign({}, cur[m] || {}, { ready: 1, at: today }); });
+      const s = JSON.stringify(cur);
+      await api('/api/orders/' + o.id, { method: 'PUT', json: { mat_ready: s } });
+      o.mat_ready = s;
+      if (odListCache && odListCache.orders) {
+        const c = odListCache.orders.find(x => x.id === o.id);
+        if (c) c.mat_ready = s;
+      }
+    }
     function odDispatchDialog(list) {
-      /* M1-103 下发前合规过滤：状态不允许 / 未定线 / 缺料一律挡住并给出具体原因 */
+      /* M1-111 下发前合规过滤：状态不允许 / 已下发 / 未定线 / 排版未一键锁定一律挡住并给出具体原因；
+         缺料不再拦截——确认下发即视为料已到，自动把缺料材质标记为已到 */
       const picked = [], skipped = [];
       for (const o of list) {
         let reason = '';
         if (!odCanDispatch(o)) reason = '状态不允许（已开料/已打包/已发货等）';
         else if (odDispatched(o)) reason = '已下发车间（如需重发请先在台账撤回）';
-        else if (['已导入', '排版中'].includes(o.status) && !(routeConfirmed || []).includes(o.id)) reason = '尚未确认定产线';
-        else if (odLackMats(o).length) reason = '缺料：' + odLackMats(o).join('/');
+        else if (!(routeConfirmed || []).includes(o.id)) reason = '尚未确认定产线（先点「⚙️ 定产线」并确认）';
+        else if (!odNestLocked(o)) reason = '排版尚未一键锁定（去排版页点「🔒 一键锁定全部板件」）';
         if (reason) skipped.push({ o: o, reason: reason }); else picked.push(o);
       }
       if (!picked.length) {
         toast('所选订单没有符合下发条件的' + (skipped.length && skipped[0].reason ? '（' + skipped[0].reason + '）' : ''), 1);
         return;
       }
+      const lacks = {};
+      picked.forEach(o => { const l = odLackMats(o); if (l.length) lacks[o.id] = l; });
+      const autoN = Object.keys(lacks).length;
       const dlg = document.createElement('div');
       dlg.className = 'modal-mask';
       dlg.innerHTML = '<div class="modal" style="min-width:520px"><h3>📤 下发车间确认</h3>' +
         '<p class="hint">即将下发 <b>' + picked.length + '</b> 单' + (skipped.length ? '，已自动跳过 <b>' + skipped.length + '</b> 单不合规订单' : '') +
         '，系统会记录<b>下发时间、操作人、下发前状态</b>；点错可在「下发台账」一键撤回，撤回无需密码但会留痕。</p>' +
+        '<p class="hint" style="background:#fff7e6;border:1px solid #ffd591;border-radius:6px;padding:6px 10px;color:#ad4e00">点击「确认下发车间」即视为<b>缺料已到</b>：系统会自动把缺料材质标记为已到（今天），无需再去「📊 材质到位总表」手动更新' +
+        (autoN ? '——本次涉及 ' + autoN + ' 单：' + picked.filter(o => lacks[o.id]).map(o => esc(o.order_no) + '（缺 ' + esc(lacks[o.id].join('/')) + '）').join('、') : '，本次所选订单无缺料') + '。</p>' +
         (skipped.length ? '<p class="hint" style="color:#d4380d">跳过明细：' +
           skipped.slice(0, 8).map(x => esc(x.o.order_no) + '（' + esc(x.reason) + '）').join('、') +
           (skipped.length > 8 ? ' 等 ' + skipped.length + ' 单' : '') + '</p>' : '') +
-        '<div style="max-height:260px;overflow:auto"><table class="tbl"><thead><tr><th>订单号</th><th>地址</th><th>交期</th><th>当前状态</th></tr></thead><tbody>' +
+        '<div style="max-height:260px;overflow:auto"><table class="tbl"><thead><tr><th>订单号</th><th>地址</th><th>交期</th><th>当前状态</th><th>缺料(将自动标记已到)</th></tr></thead><tbody>' +
         picked.map(o => '<tr><td><b>' + esc(o.order_no) + '</b></td><td title="' + esc(o.address) + '">' + esc(o.address) + '</td>' +
-          '<td>' + esc(o.due_date || '—') + '</td><td>' + esc(o.status) + '</td></tr>').join('') +
+          '<td>' + esc(o.due_date || '—') + '</td><td>' + esc(o.status) + '</td>' +
+          '<td>' + (lacks[o.id] ? esc(lacks[o.id].join('/')) : '<span class="hint">—</span>') + '</td></tr>').join('') +
         '</tbody></table></div><p class="err" id="od-dsp-err"></p>' +
         '<div class="mfoot"><button class="btn" id="od-dsp-no">取消</button><button class="btn primary" id="od-dsp-ok">确认下发车间</button></div></div>';
       document.body.appendChild(dlg);
@@ -2000,11 +2032,16 @@
         const btn = dlg.querySelector('#od-dsp-ok');
         btn.disabled = true; btn.textContent = '⏳ 下发中…';
         try {
+          /* M1-111 先把缺料材质自动标记为已到，再下发（任一失败则中止并显示原因） */
+          for (const o of picked) {
+            if (lacks[o.id] && lacks[o.id].length) await odAutoMatReady(o, lacks[o.id]);
+          }
           const d = await api('/api/orders/dispatch', { method: 'POST', json: { ids: picked.map(o => o.id) } });
           dlg.remove();
           odApplyDispatchResult(d);
           const fail = (d.results || []).filter(r => !r.ok).length;
-          toast('✅ 已下发 ' + d.okCount + ' 单到车间' + (fail ? '，' + fail + ' 单跳过（状态不允许）' : '') + '；交接时间已记入下发台账');
+          toast('✅ 已下发 ' + d.okCount + ' 单到车间' + (fail ? '，' + fail + ' 单跳过（状态不允许）' : '')
+            + (autoN ? '；缺料已自动标记为已到' : '') + '；交接时间已记入下发台账');
         } catch (e) { dlg.querySelector('#od-dsp-err').textContent = e.message; btn.disabled = false; btn.textContent = '确认下发车间'; }
       };
     }

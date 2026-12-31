@@ -21,7 +21,8 @@ const order = {
   id: 99, order_no: '261230-105', source: 'import', customer: '测试客户', address: '测试小区',
   designer: '', status: '排版中', due_date: '', remark: '',
   mat_ready: JSON.stringify({ '混油': { ready: 1, at: '' } }),
-  lock_trace: '', saw_done: 0, cnc_cut: 0, cut_stats: '', area_stats: '',
+  lock_trace: JSON.stringify([{ act: 'lock', t: '2026-12-31 09:00', by: 'tester' }]),   /* M1-111 下发前置：排版已一键锁定 */
+  saw_done: 0, cnc_cut: 0, cut_stats: '', area_stats: '',
 };
 const proj = {
   params: { kerf: 4.5, minRemnant: 100, rotatable: true, grouping: 'material', grainCluster: true, sheetGrain: 'long', trim: 5, lockFill: true },

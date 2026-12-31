@@ -36,7 +36,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     orders.push({ id: i, order_no: 'BP-' + i, source: 'import', customer: '客户' + i, address: '小区' + i,
       designer: '', status: i === 12 ? '已导入' : '已出料单', due_date: '', remark: '',
       mat_ready: i === 11 ? JSON.stringify({ '木皮': { ready: 0, at: '' } }) : JSON.stringify({ '混油': { ready: 1, at: '' } }),
-      lock_trace: i === 10 ? JSON.stringify([{ act: 'dispatch', t: '2026-12-30 10:00', by: 'admin' }]) : '',
+      lock_trace: i === 10 ? JSON.stringify([{ act: 'dispatch', t: '2026-12-30 10:00', by: 'admin' }]) : (i <= 11 ? JSON.stringify([{ act: 'lock', t: '2026-12-30 09:00', by: 'admin' }]) : ''),
       saw_done: 0, cnc_cut: 0, cut_stats: '', area_stats: '' });
   }
   const calls = [];
@@ -84,17 +84,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(document.getElementById('od-sel-bar').textContent.includes('12'),
     '切换快捷筛选后已选集合不丢失');
 
-  /* 4. 批量下发合规过滤：12 单里 10 已下发、11 缺料、12 已导入未定线 → 实际只下发 9 单 */
+  /* 4. 批量下发合规过滤（M1-111 口径）：12 单里 10 已下发、12 未定线 → 实际下发 10 单（11 缺料随下发自动到位） */
   document.getElementById('od-dispatch-batch').click();
   await sleep(60);
   const dlg = document.querySelector('.modal-mask');
-  ok(!!dlg && dlg.textContent.includes('已自动跳过') && dlg.textContent.includes('缺料') && dlg.textContent.includes('尚未确认定产线') && dlg.textContent.includes('已下发车间'),
-    '下发前自动过滤不合规单并列出具体跳过原因');
+  ok(!!dlg && dlg.textContent.includes('已自动跳过') && dlg.textContent.includes('尚未确认定产线') && dlg.textContent.includes('已下发车间'),
+    '下发前自动过滤不合规单并列出具体跳过原因（未定线/已下发）');
+  ok(!!dlg && dlg.textContent.includes('缺料已到'), '缺料不再拦截：弹窗说明下发即视为缺料已到');
   dlg.querySelector('#od-dsp-ok').click();
   await sleep(80);
   const dispatch = calls.filter(c => c.p === '/api/orders/dispatch').pop();
-  ok(dispatch && dispatch.body.ids.join(',') === '1,2,3,4,5,6,7,8,9',
-    '确认后仅下发 9 单合规订单（缺料/已下发/未定线均被挡住）');
+  ok(dispatch && dispatch.body.ids.join(',') === '1,2,3,4,5,6,7,8,9,11',
+    '确认后仅下发 10 单合规订单（已下发/未定线被挡，缺料单随下发自动到位）');
   ok(errors.length === 0, '全过程零报错：' + (errors.join(' | ') || '无'));
 
   console.log('\n=== 结果：' + pass.length + ' 过 / ' + fail.length + ' 挂 ===');
