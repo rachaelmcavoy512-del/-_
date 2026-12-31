@@ -1190,6 +1190,13 @@ route('POST', '/api/orders/:id/route-apply', { bodyLimit: 64 * 1024 * 1024 }, as
   const db = DB.get();
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(p.id, 10));
   if (!o) return json(res, 404, { error: '订单不存在' });
+  /* M1-110 已开料闸门：电子锯/雕刻机已完成或已有大板标记开料的订单，禁止重新定线（防覆盖已开记录） */
+  let cutN110 = 0;
+  try { const cs = o.cut_stats ? JSON.parse(o.cut_stats) : null; if (cs && cs.cut) cutN110 = +cs.cut || 0; } catch (e) { }
+  if (o.saw_done || o.cnc_cut || cutN110 > 0) {
+    const why = [o.saw_done ? '电子锯已完成' : '', o.cnc_cut ? '雕刻机已开料' : '', cutN110 > 0 ? '已开 ' + cutN110 + ' 张大板' : ''].filter(Boolean).join('、');
+    return json(res, 403, { error: '该订单已开料（' + why + '），禁止重新定线——防止已开板件与新版清单对不上、重复开料。确需调整：先在订单管理把对应完成标记取消（每步留痕），再重新定线。', code: 'CUT_LOCKED' });
+  }
   const files = body && Array.isArray(body.files) ? body.files : [];
   if (!files.length || files.length > 10)
     return json(res, 400, { error: '附件数量不对（收到 ' + files.length + ' 份，应为 1~10 份）' });

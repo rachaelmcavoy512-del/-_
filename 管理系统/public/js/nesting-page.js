@@ -10,6 +10,18 @@
   let active = false;        // 页面是否激活（键盘快捷键守卫）
   let orderId = null;
   let order = null;          // {id, order_no, source, status, customer, ...}
+  /* M1-110 已开料闸门信息：电子锯/雕刻机已完成或已有大板标记开料（防覆盖已开记录、重复开料） */
+  function cutLockedInfo() {
+    if (!order) return [];
+    let cs = null;
+    try { cs = order.cut_stats ? JSON.parse(order.cut_stats) : null; } catch (e) { }
+    const n = cs && +cs.cut > 0 ? +cs.cut : 0;
+    const parts = [];
+    if (order.saw_done) parts.push('电子锯已完成');
+    if (order.cnc_cut) parts.push('雕刻机已开料');
+    if (n > 0) parts.push('已开 ' + n + ' 张大板');
+    return parts;
+  }
   let hadProject = false;    // 打开时云端是否已有项目
   let cloudVersion = 0;
   let dirty = false;
@@ -443,7 +455,14 @@
       const d = await api('/api/orders/' + orderId + '/project', { method: 'PUT', json: { json: JSON.stringify(state) } });
       cloudVersion = d.version; setCloud('saved', d.version);
       // 服务端按开料记录联动了状态（生产中/开料完成）→ 同步本地，页头显示保持一致
-      if (order && d.status && d.status !== order.status) order.status = d.status;
+      if (order && d.status && d.status !== order.status) {
+        /* M1-110 重新排版把已完成状态拉回时强提醒：防师傅忘点完成导致重复开料 */
+        const ci = cutLockedInfo();
+        if (['生产中', '开料完成'].includes(order.status) && ['排版中', '已出料单'].includes(d.status) && ci.length) {
+          toast('⚠ 本单已开料（' + ci.join('、') + '），重新排版已把订单状态退回「' + d.status + '」——请与车间确认确实要重开，避免同一批料重复开', 1);
+        }
+        order.status = d.status;
+      }
       // 首次保存且订单还在「已导入」→ 自动流转到「排版中」
       if (!hadProject && order && order.status === '已导入') {
         try { await api('/api/orders/' + orderId + '/status', { method: 'POST', json: { status: '排版中' } }); order.status = '排版中'; } catch (e) { /* 状态流转失败不阻塞 */ }
@@ -607,6 +626,11 @@
 
   /* ---------------- 导入解析（同单机版） ---------------- */
   function importWorkbook(wb, confirmOverwrite) {
+    /* M1-110 已开料提醒：师傅忘点完成时重复导入会让已开记录对不上——醒目反悔机会（不拦死，确认可继续） */
+    const ci = cutLockedInfo();
+    if (ci.length && !confirm('⚠ 本单已开料（' + ci.join('、') + '）。\n重新导入清单会让「已开记录」与新版排版对不上——开料师傅忘记点完成时的补救操作才需要继续。\n确认要重新导入吗？')) {
+      toast('已取消导入——如需恢复完成标记请在订单管理重新标记'); return;
+    }
     try {
       const parsed = Importer.parseWorkbook(wb);
       if (!parsed.ok) { toast('导入失败：' + parsed.error); return; }
@@ -2512,6 +2536,9 @@
     // 导出豪德 SAW 包：本机下载 + 自动归档到订单（云端存档 + exports 表）
     $('npBtnSaw').onclick = function () {
       if (!state.groups.some(g => (g.sheets || []).length)) { toast('还没有排版结果'); return; }
+      /* M1-110 已开料提醒：防止师傅忘点完成导致同一份料重复开——给出醒目反悔机会 */
+      const ci = cutLockedInfo();
+      if (ci.length && !confirm('⚠ 本单已开料（' + ci.join('、') + '）。\n重新导出 SAW 交给锯台可能造成同一批料重复开料。\n确认要继续导出吗？（若只是补打/重导同一份排版可继续）')) return;
       if (typeof JSZip === 'undefined') { toast('缺少打包组件'); return; }
       const batch = (state.orderName || order.order_no || '批次').slice(0, 40);
       const opts = { batchName: batch, kerf: state.params.kerf, trim: state.params.trim, fileName: batch + '.SAW' };

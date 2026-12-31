@@ -134,6 +134,7 @@ input, select, button { font-family: inherit; font-size: 14px; }
 .od-route-done { color: #1a7f37; background: #eaf8ee; padding: 0 5px; border-radius: 3px; font-weight: 500; }
 .od-route-wait { color: #b45309; background: #fff7e6; padding: 0 5px; border-radius: 3px; font-weight: 500; }
 .od-manual-tag { color: #c2410c; background: #fff3e6; border: 1px solid #ffd8a8; padding: 0 5px; border-radius: 3px; font-weight: 600; }
+.od-route-locked { color: #8c8c8c; background: #f5f5f5; border: 1px solid #e0e0e0; padding: 0 5px; border-radius: 3px; }
 /* M1-109 定产线恢复提示 + 醒目批量改判条 */
 .cv-route-state { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; margin:6px 0 8px;
   border:1px solid #b7d8ff; background:#eff7ff; border-radius:8px; font-size:13px; color:#1b4f91; }

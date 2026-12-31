@@ -372,6 +372,13 @@
     for (let i = log.length - 1; i >= 0; i--) if (log[i] && log[i].act === 'route-manual') return Math.max(0, parseInt(log[i].n, 10) || 0);
     return 0;
   }
+  /* M1-110 已开料闸门：电子锯/雕刻机已完成或已有大板标记开料 → 禁止重新定产线（服务端 route-apply 同样硬拦） */
+  function odCutLocked(o) {
+    if (!o) return false;
+    if (o.saw_done || o.cnc_cut) return true;
+    const cs = parseJsonCached(o, 'cut_stats');   /* M1-88 缓存口径：不额外裸 JSON.parse */
+    return !!(cs && +cs.cut > 0);
+  }
   /* M1-74 订单列表独立「交期」列：逾期红底 / 2 天内橙底 / 已排蓝底 / 未设灰，表头可点排序 */
   function odDueInfo(o) {
     const d = (o && o.due_date) || '';
@@ -1809,7 +1816,9 @@
           '<td>' + lineCell(o) + '</td>' +
           '<td>' + areaCell(o) + '</td>' +
           '<td>' + fmtTime(o.status_at) + '</td>' +
-          '<td class="od-ops-cell"><a class="lnk" data-act="route" title="读取本单原始清单，调整电子锯/雕刻机去向后确认定线">⚙️ 定产线</a>' +
+          '<td class="od-ops-cell">' + (odCutLocked(o)
+            ? '<a class="lnk od-route-locked" data-act="routelock" title="该单已开料，重新定线会使已开板件与新版清单对不上；确需调整请先取消对应完成标记（每步留痕）">🔒 已开料禁改</a>'
+            : '<a class="lnk" data-act="route" title="读取本单原始清单，调整电子锯/雕刻机去向后确认定线">⚙️ 定产线</a>') +
             (canDetail ? '<a class="lnk" data-act="open">详情</a>' : '') +
             (odCanDispatch(o) ? '<a class="lnk od-dsp-lnk" data-act="dispatch" title="下发车间并记交接时间">📤 下发</a>' : '') +
             (odCanUndoDispatch(o) ? '<a class="lnk od-undo-lnk" data-act="dispatchundo" title="撤回下发（无需密码，自动留痕）">↺ 撤回</a>' : '') +
@@ -1823,6 +1832,15 @@
       });
       tb.querySelectorAll('a[data-act=open]').forEach(a => {
         a.onclick = () => showPage('orderDetail', parseInt(a.closest('tr').getAttribute('data-id'), 10));
+      });
+      tb.querySelectorAll('a[data-act=routelock]').forEach(a => {
+        a.onclick = () => {
+          const o = orders.find(x => x.id === parseInt(a.closest('tr').getAttribute('data-id'), 10));
+          const why = [];
+          if (o && o.saw_done) why.push('电子锯已完成');
+          if (o && o.cnc_cut) why.push('雕刻机已开料');
+          toast('该单已开料（' + (why.join('、') || '已有大板标记已开') + '），禁止重新定线——防止已开板件与新版清单对不上、重复开料。确需调整：先取消对应完成标记（每步留痕），再重新定线。', 1);
+        };
       });
       tb.querySelectorAll('a[data-act=route]').forEach(a => {
         /* M1-82 修复：回调必须整页重进订单管理，不能直接调订单页局部 renderPage——
@@ -2934,7 +2952,10 @@
     const fromParent = document.getElementById('it-from-parent');
     if (fromParent) fromParent.onclick = () => importPanelsDialog(id, o.parent_order_id || 0, () => renderOrderDetail(main, id));
     const routeBtn = document.getElementById('dt-route');
-    if (routeBtn) routeBtn.onclick = () => openOrderRoute(id, () => showPage('orderDetail', id));
+    if (routeBtn) routeBtn.onclick = () => {
+      if (odCutLocked(d.order)) { toast('该单已开料，禁止重新定线——防止已开板件与新版清单对不上、重复开料。确需调整：先取消对应完成标记（每步留痕），再重新定线。', 1); return; }
+      openOrderRoute(id, () => showPage('orderDetail', id));
+    };
     /* M1-99 留痕时间线默认收起，点按钮展开/收起 */
     const trFold = document.getElementById('dt-trace-fold');
     if (trFold) trFold.onclick = () => {
