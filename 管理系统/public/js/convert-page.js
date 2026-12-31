@@ -812,7 +812,7 @@
       '<h3 style="margin:0;flex:1">板件筛选</h3>' +
       '<span class="hint" style="font-size:12px">' + esc(label) + ' · 共 ' + items.length + ' 种（' + shown.length + ' 块板）</span>' +
       '<a class="lnk" id="cv-dist-x" style="font-size:17px;color:#999;line-height:1">✕</a></div>' +
-      '<input id="cv-dist-kw" placeholder="🔍 搜索（如：木皮）→ 点全选 = 只选匹配的取值" style="box-sizing:border-box;margin-bottom:6px">' +
+      '<input id="cv-dist-kw" placeholder="🔍 搜索（如：木皮）——不匹配的取值会自动取消勾选，确认=只显示勾选的" style="box-sizing:border-box;margin-bottom:6px">' +
       '<label class="cv-dist-allrow"><input type="checkbox" id="cv-dist-allck"' + (picked.size === items.length ? ' checked' : '') + '> 全选<span class="hint" style="font-weight:normal">（只作用于当前搜索结果）</span>' +
       '<span style="flex:1"></span><span class="hint" id="cv-dist-picked"></span>' +
       '<button class="btn sm" id="cv-dist-none" style="padding:1px 8px">清空</button></label>' +
@@ -842,7 +842,12 @@
     syncPicked();
     kwInp.oninput = () => {
       const q = kwInp.value.trim().toLowerCase();
-      list.querySelectorAll('.cv-dist-item').forEach(el => { el.style.display = !q || el.getAttribute('data-dv').toLowerCase().includes(q) ? '' : 'none'; });
+      list.querySelectorAll('.cv-dist-item').forEach(el => {
+        const match = !q || el.getAttribute('data-dv').toLowerCase().includes(q);
+        el.style.display = match ? '' : 'none';
+        /* M1-112b 搜索=缩小选择范围：不匹配的取值自动取消勾选（否则确认时又把全部勾回去=不筛） */
+        if (!match) el.querySelector('input[data-dv]').checked = false;
+      });
       syncPicked();
     };
     allck.onchange = () => {
@@ -871,10 +876,12 @@
       }
       ov.remove();
       renderHead(); renderFilterBar(); renderRows();
-      /* M1-112 toast 语义修正：全选=不筛（明确说明），部分勾选=只显示勾选的板件 */
-      toast(checked.length && checked.length < items.length
-        ? '已按「' + label + '」显示勾选的 ' + checked.length + ' 种取值（' + r.recs.filter(x => recMatchAll(x, r)).length + ' 块板）'
-        : '已选「' + label + '」全部 ' + items.length + ' 种取值 = 不筛选，显示全部 ' + shown.length + ' 块板');
+      /* M1-112/112b toast 语义：全选=不筛（明确说明）、空勾选=不筛（明确说明）、部分勾选=只显示勾选的板件 */
+      toast(checked.length === 0
+        ? '未勾选任何取值 = 不筛选（显示全部 ' + shown.length + ' 块板）'
+        : checked.length < items.length
+          ? '已按「' + label + '」显示勾选的 ' + checked.length + ' 种取值（' + r.recs.filter(x => recMatchAll(x, r)).length + ' 块板）'
+          : '已选「' + label + '」全部 ' + items.length + ' 种取值 = 不筛选，显示全部 ' + shown.length + ' 块板');
     };
   }
 

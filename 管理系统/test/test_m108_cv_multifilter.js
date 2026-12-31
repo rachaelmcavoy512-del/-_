@@ -162,6 +162,24 @@ const CSV = [
   await sleep(20);
   const veExpect2 = base.recs.filter(x => String(x.std['颜色'] || '').trim() === 'VECO705').length;
   ok(rows() === veExpect2, '搜「VECO」→ 全选 → 确认 = 只显示 VECO705 的板件（' + veExpect2 + ' 块）');
+
+  /* M1-112b 用户实际路径：弹窗默认全勾 → 搜索「麦烫」→ 不匹配项自动取消勾选 → 直接确认 = 只显示匹配板件 */
+  mainEl.querySelector('#cv-thead button[data-cvfilter="颜色"]').click();
+  document.getElementById('cv-distov').querySelector('#cv-dist-reset').click();   /* 先清掉上一步的 VECO705 条件，回到未筛选 */
+  await sleep(20);
+  mainEl.querySelector('#cv-thead button[data-cvfilter="颜色"]').click();
+  const ovA = document.getElementById('cv-distov');
+  ok(ovA.querySelectorAll('input[data-dv]:checked').length === colors.size, '弹窗默认全勾（未筛选状态）');
+  ovA.querySelector('#cv-dist-kw').value = '麦烫';
+  ovA.querySelector('#cv-dist-kw').dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await sleep(20);
+  const checkedAfter = [...ovA.querySelectorAll('input[data-dv]:checked')].map(c => c.getAttribute('data-dv'));
+  ok(checkedAfter.join(',') === '麦烫系列',
+    '搜索「麦烫」后不匹配的取值自动取消勾选，只剩：' + checkedAfter.join('/'));
+  ovA.querySelector('#cv-dist-ok').click();
+  await sleep(20);
+  const mtExpect = base.recs.filter(x => String(x.std['颜色'] || '').trim() === '麦烫系列').length;
+  ok(rows() === mtExpect && mtExpect > 0, '搜索后直接确认 = 只显示「麦烫系列」板件（' + mtExpect + ' 块），不再变成不筛选');
   ok(!!ov.querySelector('#cv-dist-allck') && !!ov.querySelector('#cv-dist-reset'),
     '弹窗含全选复选框与「↺ 取消筛选」按钮');
   setSel(ov.querySelector('#cv-dist-kw'), '');
