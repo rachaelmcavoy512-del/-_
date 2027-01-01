@@ -88,8 +88,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   main.querySelector('#at-tbl tr[data-id]').click();
   await sleep(50);
   ok(!!main.querySelector('#at-prod') && !!main.querySelector('#at-quote') && !!main.querySelector('#at-pack')
-    && main.textContent.includes('⬇️ 下载'),
-    '点订单行直接出生成/一键打包按钮与报价单/生产单下载链接');
+    && main.textContent.includes('🏦 财务 / 📦 仓库 · 终版文件下载'),
+    '点订单行直接出生成/一键打包按钮与财务/仓库醒目终版文件下载区');
   main.querySelector('#at-q').value = 'M94-UI 状态怎么样';
   main.querySelector('#at-ask').click();
   await sleep(60);

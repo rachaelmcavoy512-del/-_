@@ -216,13 +216,21 @@
       '　交期：' + esc(st.due_date || '未设') + (st.due_date ? (st.due_locked ? '（已锁）' : '（未锁）') : '') +
       '　打包：' + st.bundles + ' 捆</p>' +
       '<p>' + f(st.csv_src, '原始清单') + '　' + f(st.project, '排版' + (st.project ? ' v' + st.project.version : '')) +
-      '　' + f(st.quote_file, '报价单' + (st.quote_file ? ' <a href="/api/files/' + st.quote_file.id + '">⬇️ 下载</a>' : '')) +
-      '　' + f(st.prod_file, '生产加工单' + (st.prod_file ? ' <a href="/api/files/' + st.prod_file.id + '">⬇️ 下载</a>' : '')) + '</p>' +
-      (st._partial ? '<p class="hint">⏳ 正在补全状态与下载链接…</p>' : (st.issues.length ? '<p class="hint" style="color:#b26a00">⚠️ 待补：' + esc(st.issues.join('、')) + '</p>' : '')) +
+      '　' + f(st.quote_file, '报价单') + '　' + f(st.prod_file, '生产加工单') + '</p>' +
+      (st._partial ? '<p class="hint">⏳ 正在补全状态…</p>' : (st.issues.length ? '<p class="hint" style="color:#b26a00">⚠️ 待补：' + esc(st.issues.join('、')) + '</p>' : '')) +
       (st.csv_stale ? '<p class="hint" style="color:#b26a00">⚠️ 原始清单比报价单新，建议重新生成</p>' : '') +
-      '<p class="hint">📝 终版报价单 ' + (st.final_quote_n || 0) + ' 份　🔩 五金清单 ' + (st.hardware_n || 0) + ' 份' +
-      '<button class="btn sm" id="at-manual" style="margin-left:8px">📎 上传/查看历史</button>' +
-      (st.merged_file ? '　📊 <a href="/api/files/' + st.merged_file.id + '">⬇️ 合并生产单</a>' : '') + '</p>' +
+      /* 财务 / 仓库专用醒目下载区：直达最新终版报价单与五金清单 */
+      '<div style="margin:10px 0;padding:12px 14px;border:2px solid #2f6fed;border-radius:10px;background:#f0f6ff">' +
+      '<b style="font-size:15px;color:#1a4ea8">🏦 财务 / 📦 仓库 · 终版文件下载</b>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px">' +
+      (st.final_quote_file
+        ? '<a class="btn primary" style="font-size:14px;padding:8px 14px;text-decoration:none;display:inline-block" href="/api/files/' + st.final_quote_file.id + '">💰 下载终版报价单（' + st.final_quote_n + ' 份·最新）</a>'
+        : '<button class="btn" id="at-up-fq">💰 终版报价单：未上传（点此上传）</button>') +
+      (st.hardware_file
+        ? '<a class="btn primary" style="font-size:14px;padding:8px 14px;text-decoration:none;display:inline-block" href="/api/files/' + st.hardware_file.id + '">🔩 下载五金清单（' + st.hardware_n + ' 份·最新）</a>'
+        : '<button class="btn" id="at-up-hw">🔩 五金清单：未上传（点此上传）</button>') +
+      '<button class="btn sm" id="at-manual">📎 全部历史 / 上传</button>' +
+      '</div></div>' +
       '<div class="toolbar">' +
       '<button id="at-prod" class="btn" ' + (st.csv_src ? '' : 'disabled') + '>🏭 ' + (st.prod_file ? '重新生成生产加工单' : '生成生产加工单') + '</button>' +
       '<button id="at-merge" class="btn" ' + (st.prod_file ? '' : 'disabled') + '>📊 生成合并生产单</button>' +
@@ -232,11 +240,14 @@
       '<div id="at-prod-list"><b>产物历史</b><div id="at-plist" class="hint">加载中…</div></div>' +
       '</div>';
     const bp = $('at-prod'), bq = $('at-quote'), bk = $('at-pack'), bm = $('at-merge'), bman = $('at-manual');
+    const bfq = $('at-up-fq'), bhw = $('at-up-hw');
     if (bp) bp.onclick = function () { doConvert('prod', seq); };
     if (bq) bq.onclick = function () { doConvert('quote', seq); };
     if (bk) bk.onclick = function () { doBundle(seq); };
     if (bm) bm.onclick = function () { doMerge(seq); };
     if (bman) bman.onclick = function () { openManualDialog(st.id, seq); };
+    if (bfq) bfq.onclick = function () { openManualDialog(st.id, seq); };
+    if (bhw) bhw.onclick = function () { openManualDialog(st.id, seq); };
     loadProducts(st.id, seq);
   }
 
@@ -247,7 +258,7 @@
     try {
       const d = await api('/api/aitools/convert', { method: 'POST', json: { order_id: st.id, tool: tool } });
       if (seq !== atSeq || !active || !$('at-msg')) return;
-      $('at-msg').innerHTML = '<p style="color:#0a7d32">✅ 已生成 <b>' + esc(d.file_name) + '</b>（' + d.rows + ' 板件，对账通过）　<a href="/api/files/' + d.file_id + '">⬇️ 下载</a></p>';
+      $('at-msg').innerHTML = '<p style="color:#0a7d32">✅ 已生成 <b>' + esc(d.file_name) + '</b>（' + d.rows + ' 板件，对账通过），已在下方「产物历史」中列出</p>';
       toast('生成完成：' + d.file_name);
       await refreshStatus(st.order_no, seq);
     } catch (e) {
@@ -278,6 +289,7 @@
       const items = [];
       if (s.prod_file) items.push(s.prod_file);
       if (s.quote_file) items.push(s.quote_file);
+      if (s.merged_file) items.push(s.merged_file);   /* M1-98 合并生产单一并打包 */
       if (s.csv_src) items.push(s.csv_src);
       if (!items.length) throw new Error('没有可打包的文件');
       if (!window.JSZip) throw new Error('打包组件未加载，请刷新页面');
@@ -311,7 +323,7 @@
       const d = await api('/api/aitools/merge-prod', { method: 'POST', json: { order_id: st.id } });
       if (seq !== atSeq || !active || !$('at-msg')) return;
       $('at-msg').innerHTML = '<p style="color:#0a7d32">✅ 已生成 <b>' + esc(d.file_name) + '</b>（' +
-        d.rows_before + ' 行 → ' + d.rows_after + ' 行，数量/面积守恒）　<a href="/api/files/' + d.file_id + '">⬇️ 下载</a></p>';
+        d.rows_before + ' 行 → ' + d.rows_after + ' 行，数量/面积守恒），已在下方「产物历史」中列出</p>';
       toast('合并生产单已生成：' + d.rows_before + '→' + d.rows_after + ' 行');
       await refreshStatus(st.order_no, seq);
     } catch (e) {

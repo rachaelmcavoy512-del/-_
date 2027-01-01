@@ -25,7 +25,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const idx = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const ver = (idx.match(/FMS_FE_VERSION = '(200m\d+)'/) || [])[1] || '';
 
-  ok(parseInt(ver.split('m')[1], 10) >= 169, '前端版本 ' + ver + ' 防缓存');
+  ok(parseInt(ver.split('m')[1], 10) >= 192, '前端版本 ' + ver + ' 防缓存');
   ok(mergeSrc.includes("MAX_FULL = 4") && mergeSrc.includes("re.sub(r'\\d{4}$'")
     && mergeSrc.includes("vals[0] + '…' + vals[-1]") && mergeSrc.includes("number_format = '@'"),
     '合并逻辑：去末尾4位位置码、≤4全拼≥5首末省略、条码保文本');
@@ -37,6 +37,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     && atSrc.includes('bindTableDrop') && atSrc.includes('classifyFile')
     && atSrc.includes('📎 上传') && atSrc.includes('clearTableDrop'),
     '前端：合并按钮与生成生产加工单并排 + 订单行拖放多文件自动分流 + 切页清理');
+  ok(apiSrc.includes("kind IN ('quote','merged_prod')")
+    && !atSrc.includes("f(st.quote_file, '报价单' + (st.quote_file ? ' <a href=")
+    && !atSrc.includes("'　📊 <a href=\"/api/files/' + st.merged_file.id")
+    && atSrc.includes('🏦 财务 / 📦 仓库 · 终版文件下载')
+    && atSrc.includes('if (s.merged_file) items.push(s.merged_file);'),
+    'M1-98 界面收口：产物历史含合并单 + 删散下载链接 + 财务/仓库醒目下载区 + 一键打包含合并单');
   ok(!dbSrc.includes('CREATE TABLE IF NOT EXISTS ai_') && !apiSrc.includes('ALTER TABLE orders ADD COLUMN'),
     '零新表/新列：手工文件仅用 order_files 新 kind');
 
@@ -114,8 +120,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       '历史 3 份全保留、旧版本 v1 未被覆盖，可按类型过滤');
     const st = await req('GET', '/api/aitools/orders/' + oid + '/status', null, cookie);
     ok(st.status === 200 && st.json.status.final_quote_n === 2 && st.json.status.hardware_n === 1
-      && st.json.status.merged_file && st.json.status.merged_file.id === mr.json.file_id,
-      '状态聚合含两类份数与合并生产单链接');
+      && st.json.status.merged_file && st.json.status.merged_file.id === mr.json.file_id
+      && st.json.status.final_quote_file && st.json.status.hardware_file,
+      '状态聚合含两类份数/最新下载文件与合并生产单');
+    const prods = await req('GET', '/api/aitools/orders/' + oid + '/products', null, cookie);
+    ok(prods.json.products.length === 2
+      && prods.json.products.some(f => f.id === mr.json.file_id)
+      && prods.json.products[0].id === mr.json.file_id,
+      '产物历史含合并生产单（生产加工单+合并生产单，最新排在首行）');
     const badKind = await req('POST', '/api/aitools/orders/' + oid + '/manual-files?name=a.xlsx&kind=evil',
       Buffer.from('x'), cookie, { 'Content-Type': 'application/octet-stream' });
     ok(badKind.status === 400, 'kind 白名单拦截非法类型');

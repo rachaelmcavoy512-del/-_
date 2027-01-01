@@ -1814,10 +1814,10 @@ route('GET', '/api/aitools/orders', {}, async (req, res, p, body, sess, url) => 
   const list = db.prepare(sql).all(...args);
   json(res, 200, { orders: list });
 });
-/* 某订单的转换产物列表（kind=quote 附件） */
+/* 某订单的生成产物列表（报价单/生产加工单/合并生产单，统一走产物历史下载） */
 route('GET', '/api/aitools/orders/:id/products', {}, async (req, res, p) => {
   const db = DB.get();
-  const list = db.prepare("SELECT id, orig_name, size, version, uploaded_by, uploaded_at FROM order_files WHERE order_id = ? AND kind = 'quote' ORDER BY id DESC").all(parseInt(p.id, 10));
+  const list = db.prepare("SELECT id, orig_name, size, version, uploaded_by, uploaded_at FROM order_files WHERE order_id = ? AND kind IN ('quote','merged_prod') ORDER BY id DESC").all(parseInt(p.id, 10));
   json(res, 200, { products: list });
 });
 /* 执行转换：tool = prod 生产加工单 | quote 报价单 */
@@ -2033,8 +2033,10 @@ function atOrderStatus(db, o) {
   const quoteFile = quotes.find(f => /报价/.test(f.orig_name)) || null;
   const prodFile = quotes.find(f => /生产加工单|生产单/.test(f.orig_name)) || null;
   const mergedFile = files.find(f => f.kind === 'merged_prod') || null;
-  const finalQuoteN = files.filter(f => f.kind === 'final_quote').length;
-  const hardwareN = files.filter(f => f.kind === 'hardware').length;
+  const finalQuotes = files.filter(f => f.kind === 'final_quote');
+  const hardwares = files.filter(f => f.kind === 'hardware');
+  const finalQuoteN = finalQuotes.length;
+  const hardwareN = hardwares.length;
   const proj = db.prepare('SELECT version, saved_at, saved_by FROM projects WHERE order_id = ? ORDER BY version DESC LIMIT 1').get(o.id) || null;
   const bundles = db.prepare('SELECT COUNT(*) AS n FROM pack_bundles WHERE order_id = ?').get(o.id).n;
   const panelN = db.prepare('SELECT COUNT(*) AS n FROM pack_panels WHERE order_id = ?').get(o.id).n;
@@ -2068,6 +2070,8 @@ function atOrderStatus(db, o) {
     prod_file: prodFile ? { id: prodFile.id, orig_name: prodFile.orig_name, uploaded_at: prodFile.uploaded_at } : null,
     merged_file: mergedFile ? { id: mergedFile.id, orig_name: mergedFile.orig_name, uploaded_at: mergedFile.uploaded_at } : null,
     final_quote_n: finalQuoteN, hardware_n: hardwareN,
+    final_quote_file: finalQuotes[0] ? { id: finalQuotes[0].id, orig_name: finalQuotes[0].orig_name, uploaded_at: finalQuotes[0].uploaded_at } : null,
+    hardware_file: hardwares[0] ? { id: hardwares[0].id, orig_name: hardwares[0].orig_name, uploaded_at: hardwares[0].uploaded_at } : null,
     bundles: bundles, pack_panels: panelN, mat_ready: mat, issues: issues,
     csv_stale: !!(csvSrc && quoteFile && csvSrc.uploaded_at > quoteFile.uploaded_at),
   };
