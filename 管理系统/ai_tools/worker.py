@@ -31,6 +31,7 @@ def main():
         import converter_v2   # noqa: F401
         import convert_quote   # noqa: F401
         import run_convert   # noqa: F401
+        import merge_prod   # noqa: F401
         emit({'ready': True})
     except Exception as e:
         emit({'ready': False, 'error': '依赖自检失败: %r' % (e,)})
@@ -43,8 +44,12 @@ def main():
         try:
             req = json.loads(line)
             rid = req.get('id')
-            import run_convert
-            res = run_convert.convert_core(req)
+            if req.get('cmd') == 'merge_prod':
+                import merge_prod
+                res = merge_prod.merge_core(req)
+            else:
+                import run_convert
+                res = run_convert.convert_core(req)
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
             res = {'ok': False, 'rows': 0, 'file_name': '', 'abs_path': '',

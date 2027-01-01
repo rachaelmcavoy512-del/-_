@@ -1804,7 +1804,9 @@ route('GET', '/api/aitools/orders', {}, async (req, res, p, body, sess, url) => 
   const kw = esc(url.searchParams.get('kw') || '').trim();
   let sql = "SELECT o.id, o.order_no, o.customer, o.address, o.designer, o.status," +
     " (SELECT COUNT(*) FROM order_files f WHERE f.order_id = o.id AND f.kind = 'csv-src') AS csv_n," +
-    " (SELECT COUNT(*) FROM order_files f WHERE f.order_id = o.id AND f.kind = 'quote') AS prod_n" +
+    " (SELECT COUNT(*) FROM order_files f WHERE f.order_id = o.id AND f.kind = 'quote') AS prod_n," +
+    " (SELECT COUNT(*) FROM order_files f WHERE f.order_id = o.id AND f.kind = 'final_quote') AS fq_n," +
+    " (SELECT COUNT(*) FROM order_files f WHERE f.order_id = o.id AND f.kind = 'hardware') AS hw_n" +
     ' FROM orders o';
   const args = [];
   if (kw) { sql += ' WHERE (o.order_no LIKE ? OR o.address LIKE ? OR o.customer LIKE ? OR o.designer LIKE ?)'; const k = '%' + kw + '%'; args.push(k, k, k, k); }
@@ -2030,6 +2032,9 @@ function atOrderStatus(db, o) {
   const quotes = files.filter(f => f.kind === 'quote');
   const quoteFile = quotes.find(f => /报价/.test(f.orig_name)) || null;
   const prodFile = quotes.find(f => /生产加工单|生产单/.test(f.orig_name)) || null;
+  const mergedFile = files.find(f => f.kind === 'merged_prod') || null;
+  const finalQuoteN = files.filter(f => f.kind === 'final_quote').length;
+  const hardwareN = files.filter(f => f.kind === 'hardware').length;
   const proj = db.prepare('SELECT version, saved_at, saved_by FROM projects WHERE order_id = ? ORDER BY version DESC LIMIT 1').get(o.id) || null;
   const bundles = db.prepare('SELECT COUNT(*) AS n FROM pack_bundles WHERE order_id = ?').get(o.id).n;
   const panelN = db.prepare('SELECT COUNT(*) AS n FROM pack_panels WHERE order_id = ?').get(o.id).n;
@@ -2061,6 +2066,8 @@ function atOrderStatus(db, o) {
     project: proj ? { version: proj.version, saved_at: proj.saved_at, saved_by: proj.saved_by } : null,
     quote_file: quoteFile ? { id: quoteFile.id, orig_name: quoteFile.orig_name, uploaded_at: quoteFile.uploaded_at } : null,
     prod_file: prodFile ? { id: prodFile.id, orig_name: prodFile.orig_name, uploaded_at: prodFile.uploaded_at } : null,
+    merged_file: mergedFile ? { id: mergedFile.id, orig_name: mergedFile.orig_name, uploaded_at: mergedFile.uploaded_at } : null,
+    final_quote_n: finalQuoteN, hardware_n: hardwareN,
     bundles: bundles, pack_panels: panelN, mat_ready: mat, issues: issues,
     csv_stale: !!(csvSrc && quoteFile && csvSrc.uploaded_at > quoteFile.uploaded_at),
   };
@@ -2263,6 +2270,78 @@ route('POST', '/api/aitools/ask', {}, async (req, res, p, body, sess) => {
     usage: { today_used: use.day.total, mine: use.day.by[sess.username], daily_limit: cfg.daily_limit } });
 });
 
+/* ===== M1-97 合并同类生产单 + 设计师终版报价单/五金清单上传 =====
+   纯新增：零排版引擎/导出链/表结构改动；两类手工文件按版本追加、不覆盖历史。 */
+const AT_MANUAL_KINDS = { final_quote: '终版报价单', hardware: '五金清单' };
+route('POST', '/api/aitools/merge-prod', {}, async (req, res, p, body, sess) => {
+  const db = DB.get();
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(parseInt(body.order_id, 10) || 0);
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const prod = db.prepare("SELECT * FROM order_files WHERE order_id = ? AND kind = 'quote' AND orig_name LIKE '%生产%' ORDER BY id DESC LIMIT 1").get(o.id);
+  if (!prod) return json(res, 400, { error: '该订单还没有生产加工单，请先点「生成生产加工单」' });
+  const srcPath = path.join(DB.dirs().filesDir, 'o' + o.id, prod.stored_name);
+  if (!fs.existsSync(srcPath)) return json(res, 400, { error: '源生产单文件丢失，请重新生成' });
+  const outDir = path.join(DB.dirs().filesDir, 'o' + o.id, 'ai_out');
+  fs.mkdirSync(outDir, { recursive: true });
+  const safe = String(o.order_no || '订单').replace(/[\\/:*?"<>|]/g, '_');
+  const outPath = path.join(outDir, safe + '_合并生产单.xlsx');
+  let r;
+  try {
+    r = await atWorkerConvert({ cmd: 'merge_prod', src: srcPath, out: outPath }, 5 * 60 * 1000);
+  } catch (e) { return json(res, 500, { error: '合并服务异常：' + e.message }); }
+  if (!r.ok || !r.abs_path || !fs.existsSync(r.abs_path)) {
+    return json(res, 422, { error: r.error || '合并失败，未输出文件' });
+  }
+  const fileName = safe + '_生产加工单_合并生产单.xlsx';
+  const fileDir = path.join(DB.dirs().filesDir, 'o' + o.id);
+  const stored = 'o' + o.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.xlsx';
+  fs.copyFileSync(r.abs_path, path.join(fileDir, stored));
+  const ver = (db.prepare('SELECT COUNT(*) AS n FROM order_files WHERE order_id = ? AND kind = ?').get(o.id, 'merged_prod').n) + 1;
+  db.prepare('INSERT INTO order_files (order_id, kind, orig_name, stored_name, size, version, uploaded_by) VALUES (?,?,?,?,?,?,?)')
+    .run(o.id, 'merged_prod', fileName, stored, fs.statSync(path.join(fileDir, stored)).size, ver, sess.username);
+  db.prepare('INSERT INTO exports (order_id, kind, file_name, stored_name, created_by) VALUES (?,?,?,?,?)')
+    .run(o.id, 'merged_prod', fileName, stored, sess.username);
+  try { fs.rmSync(outDir, { recursive: true, force: true }); } catch (e) { }
+  DB.addAudit(sess.user_id, sess.username, 'aitools-merge-prod',
+    o.order_no + ' 生成合并生产单（' + r.rows_before + '→' + r.rows_after + ' 行，数量/面积守恒）');
+  json(res, 200, {
+    ok: true, file_id: (db.prepare('SELECT id FROM order_files WHERE stored_name = ?').get(stored) || {}).id,
+    file_name: fileName, rows_before: r.rows_before, rows_after: r.rows_after, stats: r.stats,
+  });
+});
+route('GET', '/api/aitools/orders/:id/manual-files', {}, async (req, res, p, body, sess, url) => {
+  const db = DB.get();
+  const kind = String(url.searchParams.get('kind') || '').trim();
+  const list = db.prepare("SELECT id, kind, orig_name, size, version, uploaded_by, uploaded_at FROM order_files WHERE order_id = ? AND kind IN ('final_quote','hardware') ORDER BY id DESC")
+    .all(parseInt(p.id, 10));
+  json(res, 200, { files: kind && AT_MANUAL_KINDS[kind] ? list.filter(f => f.kind === kind) : list });
+});
+route('POST', '/api/aitools/orders/:id/manual-files', {}, async (req, res, p, body, sess, url) => {
+  const db = DB.get();
+  const oid = parseInt(p.id, 10);
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(oid);
+  if (!o) return json(res, 404, { error: '订单不存在' });
+  const kind = String(url.searchParams.get('kind') || '').trim();
+  if (!AT_MANUAL_KINDS[kind]) return json(res, 400, { error: 'kind 必须是 final_quote 或 hardware' });
+  const orig = path.basename(url.searchParams.get('name') || '');
+  if (!/\.(xlsx|xls|csv)$/i.test(orig)) return json(res, 400, { error: '仅支持 .xlsx / .xls / .csv 文件' });
+  const buf = await readBody(req, 20 * 1024 * 1024);
+  if (!buf.length) return json(res, 400, { error: '文件内容为空' });
+  const stored = 'o' + oid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + path.extname(orig);
+  const dir = path.join(DB.dirs().filesDir, 'o' + oid);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, stored), buf);
+  const ver = (db.prepare('SELECT COUNT(*) AS n FROM order_files WHERE order_id = ? AND kind = ?').get(oid, kind).n) + 1;
+  db.prepare('INSERT INTO order_files (order_id, kind, orig_name, stored_name, size, version, uploaded_by) VALUES (?,?,?,?,?,?,?)')
+    .run(oid, kind, orig, stored, buf.length, ver, sess.username);
+  DB.addAudit(sess.user_id, sess.username, 'aitools-manual-file',
+    o.order_no + ' 上传' + AT_MANUAL_KINDS[kind] + '：' + orig + '（第 ' + ver + ' 版）');
+  json(res, 200, {
+    ok: true, id: (db.prepare('SELECT id FROM order_files WHERE stored_name = ?').get(stored) || {}).id,
+    kind, orig_name: orig, version: ver, size: buf.length,
+  });
+});
+
 /* ===== 分发 ===== */
 async function handle(req, res, pathname, url) {
   const m = req.method.toUpperCase();
@@ -2285,7 +2364,8 @@ async function handle(req, res, pathname, url) {
         return json(res, 403, { error: '请先修改初始密码' });
       }
     }
-    const isFileUpload = /^\/api\/orders\/\d+\/files$/.test(pathname);
+    const isFileUpload = /^\/api\/orders\/\d+\/files$/.test(pathname)
+      || /^\/api\/aitools\/orders\/\d+\/manual-files$/.test(pathname);   /* M1-97 手工终版文件走原始字节 */
     /* M1-80：body 上限支持按接口在 opts.bodyLimit 单独放宽（默认 2MB）——
        排版项目接口 64MB（296 板大订单 JSON 5~15MB，旧 2MB 上限致保存必败+连接被杀=浏览器报 Failed to fetch） */
     const body = (m === 'POST' || m === 'PUT' || m === 'DELETE') && !isFileUpload ? await readJson(req, r.opts.bodyLimit) : {};
