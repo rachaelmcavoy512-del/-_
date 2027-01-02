@@ -25,7 +25,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const idx = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const ver = (idx.match(/FMS_FE_VERSION = '(200m\d+)'/) || [])[1] || '';
 
-  ok(parseInt(ver.split('m')[1], 10) >= 192, '前端版本 ' + ver + ' 防缓存');
+  ok(parseInt(ver.split('m')[1], 10) >= 195, '前端版本 ' + ver + ' 防缓存');
   ok(mergeSrc.includes("MAX_FULL = 4") && mergeSrc.includes("re.sub(r'\\d{4}$'")
     && mergeSrc.includes("vals[0] + '…' + vals[-1]") && mergeSrc.includes("number_format = '@'"),
     '合并逻辑：去末尾4位位置码、≤4全拼≥5首末省略、条码保文本');
@@ -43,8 +43,75 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     && atSrc.includes('🏦 财务 / 📦 仓库 · 终版文件下载')
     && atSrc.includes('if (s.merged_file) items.push(s.merged_file);'),
     'M1-98 界面收口：产物历史含合并单 + 删散下载链接 + 财务/仓库醒目下载区 + 一键打包含合并单');
+  ok(atSrc.includes('id="at-only-fq"') && atSrc.includes('仅看有终版报价')
+    && atSrc.includes('id="at-only-hw"') && atSrc.includes('仅看有五金清单')
+    && atSrc.includes("if (onlyFq && onlyFq.checked) orders = orders.filter(o => (o.fq_n || 0) > 0)")
+    && atSrc.includes("if (onlyHw && onlyHw.checked) orders = orders.filter(o => (o.hw_n || 0) > 0)"),
+    'M1-99 订单列表「仅看有终版报价 / 仅看有五金清单」双筛选（纯前端可叠加过滤）');
+  ok(atSrc.includes('id="at-prod-head"') && atSrc.includes('id="at-prod-cnt"')
+    && atSrc.includes("productsOpen = list.style.display === 'none'")
+    && atSrc.includes('⬇️ 下载原始清单'),
+    'M1-100 产物历史默认收起可点开 + 原始清单独立下载按钮');
   ok(!dbSrc.includes('CREATE TABLE IF NOT EXISTS ai_') && !apiSrc.includes('ALTER TABLE orders ADD COLUMN'),
     '零新表/新列：手工文件仅用 order_files 新 kind');
+
+  /* jsdom：仅看有终版报价筛选 */
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<!DOCTYPE html><html><body><div id="app"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
+  global.window = dom.window; global.document = dom.window.document;
+  global.localStorage = dom.window.localStorage; global.HTMLElement = dom.window.HTMLElement;
+  global.Event = dom.window.Event;
+  global.fetch = async (u) => {
+    const p = String(u);
+    if (p === '/api/aitools/orders/3/status') return { ok: true, json: async () => ({ status: {
+      id: 3, order_no: 'C-3', address: '小区C', customer: '丙', designer: '', status: '已导入',
+      due_date: '', due_locked: false, bundles: 0, final_quote_n: 1, hardware_n: 3,
+      final_quote_file: { id: 11, orig_name: '报价终版.xlsx' }, hardware_file: { id: 12, orig_name: '五金.xlsx' },
+      csv_src: { id: 9, orig_name: '原始清单.csv' }, project: null, quote_file: null, prod_file: null,
+      merged_file: null, issues: [], csv_stale: false,
+    } }) };
+    if (p === '/api/aitools/orders/3/products') return { ok: true, json: async () => ({ products: [
+      { id: 21, orig_name: 'C-3_生产加工单.xlsx', size: 1024, uploaded_by: 'admin', uploaded_at: '2027-01-02 08:00:00' },
+    ] }) };
+    return { ok: true, json: async () => ({ orders: [
+      { id: 1, order_no: 'A-1', address: '小区A', customer: '甲', designer: '', status: '已导入', csv_n: 1, prod_n: 0, fq_n: 0, hw_n: 0 },
+      { id: 2, order_no: 'B-2', address: '小区B', customer: '乙', designer: '', status: '已导入', csv_n: 1, prod_n: 1, fq_n: 2, hw_n: 0 },
+      { id: 3, order_no: 'C-3', address: '小区C', customer: '丙', designer: '', status: '已导入', csv_n: 1, prod_n: 1, fq_n: 1, hw_n: 3 },
+    ] }) };
+  };
+  require(path.join(ROOT, 'public/js/ai-tools-page.js'));
+  const mainEl = dom.window.document.getElementById('app');
+  await dom.window.AiToolsPage.open(mainEl);
+  await sleep(40);
+  const onlyFq = mainEl.querySelector('#at-only-fq'), onlyHw = mainEl.querySelector('#at-only-hw');
+  ok(!!onlyFq && !!onlyHw && mainEl.querySelectorAll('#at-tbl tr[data-id]').length === 3,
+    '默认显示全部订单 + 报价/五金两个筛选框存在');
+  onlyFq.checked = true; onlyFq.onchange();
+  await sleep(40);
+  ok(mainEl.querySelectorAll('#at-tbl tr[data-id]').length === 2,
+    '勾选「仅看有终版报价」后只显示有终版报价的订单');
+  onlyFq.checked = false; onlyFq.onchange(); onlyHw.checked = true; onlyHw.onchange();
+  await sleep(40);
+  ok(mainEl.querySelectorAll('#at-tbl tr[data-id]').length === 1
+    && mainEl.querySelector('#at-tbl tr[data-id]').getAttribute('data-id') === '3',
+    '勾选「仅看有五金清单」后只显示有五金清单的订单');
+  onlyFq.checked = true; onlyFq.onchange();
+  await sleep(40);
+  ok(mainEl.querySelectorAll('#at-tbl tr[data-id]').length === 1,
+    '两个筛选同时勾选可叠加');
+  mainEl.querySelector('#at-tbl tr[data-id="3"]').click();
+  await sleep(80);
+  ok(!!mainEl.querySelector('a[href="/api/files/9"]') && mainEl.textContent.includes('下载原始清单'),
+    '原始清单独立下载按钮存在且指向 csv-src 附件');
+  const plist = mainEl.querySelector('#at-plist'), phead = mainEl.querySelector('#at-prod-head');
+  ok(!!phead && plist && plist.style.display === 'none', '产物历史默认收起');
+  phead.click();
+  ok(plist.style.display === 'block' && mainEl.querySelector('#at-prod-arrow').textContent === '▼'
+    && mainEl.querySelector('#at-prod-cnt').textContent.includes('1 份'),
+    '点标题展开产物历史，显示份数并列出下载');
+  phead.click();
+  ok(plist.style.display === 'none', '再点标题收起产物历史');
+  dom.window.AiToolsPage.leave();
 
   /* 真实服务端回环：合并生产单 + 手工上传不覆盖历史 */
   const { spawn } = require('child_process');

@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   let main = null, active = false, atSeq = 0;
-  let orders = [], selId = null, kwTimer = null, curStatus = null;
+  let orders = [], selId = null, kwTimer = null, curStatus = null, productsOpen = false;
 
   function $(id) { return main ? main.querySelector('#' + id) : null; }
   function esc(s) {
@@ -35,7 +35,7 @@
   }
 
   async function open(container) {
-    main = container; active = true; curStatus = null;
+    main = container; active = true; curStatus = null; productsOpen = false;
     const seq = ++atSeq;
     main.innerHTML =
       '<h2>🤖 AI 工具</h2>' +
@@ -53,7 +53,11 @@
       '<div class="card"><b>📄 直接选订单（生成 / 下载报价单与生产加工单；文件可拖到订单行上传）</b>' +
       '<div class="toolbar"><input id="at-kw" placeholder="搜订单号/订单名/客户/设计师" style="width:260px">' +
       '<button class="btn primary" id="at-new-supp">＋ 新建补单</button>' +
-      '<button class="btn" id="at-import-list">⬆ 导入清单建订单</button></div>' +
+      '<button class="btn" id="at-import-list">⬆ 导入清单建订单</button>' +
+      '<label style="display:inline-flex;align-items:center;gap:4px;font-weight:normal;margin-left:6px">' +
+      '<input type="checkbox" id="at-only-fq"> 仅看有终版报价</label>' +
+      '<label style="display:inline-flex;align-items:center;gap:4px;font-weight:normal;margin-left:6px">' +
+      '<input type="checkbox" id="at-only-hw"> 仅看有五金清单</label></div>' +
       '<div style="max-height:260px;overflow:auto"><table class="tbl" id="at-tbl"><thead><tr>' +
       '<th>订单号</th><th>订单名</th><th>客户</th><th>设计师</th><th>状态</th><th>原始清单</th><th>已生成</th>' +
       '<th>📝 终版报价</th><th>🔩 五金清单</th><th>上传</th>' +
@@ -62,6 +66,9 @@
     if (ask) ask.onclick = function () { doAsk(seq); };
     if (q) q.onkeydown = function (e) { if (e.key === 'Enter') doAsk(seq); };
     if (kw) kw.oninput = function () { clearTimeout(kwTimer); kwTimer = setTimeout(function () { loadOrders(seq); }, 350); };
+    const onlyFq = $('at-only-fq'), onlyHw = $('at-only-hw');
+    if (onlyFq) onlyFq.onchange = function () { loadOrders(seq); };
+    if (onlyHw) onlyHw.onchange = function () { loadOrders(seq); };
     main.querySelectorAll('.at-chip').forEach(b => {
       b.onclick = function () { if (q) q.value = b.getAttribute('data-q'); doAsk(seq); };
     });
@@ -149,6 +156,10 @@
       const d = await api('/api/aitools/orders' + (kwv ? '?kw=' + encodeURIComponent(kwv) : ''));
       if (seq !== atSeq || !active) return;
       orders = d.orders || [];
+      const onlyFq = $('at-only-fq'), onlyHw = $('at-only-hw');
+      if (onlyFq && onlyFq.checked) orders = orders.filter(o => (o.fq_n || 0) > 0);
+      if (onlyHw && onlyHw.checked) orders = orders.filter(o => (o.hw_n || 0) > 0);
+      if (selId && !orders.some(o => o.id === selId)) selId = null;
       const tb = $('at-tbl') && $('at-tbl').querySelector('tbody');
       if (tb) { tb.innerHTML = orderRows(); bindRows(seq); }
     } catch (e) { toast('订单列表加载失败：' + e.message, true); }
@@ -156,7 +167,7 @@
   async function showOrder(id, seq) {
     const box = $('at-answer');
     if (!box) return;
-    selId = id; highlight();
+    selId = id; highlight(); productsOpen = false;
     /* 先用列表已有数据秒出生成/下载按钮，再后台补全完整状态，办公室点击零等待 */
     const o = orders.find(x => x.id === id);
     if (o) {
@@ -215,7 +226,9 @@
       '<p class="hint">客户：' + esc(st.customer || '—') + '　设计师：' + esc(st.designer || '—') +
       '　交期：' + esc(st.due_date || '未设') + (st.due_date ? (st.due_locked ? '（已锁）' : '（未锁）') : '') +
       '　打包：' + st.bundles + ' 捆</p>' +
-      '<p>' + f(st.csv_src, '原始清单') + '　' + f(st.project, '排版' + (st.project ? ' v' + st.project.version : '')) +
+      '<p>' + f(st.csv_src, '原始清单') +
+      (st.csv_src ? ' <a class="btn sm" style="text-decoration:none;margin-left:2px" href="/api/files/' + st.csv_src.id + '">⬇️ 下载原始清单</a>' : '') +
+      '　' + f(st.project, '排版' + (st.project ? ' v' + st.project.version : '')) +
       '　' + f(st.quote_file, '报价单') + '　' + f(st.prod_file, '生产加工单') + '</p>' +
       (st._partial ? '<p class="hint">⏳ 正在补全状态…</p>' : (st.issues.length ? '<p class="hint" style="color:#b26a00">⚠️ 待补：' + esc(st.issues.join('、')) + '</p>' : '')) +
       (st.csv_stale ? '<p class="hint" style="color:#b26a00">⚠️ 原始清单比报价单新，建议重新生成</p>' : '') +
@@ -237,10 +250,21 @@
       '<button id="at-quote" class="btn" ' + (st.csv_src ? '' : 'disabled') + '>💰 ' + (st.quote_file ? '重新生成报价单' : '生成报价单') + '</button>' +
       '<button id="at-pack" class="btn primary" ' + (st.csv_src ? '' : 'disabled') + '>📦 一键打包下载</button>' +
       '</div><div id="at-busy" class="hint" style="display:none">⏳ 处理中…</div><div id="at-msg"></div>' +
-      '<div id="at-prod-list"><b>产物历史</b><div id="at-plist" class="hint">加载中…</div></div>' +
+      /* 产物历史默认收起，点标题展开/收起，界面更清爽 */
+      '<div id="at-prod-list" style="margin-top:8px">' +
+      '<div id="at-prod-head" style="cursor:pointer;display:flex;align-items:center;gap:6px;user-select:none">' +
+      '<span id="at-prod-arrow">' + (productsOpen ? '▼' : '▶') + '</span><b>产物历史</b><span id="at-prod-cnt" class="hint"></span></div>' +
+      '<div id="at-plist" style="display:' + (productsOpen ? 'block' : 'none') + ';margin-top:6px">加载中…</div></div>' +
       '</div>';
     const bp = $('at-prod'), bq = $('at-quote'), bk = $('at-pack'), bm = $('at-merge'), bman = $('at-manual');
-    const bfq = $('at-up-fq'), bhw = $('at-up-hw');
+    const bfq = $('at-up-fq'), bhw = $('at-up-hw'), ph = $('at-prod-head');
+    if (ph) ph.onclick = function () {
+      const list = $('at-plist'), arrow = $('at-prod-arrow');
+      if (!list) return;
+      productsOpen = list.style.display === 'none';
+      list.style.display = productsOpen ? 'block' : 'none';
+      if (arrow) arrow.textContent = productsOpen ? '▼' : '▶';
+    };
     if (bp) bp.onclick = function () { doConvert('prod', seq); };
     if (bq) bq.onclick = function () { doConvert('quote', seq); };
     if (bk) bk.onclick = function () { doBundle(seq); };
@@ -260,6 +284,7 @@
       if (seq !== atSeq || !active || !$('at-msg')) return;
       $('at-msg').innerHTML = '<p style="color:#0a7d32">✅ 已生成 <b>' + esc(d.file_name) + '</b>（' + d.rows + ' 板件，对账通过），已在下方「产物历史」中列出</p>';
       toast('生成完成：' + d.file_name);
+      productsOpen = true;   /* 刚生成完自动展开产物历史便于核对下载 */
       await refreshStatus(st.order_no, seq);
     } catch (e) {
       if (seq !== atSeq || !active || !$('at-msg')) return;
@@ -325,6 +350,7 @@
       $('at-msg').innerHTML = '<p style="color:#0a7d32">✅ 已生成 <b>' + esc(d.file_name) + '</b>（' +
         d.rows_before + ' 行 → ' + d.rows_after + ' 行，数量/面积守恒），已在下方「产物历史」中列出</p>';
       toast('合并生产单已生成：' + d.rows_before + '→' + d.rows_after + ' 行');
+      productsOpen = true;
       await refreshStatus(st.order_no, seq);
     } catch (e) {
       if (seq !== atSeq || !active || !$('at-msg')) return;
@@ -424,6 +450,8 @@
     try {
       const d = await api('/api/aitools/orders/' + orderId + '/products');
       if (seq !== atSeq || !active || !$('at-plist')) return;
+      const cnt = $('at-prod-cnt');
+      if (cnt) cnt.textContent = '（' + (d.products ? d.products.length : 0) + ' 份）';
       if (!d.products || !d.products.length) { $('at-plist').innerHTML = '<span class="hint">还没有生成记录</span>'; return; }
       $('at-plist').innerHTML = '<table class="tbl"><thead><tr><th>文件</th><th>大小</th><th>生成人</th><th>时间</th><th></th></tr></thead><tbody>' +
         d.products.map(f =>
